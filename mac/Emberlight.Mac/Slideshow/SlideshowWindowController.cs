@@ -74,6 +74,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     private long _lastNavTicks;
     private bool _closed;
     private LoadedImage? _current;
+    private GifPlayer? _gifPlayer;
 
     /// <summary>The slideshow jumped to another folder (Ctrl+Right/Ctrl+Left) - the browser follows along in the
     /// background (<see cref="MainWindowController"/>'s own debounce, matching Windows' SlideshowFollow).</summary>
@@ -293,7 +294,10 @@ internal sealed class SlideshowWindowController : NSWindowController
         _timer?.Invalidate();
         _timer = null;
         if (!_state.IsTimerActive) return;
-        _timer = NSTimer.CreateScheduledTimer(_state.AutoAdvanceInterval(null), OnTimerTick);
+        // SlideshowGifsFinish: a short auto-advance time shouldn't keep restarting an animated GIF from its first
+        // frame - wait for at least one full play-through instead, matching Windows' RestartTimer.
+        TimeSpan? playThrough = _settings.SlideshowGifsFinish ? _current?.Info.Animation?.Duration : null;
+        _timer = NSTimer.CreateScheduledTimer(_state.AutoAdvanceInterval(playThrough), OnTimerTick);
     }
 
     private void OnTimerTick(NSTimer timer)
@@ -365,6 +369,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         int version = ++_displayVersion;
         _timer?.Invalidate();
         _timer = null;
+        StopGif();
         string? path = _state.CurrentFile;
         if (path != null) LastShownPath = path;
 
@@ -414,11 +419,22 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.SetImage(loaded.Bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
+        if (_settings.SlideshowPlayGifs && loaded.Info.Animation is { } animation)
+        {
+            _gifPlayer = new GifPlayer(animation, _imageView.SwapBitmap);
+            _gifPlayer.Start();
+        }
         UpdateInfo();
         RestartTimer();
 
         _ = EnsureFullResolutionIfNeededAsync();
         Preload();
+    }
+
+    private void StopGif()
+    {
+        _gifPlayer?.Dispose();
+        _gifPlayer = null;
     }
 
     /// <summary>Decodes the next few slides and the previous one ahead of time (<see cref="SlidePreloadCache.Ahead"/>/
@@ -460,6 +476,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _closed = true;
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
+        StopGif();
         NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;
         Closed?.Invoke();
     }

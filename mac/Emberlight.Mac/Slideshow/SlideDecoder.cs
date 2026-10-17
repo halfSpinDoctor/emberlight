@@ -30,9 +30,17 @@ internal static class SlideDecoder
             : source.CreateImage(0, new CGImageOptions());
         if (cgImage == null) return null;
 
+        // Always attempted for a GIF, independent of AppSettings.SlideshowPlayGifs - that preference only decides
+        // whether SlideshowWindowController actually starts a GifPlayer with it, not whether it's decoded. GIFs
+        // are small enough that decoding frames unconditionally is cheap, and it sidesteps a real consistency
+        // problem: this same decode is shared with the browser's own preload cache (SlidePreloadCache), so an
+        // entry decoded while the preference was off would otherwise need to be force-refreshed the moment the
+        // user turns it on mid-session, rather than just working already.
+        GifAnimation? animation = ImageFileTypes.IsGif(path) ? GifLoader.Load(path) : null;
+
         var orientation = ImageOrientation.FromExif(ExifReader.GetOrientation(path));
         var fi = new FileInfo(path);
-        var info = ImageInfo.ForFile(fi, pixelWidth, pixelHeight, orientation, isFullResolution: !scaled);
+        var info = ImageInfo.ForFile(fi, pixelWidth, pixelHeight, orientation, isFullResolution: !scaled, animation);
         return new LoadedImage(cgImage, info);
     }
 }

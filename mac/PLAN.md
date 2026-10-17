@@ -181,7 +181,32 @@ Each phase ends with the app running on the Mac and the user trying it.
    (Include Subfolders, Cmd+F) the user caught was never ported, synced with the status bar checkbox and
    Preferences the same way Random Order is; and indented the subfolder-mode radios under their checkbox, matching
    Windows.
-7. **Animated GIFs and extra formats:** GIF playback rules; the ImageIO format list.
+7. **Animated GIFs and extra formats - implemented 2026-10-17, initial testing looks good:**
+   - **Extra formats** (`ImageFormatProbe.RegisterSupportedExtensions`): builds the supported-extension list from
+     `CGImageSource.TypeIdentifiers` at startup (mapped to extensions via `UTType.PreferredFilenameExtension`),
+     registered into the same `ImageFileTypes` instance Windows' fixed `BuiltIn` list uses - confirmed 53
+     extensions on this machine (HEIC/HEIF, WebP, JPEG 2000, PSD, a dozen camera RAW formats incl. DNG, etc., on
+     top of the original 9). The Preferences File Types tab needed no changes - it already builds its checkboxes
+     from `ImageFileTypes.AllExtensions` dynamically.
+   - **GIF playback** (`GifLoader`, `GifPixelConversion`, `GifPlayer`, all under `mac/Emberlight.Mac/Imaging`
+     and `Slideshow`): simpler than Windows' pipeline, because ImageIO's GIF property dictionary exposes no
+     left/top/disposal keys at all (unlike WIC) - confirmed via reflection, and empirically: `CGImageSource`
+     already hands back each frame fully composited at canvas size. So `GifLoader` feeds every frame through the
+     existing `GifAnimationBuilder`/`GifCompositor`/`GifAnimation` (unchanged from Core, no Core edits needed this
+     phase) as a full-canvas "Keep" frame - reusing their memory-limit/duration/looping logic for free without
+     needing to port the actual compositing algorithm. `GifPlayer` is a self-rescheduling `NSTimer`, matching
+     Windows' DispatcherTimer-based player exactly. Wired into `SlideshowWindowController.DisplayCurrentAsync`
+     (gated on `SlideshowPlayGifs`) and `RestartTimer` (gated on `SlideshowGifsFinish`, via the already-generic
+     `SlideshowState.AutoAdvanceInterval`). `SlideDecoder.Load` always attempts the GIF decode regardless of the
+     preference - simpler than Windows' "don't even load frames when off", and sidesteps a cache-consistency
+     problem with the browser's shared preload cache (an entry decoded while the preference was off would
+     otherwise need forcing to refresh the moment it's turned on mid-session).
+   - **Verified empirically, not just "builds and runs"**: a hand-built 3-frame test GIF (distinct colors - red/
+     green/blue - and delays - 300/150/500ms) confirmed byte-for-byte correct frame decode (BGRA channel order),
+     exact delay conversion (ImageIO's `GIFUnclampedDelayTime` in seconds -> centiseconds, matching WIC's raw
+     `/grctlext/Delay`), `GifCompositor`'s `Duration` summing correctly (0.95s), and `GifPlayer` actually ticking
+     at the right cadence per frame - via temporary logging, the same methodology used for every other stubborn
+     bug this session, removed once confirmed.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
 
 ## Open questions for the user

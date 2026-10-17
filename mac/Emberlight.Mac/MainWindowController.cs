@@ -105,6 +105,7 @@ internal sealed class MainWindowController : NSWindowController
             NSNotificationCenter.DefaultCenter.AddObserver(NSView.FrameChangedNotification, _ => UpdatePinListLayout(), treeColumn);
         }
         _types = new ImageFileTypes();
+        ImageFormatProbe.RegisterSupportedExtensions(_types);
         _types.ApplyIgnored(settings.IgnoredFileTypes);
         _scanner = new DirectoryScanner(_types);
         // The Mac port's own default is ascending Full Path (the user's preference for this build) rather
