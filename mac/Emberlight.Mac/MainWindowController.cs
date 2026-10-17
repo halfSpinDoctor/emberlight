@@ -22,6 +22,12 @@ internal sealed class MainWindowController : NSWindowController
     private readonly FileListing<ThumbnailItem> _listing;
     private readonly SubfolderScope _subfolders;
     private readonly FolderWatcher _watcher;
+    private readonly SlideshowFollow _follow = new();
+
+    /// <summary>Shared with any slideshow this window starts (<see cref="StartSlideshow"/>), and warmed up here
+    /// as soon as there's a selection to start one from, so the first few slides are often already decoded by
+    /// the time "Start Slideshow" is actually pressed.</summary>
+    private readonly SlidePreloadCache _preloadCache = new(SlidePreloadCache.Capacity);
 
     private readonly Dictionary<SortField, NSMenuItem> _sortMenuItems = new();
 
@@ -29,6 +35,9 @@ internal sealed class MainWindowController : NSWindowController
     private CancellationTokenSource? _scanCts;
     private SlideshowWindowController? _slideshow;
     private NSObject? _returnKeyMonitor;
+    private NSTimer? _followTimer;
+    private string? _pendingSelectPath;
+    private bool _isLoading;
 
     public MainWindowController(AppSettings settings)
         : this(settings, new FolderTreeController(), new ThumbnailGridController(settings),
@@ -59,6 +68,7 @@ internal sealed class MainWindowController : NSWindowController
         {
             UpdateStatus();
             UpdateInfoPanel();
+            PreloadFromSelection();
         });
         _statusBar.OnSubfoldersToggled(on =>
         {
@@ -123,21 +133,80 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>All images currently in the grid, starting from the first selected one (or the first image if
-    /// nothing's selected) - a slideshow iterates the whole folder listing, not just a selection.</summary>
+    /// nothing's selected) - a slideshow iterates the whole folder listing, not just a selection. Opens a
+    /// slideshow that reports back to this browser: it follows folder jumps (<see cref="OnSlideshowFolderJumped"/>),
+    /// and selects the last image shown once it closes (matching Windows' MainWindow.ShowSlideshow).</summary>
     private void StartSlideshow()
     {
         if (_grid.Items.Count == 0 || _slideshow != null) return;
-        var selected = _grid.SelectedItems().FirstOrDefault();
-        int startIndex = selected != null ? Math.Max(0, _grid.Items.IndexOf(selected)) : 0;
+        int startIndex = SlideshowStartIndex();
         var files = _grid.Items.Select(i => i.Path).ToList();
 
-        _slideshow = new SlideshowWindowController(_settings, files, startIndex, _settings.SlideshowRandom);
-        _slideshow.Closed += () =>
+        var show = new SlideshowWindowController(_settings, files, startIndex, _settings.SlideshowRandom,
+            _scanner, _listing.Order, _settings.IncludeSubfolders, _currentFolder, _preloadCache);
+        _slideshow = show;
+        show.FolderJumped += OnSlideshowFolderJumped;
+        show.Closed += () =>
         {
+            FlushFolderFollow();   // if the browser hasn't caught up with the last jump yet, do it now
+            string? last = show.LastShownPath;
+            ThumbnailItem? item = null;
+            switch (SlideshowFollow.AfterClose(last, last != null && _listing.TryGet(last, out item), _isLoading))
+            {
+                case CloseSelection.Select:
+                    _grid.Select([item!]);
+                    _grid.ScrollIntoView(item!);
+                    break;
+                case CloseSelection.SelectWhenLoaded:
+                    _pendingSelectPath = last;   // the folder is still loading; select the slide when it arrives
+                    break;
+            }
             _slideshow = null;
             Window!.MakeKeyAndOrderFront(null);
         };
-        _slideshow.Show();
+        show.Show();
+    }
+
+    /// <summary>Where a slideshow would start from the grid as it stands now: the first selected item, or the
+    /// first image if nothing's selected - shared by <see cref="StartSlideshow"/> and the anticipatory preload
+    /// below, so the preload always warms up what a slideshow would actually show first.</summary>
+    private int SlideshowStartIndex()
+    {
+        var selected = _grid.SelectedItems().FirstOrDefault();
+        return selected != null ? Math.Max(0, _grid.Items.IndexOf(selected)) : 0;
+    }
+
+    /// <summary>Starts decoding what a slideshow would show first if started from the grid as it stands right
+    /// now - the browser's own anticipatory use of <see cref="_preloadCache"/>, shared with the slideshow itself
+    /// once one actually starts, so the first few slides are often already warmed up by then.</summary>
+    private void PreloadFromSelection()
+    {
+        if (_grid.Items.Count == 0) return;
+        var frame = NSScreen.MainScreen?.Frame ?? new CGRect(0, 0, 1024, 768);
+        int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, frame.Width, frame.Height);
+        _preloadCache.Preload(_grid.Items.Select(i => i.Path).ToList(), SlideshowStartIndex(), decodeTarget,
+            SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
+    }
+
+    /// <summary>The slideshow jumped to another folder (Cmd+Right/Cmd+Left). Bring the browser along quietly in
+    /// the background, after a short pause so holding the key down doesn't reload the browser for every folder.</summary>
+    private void OnSlideshowFolderJumped(string folder)
+    {
+        _follow.Jumped(folder);
+        _followTimer?.Invalidate();
+        _followTimer = NSTimer.CreateScheduledTimer(SlideshowFollow.Delay, _ => FlushFolderFollow());
+    }
+
+    private void FlushFolderFollow()
+    {
+        _followTimer?.Invalidate();
+        _followTimer = null;
+        if (_follow.TakeFolderToOpen(_currentFolder, Directory.Exists) is not { } path) return;
+
+        // The slideshow just showed this folder (with its subfolders if that option is on), so the browser
+        // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
+        _subfolders.FollowedSlideshowTo(path);
+        _ = NavigateAsync(path);
     }
 
     /// <summary>The View menu: Sort By, Show Filenames, Refresh. Built here (rather than a standalone menu
@@ -208,6 +277,7 @@ internal sealed class MainWindowController : NSWindowController
             _listing.Clear();
         }
         _statusBar.BeginBusy(DisplayText.ScanStarted);
+        _isLoading = true;
 
         bool recurse = _settings.IncludeSubfolders;
         var progress = new Progress<int>(n =>
@@ -233,9 +303,17 @@ internal sealed class MainWindowController : NSWindowController
         if (inPlace) ApplyRescan(files); else _listing.Populate(files);
 
         _watcher.Watch(path, recurse);
+        if (_pendingSelectPath != null && _listing.TryGet(_pendingSelectPath, out var wanted))
+        {
+            _grid.Select([wanted]);
+            _grid.ScrollIntoView(wanted);
+        }
+        _pendingSelectPath = null;
+        _isLoading = false;
         _statusBar.EndBusy();
         UpdateStatus();
         UpdateInfoPanel();
+        PreloadFromSelection();
     }
 
     /// <summary>Reconciles the grid with a fresh scan without starting over - files that survive keep their

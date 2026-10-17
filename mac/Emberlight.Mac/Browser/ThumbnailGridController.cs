@@ -72,6 +72,15 @@ internal sealed class ThumbnailGridController
         View.SelectionIndexPaths = new NSSet(indexPaths);
     }
 
+    /// <summary>Scrolls an item into view (e.g. the slide a slideshow was showing when it closed).</summary>
+    public void ScrollIntoView(ThumbnailItem item)
+    {
+        int index = Items.IndexOf(item);
+        if (index < 0) return;
+        var indexPaths = new NSSet<NSIndexPath>(NSIndexPath.FromItemSection(index, 0));
+        View.ScrollToItems(indexPaths, NSCollectionViewScrollPosition.CenteredVertically);
+    }
+
     /// <summary>Replaces every item in one step - the Mac equivalent of a single Reset notification.</summary>
     public void ReplaceAll(IEnumerable<ThumbnailItem> items)
     {

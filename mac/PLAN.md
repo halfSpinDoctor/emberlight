@@ -80,8 +80,9 @@ units of 120, so the Mac converts its scroll deltas to those units; `IRecycleBin
 ## Keyboard mapping
 Decided with the user (Mac modifier keys throughout, so the user's "Ctrl+F"/"Ctrl+R" mean Cmd):
 **Include subfolders Cmd+F** (kept from Windows despite Find), **Random Cmd+R** (instead of
-Cmd+S, which is Save), and slideshow next/previous folder **Cmd+Right / Cmd+Left** (Ctrl+arrows switch Spaces in
-macOS).
+Cmd+S, which is Save). Slideshow next/previous folder was originally moved to Cmd+Right/Cmd+Left, since
+Ctrl+arrows switch Spaces in macOS by default - but matching Windows' own **Ctrl+Right / Ctrl+Left** exactly is
+what the user actually wants, confirming Ctrl+arrows are free on their own machines (2026-10-17).
 Proposed, not yet confirmed: Open Cmd+O, Refresh Cmd+Shift+R (Cmd+R is now Random), Slideshow Cmd+Return (and the
 button), Info panel Cmd+I, Move to Trash Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to Cmd+9,
 thumbnail size Cmd+= / Cmd+-, Settings Cmd+,.

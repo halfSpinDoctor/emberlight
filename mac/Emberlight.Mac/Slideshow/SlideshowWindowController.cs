@@ -11,21 +11,26 @@ namespace Emberlight.Mac;
 /// Mac equivalent of Windows' Border+TextBlock overlays. Round 4 adds auto-advance (an <see cref="NSTimer"/>
 /// standing in for Windows' DispatcherTimer), random order with a toast (a bottom-centred <see cref="OverlayPanel"/>),
 /// and wheel-to-advance (debounced in <see cref="SlideImageView"/> itself, once it has ruled out zoom/pan for a
-/// wheel event). Still to come: preload, folder jumps, delete - their keys are already mapped but
-/// <see cref="Execute"/> doesn't act on them yet.
+/// wheel event). Round 5 adds preloading nearby slides once the user has settled on one
+/// (<see cref="SlidePreloadCache"/>, shared with <see cref="MainWindowController"/> so the browser can start
+/// warming it up before a slideshow even exists), folder jumps (<see cref="FolderJumper"/>, Ctrl+Right/Ctrl+Left),
+/// and the <see cref="FolderJumped"/> event the browser listens to so it can follow along. Still to come:
+/// delete - its key is already mapped but <see cref="Execute"/> doesn't act on it yet.
 /// </summary>
 internal sealed class SlideshowWindowController : NSWindowController
 {
     /// <summary>The key names for the help screen (H), on a US keyboard - the Mac equivalent of Windows'
-    /// SlideshowWindow.HelpKeys (same topics, same order; only the key names differ where the mapping does:
-    /// Cmd instead of Ctrl for folder jumps, Option instead of Alt/Shift for "in original order").</summary>
+    /// SlideshowWindow.HelpKeys (same topics, same order, including Ctrl+Right/Left for folder jumps - that
+    /// normally switches Spaces on macOS, but the user prefers matching Windows exactly and confirmed it's free
+    /// on their own machines; see SlideshowCommandMap). Only "in original order" differs from Windows, using
+    /// Option throughout rather than mixing Alt (arrows) and Shift (Space).</summary>
     private static readonly Dictionary<SlideshowHelpTopic, string> HelpKeys = new()
     {
         [SlideshowHelpTopic.Next] = "Right  Down  Space",
         [SlideshowHelpTopic.Previous] = "Left  Up  Option+Space",
         [SlideshowHelpTopic.InOrder] = "Option+Right  Option+Left",
         [SlideshowHelpTopic.FirstLast] = "Home  End",
-        [SlideshowHelpTopic.Folders] = "Cmd+Right  Cmd+Left",
+        [SlideshowHelpTopic.Folders] = "Ctrl+Right  Ctrl+Left",
         [SlideshowHelpTopic.Pages] = "Page Up  Page Down",
         [SlideshowHelpTopic.Timer] = "1-9",
         [SlideshowHelpTopic.StopTimer] = "0",
@@ -60,11 +65,19 @@ internal sealed class SlideshowWindowController : NSWindowController
     private readonly OverlayPanel _messagePanel;
     private readonly OverlayPanel _toastPanel;
     private readonly string _helpText;
+    private readonly FolderJumper _jumper;
+    private readonly SlidePreloadCache _preloadCache;
     private NSApplicationPresentationOptions _previousPresentationOptions;
     private NSTimer? _timer;
     private NSTimer? _toastTimer;
     private int _displayVersion;
+    private long _lastNavTicks;
+    private bool _closed;
     private LoadedImage? _current;
+
+    /// <summary>The slideshow jumped to another folder (Ctrl+Right/Ctrl+Left) - the browser follows along in the
+    /// background (<see cref="MainWindowController"/>'s own debounce, matching Windows' SlideshowFollow).</summary>
+    public event Action<string>? FolderJumped;
 
     /// <summary>EXIF for the slide on screen, read once alongside its decode (<see cref="DisplayCurrentAsync"/>)
     /// rather than every time the info overlay refreshes - zoom, pan, rotate and flip all call
@@ -75,13 +88,20 @@ internal sealed class SlideshowWindowController : NSWindowController
     public string? LastShownPath { get; private set; }
     public event Action? Closed;
 
-    public SlideshowWindowController(AppSettings settings, IReadOnlyList<string> files, int startIndex, bool random)
-        : this(settings, CreateWindow())
+    /// <param name="startFolder">The folder the slideshow was started from, if there was one - Ctrl+Right/
+    /// Ctrl+Left are relative to it while the slide on screen is inside it (<see cref="FolderJumper"/>).</param>
+    /// <param name="preloadCache">The browser's own preload cache (<see cref="MainWindowController"/>) - reused
+    /// rather than starting fresh, so a slide the browser already warmed up doesn't get decoded twice.</param>
+    public SlideshowWindowController(AppSettings settings, IReadOnlyList<string> files, int startIndex, bool random,
+        DirectoryScanner scanner, SortOrder sortOrder, bool includeSubfolders, string? startFolder, SlidePreloadCache preloadCache)
+        : this(settings, CreateWindow(), scanner, sortOrder, includeSubfolders, startFolder, preloadCache)
     {
         _state.Load(files, startIndex, random);
     }
 
-    private SlideshowWindowController(AppSettings settings, FullScreenWindow window) : base(window)
+    private SlideshowWindowController(AppSettings settings, FullScreenWindow window,
+        DirectoryScanner scanner, SortOrder sortOrder, bool includeSubfolders, string? startFolder,
+        SlidePreloadCache preloadCache) : base(window)
     {
         _settings = settings;
         _window = window;
@@ -89,6 +109,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (settings.SlideshowAutoAdvance) _state.SetAutoAdvance(settings.SlideshowAutoAdvanceSeconds);
         _overlay = new SlideshowOverlay(settings);
         _helpText = SlideshowHelp.Build(HelpKeys, MouseHelp, trashName: "Trash");
+        _jumper = new FolderJumper(startFolder, scanner, sortOrder, includeSubfolders);
+        _preloadCache = preloadCache;
 
         _imageView = new SlideImageView(window.ContentView!.Bounds)
         {
@@ -182,7 +204,9 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.MoreExif: _overlay.ToggleMoreExif(); UpdateInfo(); break;
             case SlideshowCommand.TogglePath: _overlay.TogglePath(); UpdateInfo(); break;
             case SlideshowCommand.Help: ToggleHelp(); break;
-            // NextFolder/PreviousFolder: Round 5. Delete: Round 6.
+            case SlideshowCommand.NextFolder: _ = JumpToSiblingFolderAsync(+1); break;
+            case SlideshowCommand.PreviousFolder: _ = JumpToSiblingFolderAsync(-1); break;
+            // Delete: Round 6.
         }
     }
 
@@ -190,9 +214,27 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// raises CurrentChanged on an actual move, which triggers <see cref="DisplayCurrentAsync"/>.</summary>
     private JumpResult? Navigate(Func<JumpResult?> move)
     {
+        _lastNavTicks = Environment.TickCount64;   // before moving: a cached slide displays (and preloads) synchronously
         var result = move();
         if (result == JumpResult.Blocked) AppKitFramework.NSBeep();
         return result;
+    }
+
+    /// <summary>Ctrl+Right/Ctrl+Left: loads the next or previous folder with images (<see cref="FolderJumper"/>
+    /// decides which, and what to say in the toast). Key repeat while a folder is still loading is ignored.</summary>
+    private async Task JumpToSiblingFolderAsync(int direction)
+    {
+        if (_closed) return;
+        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 10));
+        if (_closed || result.Outcome == FolderJumpOutcome.Busy) return;
+        if (result.ShouldBeep) AppKitFramework.NSBeep();
+        if (result.Target is { } target)
+        {
+            // Keep a shuffled slideshow shuffled; the new folder starts on its first image and is then shuffled.
+            _state.Load(target.Files, 0, _state.RandomMode);   // raises CurrentChanged -> shows the first slide
+            FolderJumped?.Invoke(target.Path);
+        }
+        if (result.Message is { } message) ShowToast(message);
     }
 
     /// <summary>Rotate/Flip are temporary, in-memory-only adjustments for this slideshow session - never
@@ -331,18 +373,30 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         _window.Title = DisplayText.SlideshowTitle(path);
 
-        int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
-        var (loaded, exif) = await Task.Run(() => (SlideDecoder.Load(path, decodeTarget), ExifReader.Read(path)));
+        LoadedImage? loaded;
+        if (_preloadCache.TryGet(path, out var cached) && cached.Info.MatchesFile(path))
+        {
+            loaded = cached;
+            _currentExif = await Task.Run(() => ExifReader.Read(path));
+        }
+        else
+        {
+            int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
+            ExifData? exif;
+            (loaded, exif) = await Task.Run(() => (SlideDecoder.Load(path, decodeTarget), ExifReader.Read(path)));
+            _currentExif = exif;
+            if (loaded != null) _preloadCache.Set(path, loaded);
+        }
         if (version != _displayVersion) return;
 
         _current = loaded;
-        _currentExif = exif;
         if (loaded == null)
         {
             _imageView.Clear();
             _messagePanel.Show(DisplayText.CouldNotOpen(path), null, _window.ContentView!.Bounds);
             UpdateInfo();
             RestartTimer();
+            Preload();
             return;
         }
 
@@ -356,6 +410,18 @@ internal sealed class SlideshowWindowController : NSWindowController
         RestartTimer();
 
         _ = EnsureFullResolutionIfNeededAsync();
+        Preload();
+    }
+
+    /// <summary>Decodes the next few slides and the previous one ahead of time (<see cref="SlidePreloadCache.Ahead"/>/
+    /// <see cref="SlidePreloadCache.Behind"/>), so advancing feels instant - but not while the user is still
+    /// flipping through slides quickly (holding an arrow key, or spinning the wheel), since whatever's decoded
+    /// in between gets thrown away unseen.</summary>
+    private void Preload()
+    {
+        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
+        int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
+        _preloadCache.Preload(_state.Files, _state.CurrentIndex, decodeTarget, SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
     }
 
     /// <summary>If the user has zoomed in far enough that the current (possibly scaled) decode would look
@@ -372,7 +438,9 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         int version = _displayVersion;
         var full = await Task.Run(() => SlideDecoder.Load(path, 0));
-        if (version != _displayVersion || full == null) return;
+        if (full == null) return;
+        _preloadCache.Set(path, full);
+        if (version != _displayVersion) return;
         _current = full;
         _imageView.SwapBitmap(full.Bitmap);
     }
@@ -381,6 +449,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     private void OnWillClose()
     {
+        _closed = true;
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
         NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;

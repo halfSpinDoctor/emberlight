@@ -34,10 +34,10 @@ internal static class SlideshowCommandMap
         bool alt = (mods & NSEventModifierMask.AlternateKeyMask) != 0;
         ushort code = evt.KeyCode;
 
-        // Cmd+Right/Left: folder jump. Windows uses Ctrl+Right/Left; Ctrl+arrows switch Spaces on macOS, so
-        // mac/PLAN.md moves this to Cmd+Right/Left. Any other Cmd combination is left alone (e.g. Cmd+Q), same
-        // as Windows leaves other Ctrl shortcuts alone.
-        if (cmd && !ctrl && !alt)
+        // Ctrl+Right/Left: folder jump, matching Windows' SlideshowWindow.MapKey exactly. (Ctrl+arrows usually
+        // switch Spaces on macOS - mac/PLAN.md originally moved this to Cmd+Right/Left to avoid that collision,
+        // but the user prefers matching Windows and confirmed Ctrl+arrows are free on their own machines.)
+        if (ctrl && !cmd && !alt)
         {
             if (code == KeyRight) return new SlideshowInput(SlideshowCommand.NextFolder);
             if (code == KeyLeft) return new SlideshowInput(SlideshowCommand.PreviousFolder);
