@@ -63,7 +63,9 @@ internal static class SlideshowCommandMap
             '!' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0.5),
             '@' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 1.5),
             '*' => new SlideshowInput(SlideshowCommand.ResetView),
-            '+' or '=' => new SlideshowInput(SlideshowCommand.ZoomIn),
+            // Matches Windows: unshifted '=' is Actual Size, only shifted '+' zooms in (SlideshowWindow.MapKey).
+            '=' => new SlideshowInput(SlideshowCommand.ActualSize),
+            '+' => new SlideshowInput(SlideshowCommand.ZoomIn),
             '-' or '_' => new SlideshowInput(SlideshowCommand.ZoomOut),
             'l' or 'L' => new SlideshowInput(SlideshowCommand.RotateLeft),
             'r' or 'R' => new SlideshowInput(SlideshowCommand.RotateRight),

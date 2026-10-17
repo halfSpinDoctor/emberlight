@@ -6,7 +6,6 @@ namespace Emberlight.Mac;
 internal sealed class FullScreenWindow : NSWindow
 {
     public Action<NSEvent>? HandleKeyDown;
-    public Action<NSEvent>? HandleMouseDown;
 
     public FullScreenWindow(CGRect frame)
         : base(frame, NSWindowStyle.Borderless, NSBackingStore.Buffered, false)
@@ -24,6 +23,4 @@ internal sealed class FullScreenWindow : NSWindow
     public override bool CanBecomeKeyWindow => true;
 
     public override void KeyDown(NSEvent theEvent) => HandleKeyDown?.Invoke(theEvent);
-
-    public override void MouseDown(NSEvent theEvent) => HandleMouseDown?.Invoke(theEvent);
 }

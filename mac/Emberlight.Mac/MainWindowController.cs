@@ -131,7 +131,7 @@ internal sealed class MainWindowController : NSWindowController
         int startIndex = selected != null ? Math.Max(0, _grid.Items.IndexOf(selected)) : 0;
         var files = _grid.Items.Select(i => i.Path).ToList();
 
-        _slideshow = new SlideshowWindowController(files, startIndex, _settings.SlideshowRandom);
+        _slideshow = new SlideshowWindowController(_settings, files, startIndex, _settings.SlideshowRandom);
         _slideshow.Closed += () =>
         {
             _slideshow = null;
