@@ -12,9 +12,12 @@ public sealed class AppDelegate : NSApplicationDelegate
     {
         _settings = SettingsStore.Load(AppPaths.SettingsPath);
 
-        NSApplication.SharedApplication.MainMenu = AppMenu.Build(ShowSettings);
-
         _mainWindow = new MainWindowController(_settings);
+
+        var mainMenu = AppMenu.Build(ShowSettings);
+        mainMenu.AddItem(_mainWindow.BuildViewMenu());
+        NSApplication.SharedApplication.MainMenu = mainMenu;
+
         _mainWindow.ShowWindow();
     }
 

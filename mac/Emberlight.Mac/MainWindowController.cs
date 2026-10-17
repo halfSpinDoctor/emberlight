@@ -20,6 +20,8 @@ internal sealed class MainWindowController : NSWindowController
     private readonly DirectoryScanner _scanner;
     private readonly FileListing<ThumbnailItem> _listing;
 
+    private readonly Dictionary<SortField, NSMenuItem> _sortMenuItems = new();
+
     private string? _currentFolder;
     private CancellationTokenSource? _scanCts;
 
@@ -69,6 +71,51 @@ internal sealed class MainWindowController : NSWindowController
         UpdateStatus();
         UpdateInfoPanel();
         _ = _tree.LoadRootsAsync();
+    }
+
+    /// <summary>The View menu: Sort By, Show Filenames, Refresh. Built here (rather than a standalone menu
+    /// class) since every command needs this window's own state - the Core decisions (what "select this sort
+    /// field" does, the fixed list of sort fields) still live in SortOrder; this is just wiring.</summary>
+    public NSMenuItem BuildViewMenu()
+    {
+        var sortMenu = new NSMenu("Sort By");
+        foreach (var (field, label) in SortOrder.Choices)
+        {
+            var item = new NSMenuItem(label);
+            item.Activated += (_, _) => _ = ApplySortAsync(field);
+            sortMenu.AddItem(item);
+            _sortMenuItems[field] = item;
+        }
+
+        var menu = new NSMenu("View");
+        menu.AddItem(new NSMenuItem("Sort By") { Submenu = sortMenu });
+        menu.AddItem(NSMenuItem.SeparatorItem);
+
+        var showFilenames = new NSMenuItem("Show Filenames")
+        {
+            State = _settings.ShowFilenames ? NSCellStateValue.On : NSCellStateValue.Off,
+        };
+        showFilenames.Activated += (_, _) =>
+        {
+            _settings.ShowFilenames = !_settings.ShowFilenames;
+            showFilenames.State = _settings.ShowFilenames ? NSCellStateValue.On : NSCellStateValue.Off;
+            _grid.ShowFilenamesChanged();
+        };
+        menu.AddItem(showFilenames);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+
+        // Cmd+Shift+R: mac/PLAN.md's proposed-pending-confirmation shortcut (Cmd+R alone is Random, matching
+        // the status bar/Slideshow menu checkbox once that exists).
+        var refresh = new NSMenuItem("Refresh")
+        {
+            KeyEquivalent = "r",
+            KeyEquivalentModifierMask = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask,
+        };
+        refresh.Activated += (_, _) => { if (_currentFolder != null) _ = NavigateAsync(_currentFolder); };
+        menu.AddItem(refresh);
+
+        SyncViewMenu();
+        return new NSMenuItem("View") { Submenu = menu };
     }
 
     private async Task NavigateAsync(string path)
@@ -128,6 +175,26 @@ internal sealed class MainWindowController : NSWindowController
         else
         {
             _infoPanel.Show(DisplayText.InfoPanelHeader(selected.Count, null), "");
+        }
+    }
+
+    /// <summary>Picking the active field again reverses it; a different field starts at SortOrder.Select's
+    /// default direction. Re-sorts the existing list in place (FileListing.SortAsync) rather than rescanning.</summary>
+    private async Task ApplySortAsync(SortField field)
+    {
+        _listing.SetOrder(_listing.Order.Select(field));
+        _settings.SortOrder = _listing.Order;
+        SyncViewMenu();
+        if (_grid.Items.Count > 0) await _listing.SortAsync();
+    }
+
+    private void SyncViewMenu()
+    {
+        foreach (var (field, item) in _sortMenuItems)
+        {
+            bool active = field == _listing.Order.Key;
+            item.State = active ? NSCellStateValue.On : NSCellStateValue.Off;
+            item.Title = active ? $"{SortOrder.LabelFor(field)} {(_listing.Order.Descending ? "▼" : "▲")}" : SortOrder.LabelFor(field);
         }
     }
 

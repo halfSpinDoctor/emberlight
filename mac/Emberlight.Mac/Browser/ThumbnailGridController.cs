@@ -81,7 +81,13 @@ internal sealed class ThumbnailGridController
         View.ReloadData();
     }
 
-    public void ShowFilenamesChanged() => View.ReloadData();
+    public void ShowFilenamesChanged()
+    {
+        // Cell height depends on whether a caption is shown (ThumbnailGridMath.CellHeight) - not just the
+        // image, so this needs the same item-size recompute as a cell-width change.
+        UpdateItemSize();
+        View.ReloadData();
+    }
 
     public void Invalidate(string path) => _loader.Invalidate(path);
 
@@ -103,10 +109,20 @@ internal sealed class ThumbnailGridController
         if (View.GetItem(indexPath) is ThumbnailCollectionItem cell) cell.Configure(item, _settings.ShowFilenames);
     }
 
-    private void RequestThumbnail(NSIndexPath indexPath)
+    // A cache hit inside Request() calls Show() synchronously, before WillDisplayItem below returns - at that
+    // exact point in the display cycle, View.GetItem(indexPath) can't reliably find the cell AppKit is in the
+    // middle of installing (confirmed by testing: thumbnails went blank on every resize, since
+    // CellWidthChanged/ShowFilenamesChanged's ReloadData() tears down and recreates every visible cell, each
+    // one hitting this exact path). Configuring the cell we were actually handed, directly and unconditionally
+    // after requesting, sidesteps that lookup for the synchronous case; Show() below still has to fall back to
+    // the indirect lookup for a genuinely async decode delivered after this cell may have scrolled away.
+    private void PrepareForDisplay(ThumbnailCollectionItem cell, NSIndexPath indexPath)
     {
         int index = (int)indexPath.Item;
-        if (index >= 0 && index < Items.Count) _loader.Request(Items[index]);
+        if (index < 0 || index >= Items.Count) return;
+        var item = Items[index];
+        _loader.Request(item);
+        cell.Configure(item, _settings.ShowFilenames);
     }
 
     private void ReleaseThumbnail(NSIndexPath indexPath)
@@ -142,7 +158,7 @@ internal sealed class ThumbnailGridController
             => _owner._onSelectionChanged?.Invoke();
 
         public override void WillDisplayItem(NSCollectionView collectionView, NSCollectionViewItem item, NSIndexPath indexPath)
-            => _owner.RequestThumbnail(indexPath);
+            => _owner.PrepareForDisplay((ThumbnailCollectionItem)item, indexPath);
 
         public override void DisplayingItemEnded(NSCollectionView collectionView, NSCollectionViewItem item, NSIndexPath indexPath)
             => _owner.ReleaseThumbnail(indexPath);
