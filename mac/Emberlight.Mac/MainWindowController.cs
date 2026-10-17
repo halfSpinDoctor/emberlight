@@ -14,8 +14,22 @@ internal sealed class MainWindowController : NSWindowController
     private const string AutosaveName = "MainWindow";
     private const double StatusBarHeight = 36;
 
+    /// <summary>Folder-tree roots hidden by default on a fresh settings file (AppSettings.IgnoredTreeRootPatterns -
+    /// see FolderTreeController.PollDrivesAsync): macOS-internal mounts DriveInfo reports that are never useful to
+    /// browse. The user's own list, 2026-10-17 (confirmed spelling: "com.apple", not "come.apple").</summary>
+    private static readonly string[] DefaultIgnoredTreeRootPatterns =
+    [
+        "/dev",
+        "/System/*",
+        "/Volumes/.timemachine/*",
+        "/Volumes/com.apple.TimeMachine.localsnapshots/*",
+        "/Volumes/Recovery",
+    ];
+
     private readonly AppSettings _settings;
+    private readonly PinnedFolders _pins;
     private readonly FolderTreeController _tree;
+    private readonly PinListController _pinList;
     private readonly ThumbnailGridController _grid;
     private readonly StatusBarController _statusBar;
     private readonly InfoPanelController _infoPanel;
@@ -42,23 +56,51 @@ internal sealed class MainWindowController : NSWindowController
     private bool _isLoading;
     private NSMenuItem? _infoPanelMenuItem;
     private int _infoPanelVersion;
+    private NSMenu? _pinnedMenu;
+    private NSMenuItem? _pinCurrentItem;
+    private NSScrollView? _pinScrollView;
+    private NSView? _pinDivider;
+    private NSScrollView? _treeScrollView;
+    private int _pinOpenVersion;
 
     public MainWindowController(AppSettings settings)
-        : this(settings, new FolderTreeController(), new ThumbnailGridController(settings),
+        : this(settings, new PinnedFolders(settings.PinnedFolders, settings.PinnedFolderNames))
+    {
+    }
+
+    private MainWindowController(AppSettings settings, PinnedFolders pins)
+        : this(settings, pins, new FolderTreeController(settings, pins), new PinListController(pins), new ThumbnailGridController(settings),
             new StatusBarController(new CGRect(0, 0, settings.MainWindowWidth, StatusBarHeight), settings),
             new InfoPanelController(new CGRect(0, 0, settings.InfoPanelWidth, settings.MainWindowHeight - StatusBarHeight)))
     {
     }
 
-    private MainWindowController(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid,
-        StatusBarController statusBar, InfoPanelController infoPanel)
-        : base(CreateWindow(settings, tree, grid, statusBar, infoPanel))
+    private MainWindowController(AppSettings settings, PinnedFolders pins, FolderTreeController tree, PinListController pinList,
+        ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel)
+        : base(CreateWindow(settings, pins, tree, pinList, grid, statusBar, infoPanel,
+            out NSScrollView pinScrollView, out NSView pinDivider, out NSScrollView treeScrollView))
     {
         _settings = settings;
+        _pins = pins;
         _tree = tree;
+        _pinList = pinList;
         _grid = grid;
         _statusBar = statusBar;
         _infoPanel = infoPanel;
+        _pinScrollView = pinScrollView;
+        _pinDivider = pinDivider;
+        _treeScrollView = treeScrollView;
+        // The tree column's own autoresizing mask only keeps treeScrollView's *height* correct as the window
+        // resizes (it's the one flexible child); pinScrollView and pinDivider have no Y-flexibility at all; they
+        // don't need to move on a resize (their top-of-column position is fixed), but UpdatePinListLayout is the
+        // single place that knows the current pin count/height, so re-running it here too keeps all three
+        // explicitly consistent rather than leaving two different mechanisms (autoresizing + manual relayout)
+        // to agree with each other by coincidence.
+        if (_pinScrollView.Superview is { } treeColumn)
+        {
+            treeColumn.PostsFrameChangedNotifications = true;
+            NSNotificationCenter.DefaultCenter.AddObserver(NSView.FrameChangedNotification, _ => UpdatePinListLayout(), treeColumn);
+        }
         _scanner = new DirectoryScanner(new ImageFileTypes());
         // The Mac port's own default is ascending Full Path (the user's preference for this build) rather
         // than Core's Name-ascending default (which matches the original app, for Windows) - only when
@@ -68,6 +110,12 @@ internal sealed class MainWindowController : NSWindowController
             ? new SortOrder(SortField.FilePath, Descending: false)
             : settings.SortOrder;
         settings.SortOrder = sortOrder;
+        // Same "only when untouched" convention as the sort order above: a Mac-only default (DriveInfo surfaces
+        // a handful of macOS-internal mounts that are never useful to browse - hidden Time Machine snapshot
+        // volumes, /dev, /System's internal volumes, Recovery), user-editable afterwards (hand-edit settings.json
+        // for now; there's no settings UI yet).
+        if (settings.IgnoredTreeRootPatterns.Count == 0)
+            settings.IgnoredTreeRootPatterns = DefaultIgnoredTreeRootPatterns.ToList();
         _listing = new FileListing<ThumbnailItem>(_grid.Items, path => new ThumbnailItem(path), i => i.Path,
             sortOrder, _grid.ReplaceAll);
         _subfolders = new SubfolderScope(settings);
@@ -76,6 +124,11 @@ internal sealed class MainWindowController : NSWindowController
         WindowFrameAutosaveName = AutosaveName;
 
         _tree.OnFolderSelected(path => _ = NavigateAsync(path));
+        _tree.OnTogglePin(TogglePin);
+        _pinList.OnOpen(OpenPinned);
+        _pinList.OnUnpin(path => { _pins.Unpin(path); PinsChanged(); });
+        _pinList.OnMove((path, delta) => { if (_pins.Move(path, delta)) PinsChanged(); });
+        _pinList.OnRename(RenamePin);
         _grid.OnSelectionChanged(() =>
         {
             UpdateStatus();
@@ -111,13 +164,16 @@ internal sealed class MainWindowController : NSWindowController
         // NSOutlineView/NSCollectionView, as first responder, apparently claim the key before the menu system's
         // own key-equivalent dispatch sees it). A local monitor intercepts it before AppKit routes it anywhere.
         // The returned token must be kept (here, as a field) or AddLocalMonitorForEventsMatchingMask's handler
-        // can be garbage collected almost immediately, silently ending the monitor.
+        // can be garbage collected almost immediately, silently ending the monitor. Local monitors fire for every
+        // window in the app, not just this one - without the evt.Window check below, Return in PinNameWindow (or
+        // any future dialog) was stolen before the dialog's own OK button ever saw it, so renaming a pin with
+        // Enter silently started a slideshow behind the still-open dialog instead.
         const ushort keyReturn = 36;
         const NSEventModifierMask relevantMods = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask
             | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ShiftKeyMask;
         _returnKeyMonitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown, evt =>
         {
-            if (evt.KeyCode == keyReturn && (evt.ModifierFlags & relevantMods) == 0)
+            if (evt.KeyCode == keyReturn && (evt.ModifierFlags & relevantMods) == 0 && evt.Window == Window)
             {
                 StartSlideshow();
                 return null!;
@@ -134,8 +190,8 @@ internal sealed class MainWindowController : NSWindowController
         _ = _tree.LoadRootsAsync();
     }
 
-    /// <summary>The File menu: Open Folder and Start Slideshow. Copy To/Move To/Rename/Trash are deliberately
-    /// not planned for this port unless the user asks again (see mac/CLAUDE.md).</summary>
+    /// <summary>The File menu: Open Folder, Pinned Folders and Start Slideshow. Copy To/Move To/Rename/Trash are
+    /// deliberately not planned for this port unless the user asks again (see mac/CLAUDE.md).</summary>
     public NSMenuItem BuildFileMenu()
     {
         var menu = new NSMenu("File");
@@ -143,6 +199,15 @@ internal sealed class MainWindowController : NSWindowController
         open.Activated += (_, _) => ShowOpenFolderPanel();
         menu.AddItem(open);
         menu.AddItem(NSMenuItem.SeparatorItem);
+
+        // Rebuilt (RebuildPinnedMenu) after every pin/unpin/rename/move; the delegate also refreshes just the
+        // "Pin/Unpin Current Folder" item's title/enabled state right before the submenu opens, in case the
+        // folder on screen changed since the last rebuild (matches Windows' OnFileMenuOpened).
+        _pinnedMenu = new NSMenu("Pinned Folders") { Delegate = new PinnedMenuDelegate(this) };
+        RebuildPinnedMenu();
+        menu.AddItem(new NSMenuItem("Pinned Folders") { Submenu = _pinnedMenu });
+        menu.AddItem(NSMenuItem.SeparatorItem);
+
         // NSMenuItem.KeyEquivalentModifierMask defaults to Command when not set explicitly, so without this
         // the shortcut would actually be Cmd+Return, not the plain Return Windows uses.
         var start = new NSMenuItem("Start Slideshow") { KeyEquivalent = "\r", KeyEquivalentModifierMask = 0 };
@@ -150,6 +215,114 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(start);
         return new NSMenuItem("File") { Submenu = menu };
     }
+
+    /// <summary>Rebuilds every per-pin item (label, Cmd+1..9 - AppKit shows and dispatches the key equivalent on
+    /// its own, unlike Windows' explicit InputGestureText/MapWindowKey), the "No pinned folders" placeholder, and
+    /// "Pin/Unpin Current Folder" - the Mac equivalent of Windows' RebuildPins (minus the pin list itself, which
+    /// PinsChanged refreshes separately via _pinList.Rebuild).</summary>
+    private void RebuildPinnedMenu()
+    {
+        if (_pinnedMenu == null) return;
+        _pinnedMenu.RemoveAllItems();
+        var labels = _pins.Labels();
+        for (int i = 0; i < _pins.Count; i++)
+        {
+            string path = _pins.Paths[i];
+            var item = new NSMenuItem(labels[i]) { ToolTip = _pins.ToolTip(i, "⌘") };
+            if (PinnedFolders.ShortcutText(i, "") is { } digit) item.KeyEquivalent = digit;
+            item.Activated += (_, _) => { if (!PathUtil.SamePath(path, _currentFolder)) OpenPinned(path); };
+            _pinnedMenu.AddItem(item);
+        }
+        if (_pins.Count == 0) _pinnedMenu.AddItem(new NSMenuItem("No pinned folders") { Enabled = false });
+        _pinnedMenu.AddItem(NSMenuItem.SeparatorItem);
+        _pinCurrentItem = new NSMenuItem(_pins.PinCommandText(_currentFolder, "Current Folder")) { Enabled = _currentFolder != null };
+        _pinCurrentItem.Activated += (_, _) => { if (_currentFolder != null) TogglePin(_currentFolder); };
+        _pinnedMenu.AddItem(_pinCurrentItem);
+    }
+
+    private void RefreshPinCurrentItem()
+    {
+        if (_pinCurrentItem == null) return;
+        _pinCurrentItem.Title = _pins.PinCommandText(_currentFolder, "Current Folder");
+        _pinCurrentItem.Enabled = _currentFolder != null;
+    }
+
+    private sealed class PinnedMenuDelegate : NSMenuDelegate
+    {
+        private readonly MainWindowController _owner;
+        public PinnedMenuDelegate(MainWindowController owner) => _owner = owner;
+        public override void MenuWillOpen(NSMenu menu) => _owner.RefreshPinCurrentItem();
+    }
+
+    private void TogglePin(string path)
+    {
+        if (!_pins.Unpin(path)) _pins.Pin(path);
+        PinsChanged();
+    }
+
+    private void RenamePin(string path)
+    {
+        int index = _pins.IndexOf(path);
+        if (index < 0) return;
+        string shown = _pins.Labels()[index];
+        string? typed = PinNameWindow.Show(Window!, _pins.Paths[index], shown);
+        if (typed != null && _pins.Rename(path, typed, shown)) PinsChanged();
+    }
+
+    /// <summary>Persists the pins immediately (not just at quit, matching Windows' PinsChanged) and refreshes
+    /// every UI surface that shows them.</summary>
+    private void PinsChanged()
+    {
+        _settings.PinnedFolders = _pins.Paths.ToList();
+        _settings.PinnedFolderNames = _pins.Names.ToDictionary();
+        _pinList.Rebuild();
+        _pinList.HighlightCurrent(_currentFolder);
+        UpdatePinListLayout();
+        RebuildPinnedMenu();
+        if (!SettingsStore.Save(_settings, AppPaths.SettingsPath)) _statusBar.SetStatusText(PinnedFolders.NotSaved);
+    }
+
+    /// <summary>Opens a pinned folder the way File &gt; Open does. Whether it exists is checked off the main
+    /// thread: it may be on a drive or share that isn't connected, which can take a while to answer. A missing
+    /// folder stays pinned (matches Windows' OpenPinned).</summary>
+    private async void OpenPinned(string path)
+    {
+        int version = ++_pinOpenVersion;
+        bool exists = await Task.Run(() => Directory.Exists(path));
+        if (version != _pinOpenVersion) return;   // another pin was picked meanwhile
+        if (!exists)
+        {
+            _statusBar.SetStatusText(PinnedFolders.NotFound(path));
+            _pinList.HighlightCurrent(_currentFolder);   // selecting the missing pin above moved it; undo that
+            return;
+        }
+        OpenFolder(path);
+    }
+
+    /// <summary>The pin list's and tree's fixed heights/positions above the tree don't respond to the tree
+    /// column's own width/height changes on their own (springs-and-struts autoresizing only reacts to the
+    /// *container* resizing, not a sibling's frame changing) - called after every pin/unpin, mirroring
+    /// SetInfoPanelVisible's manual frame recompute for the same reason.</summary>
+    private void UpdatePinListLayout()
+    {
+        if (_pinScrollView?.Superview is not { } column || _pinDivider == null || _treeScrollView == null) return;
+        double pinHeight = PinListHeight(_pins.Count);
+        double columnHeight = column.Frame.Height, width = column.Frame.Width;
+
+        _pinScrollView.Hidden = pinHeight <= 0;
+        _pinDivider.Hidden = pinHeight <= 0;
+        _pinScrollView.Frame = new CGRect(0, columnHeight - pinHeight, width, pinHeight);
+        _pinDivider.Frame = new CGRect(0, columnHeight - pinHeight - DividerHeight, width, DividerHeight);
+        double treeTop = pinHeight > 0 ? pinHeight + DividerHeight : 0;
+        _treeScrollView.Frame = new CGRect(0, 0, width, columnHeight - treeTop);
+    }
+
+    private const double DividerHeight = 1, PinListPadding = 4;
+
+    /// <summary>Zero while nothing is pinned (the pin list is hidden entirely, like Windows' PinList.Visibility),
+    /// otherwise about six 22px rows before it scrolls (Windows' MaxHeight="142" with Padding="0,2").</summary>
+    private static double PinListHeight(int pinCount)
+        => pinCount > 0 ? Math.Min(pinCount, PinListController.VisibleRowCount) * PinListController.RowHeight + PinListPadding : 0;
 
     /// <summary>File > Open Folder (Cmd+O) - matches Windows' OnOpenFolder: a native folder picker, defaulting
     /// to the folder on screen, that opens whatever was chosen.</summary>
@@ -349,6 +522,7 @@ internal sealed class MainWindowController : NSWindowController
         var cts = new CancellationTokenSource();
         _scanCts = cts;
         _currentFolder = path;
+        _pinList.HighlightCurrent(path);
         _watcher.Stop();
         _listing.ResetMetadata();
 
@@ -515,8 +689,9 @@ internal sealed class MainWindowController : NSWindowController
         SyncViewMenu();
     }
 
-    private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid,
-        StatusBarController statusBar, InfoPanelController infoPanel)
+    private static NSWindow CreateWindow(AppSettings settings, PinnedFolders pins, FolderTreeController tree, PinListController pinList,
+        ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel,
+        out NSScrollView pinScrollView, out NSView pinDivider, out NSScrollView treeScrollView)
     {
         var contentRect = new CGRect(0, 0, settings.MainWindowWidth, settings.MainWindowHeight);
         var window = new NSWindow(contentRect,
@@ -524,13 +699,15 @@ internal sealed class MainWindowController : NSWindowController
             NSBackingStore.Buffered, false)
         {
             Title = "Emberlight",
-            ContentView = BuildContent(contentRect, settings, tree, grid, statusBar, infoPanel),
+            ContentView = BuildContent(contentRect, settings, pins, tree, pinList, grid, statusBar, infoPanel,
+                out pinScrollView, out pinDivider, out treeScrollView),
         };
         return window;
     }
 
-    private static NSView BuildContent(CGRect contentRect, AppSettings settings, FolderTreeController tree,
-        ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel)
+    private static NSView BuildContent(CGRect contentRect, AppSettings settings, PinnedFolders pins, FolderTreeController tree,
+        PinListController pinList, ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel,
+        out NSScrollView pinScrollView, out NSView pinDivider, out NSScrollView treeScrollView)
     {
         var root = new NSView(contentRect);
 
@@ -546,12 +723,57 @@ internal sealed class MainWindowController : NSWindowController
         double infoWidth = settings.InfoPanelVisible ? settings.InfoPanelWidth : 0;
         double gridWidth = Math.Max(100, contentRect.Width - treeWidth - infoWidth);
 
-        var treeScroll = Scrollable(tree.View, new CGRect(0, 0, treeWidth, splitHeight));
+        // The tree column: the pin list (collapsed to zero height until something is pinned) above a 1px divider
+        // above the folder tree, which fills the rest - matches Windows' PinList/divider/TreeView stack. The
+        // height only needs the pin *count* (already known from settings), not the labels - Rebuild() itself
+        // waits until the column has its real width (below), or the cell text field's initial frame is computed
+        // from the column's placeholder width and never recovers (confirmed: blank pin text until the next
+        // Rebuild - e.g. a rename - by which point the column width is already correct).
+        double pinHeight = PinListHeight(pins.Count);
+        var treeColumn = new NSView(new CGRect(0, 0, treeWidth, splitHeight))
+        {
+            AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+        };
+
+        // Captured into locals before use in the closures below - an out parameter (needed so the caller can
+        // keep these for later resizing; see UpdatePinListLayout) can't be referenced inside a lambda.
+        var pinScroll = Scrollable(pinList.View, new CGRect(0, splitHeight - pinHeight, treeWidth, pinHeight));
+        pinScrollView = pinScroll;
+        pinScroll.AutoresizingMask = NSViewResizingMask.WidthSizable;   // fixed to the top, fixed height
+        // Scrollable() doesn't set these (tree/grid never need pixel-exact sizing), but PinListHeight below sizes
+        // this scroll view to *exactly* fit a given row count with no slack to spare - the classic bezel border
+        // NSScrollView otherwise draws by default eats a couple of px off each edge, which was just enough on its
+        // own to make the content taller than the visible area and trigger a scrollbar with nothing to scroll.
+        pinScroll.BorderType = NSBorderType.NoBorder;
+        pinScroll.AutomaticallyAdjustsContentInsets = false;
+        pinScroll.ContentInsets = new NSEdgeInsets(0, 0, 0, 0);
+        pinScroll.Hidden = pinHeight <= 0;
+        pinScroll.ContentView.PostsFrameChangedNotifications = true;
+        NSNotificationCenter.DefaultCenter.AddObserver(NSView.FrameChangedNotification,
+            _ => pinList.FitColumnToWidth(pinScroll.ContentView.Bounds.Width), pinScroll.ContentView);
+        pinList.FitColumnToWidth(pinScroll.ContentView.Bounds.Width);
+        pinList.Rebuild();   // only now does the column have its real width - see the comment above pinHeight
+
+        pinDivider = new NSBox(new CGRect(0, splitHeight - pinHeight - DividerHeight, treeWidth, DividerHeight))
+        {
+            BoxType = NSBoxType.NSBoxSeparator,
+            AutoresizingMask = NSViewResizingMask.WidthSizable,
+            Hidden = pinHeight <= 0,
+        };
+
+        double treeTop = pinHeight > 0 ? pinHeight + DividerHeight : 0;
+        var treeScroll = Scrollable(tree.View, new CGRect(0, 0, treeWidth, splitHeight - treeTop));
+        treeScrollView = treeScroll;
         treeScroll.ContentView.PostsFrameChangedNotifications = true;
         NSNotificationCenter.DefaultCenter.AddObserver(NSView.FrameChangedNotification,
             _ => tree.FitColumnToWidth(treeScroll.ContentView.Bounds.Width), treeScroll.ContentView);
         tree.FitColumnToWidth(treeScroll.ContentView.Bounds.Width);
-        split.AddSubview(treeScroll);
+
+        treeColumn.AddSubview(pinScroll);
+        treeColumn.AddSubview(pinDivider);
+        treeColumn.AddSubview(treeScroll);
+        split.AddSubview(treeColumn);
+
         split.AddSubview(Scrollable(grid.View, new CGRect(0, 0, gridWidth, splitHeight)));
         // InfoPanelController's own constructor sizes it to settings.InfoPanelWidth regardless of visibility;
         // override that here so the split view lays out with it actually collapsed when starting hidden.

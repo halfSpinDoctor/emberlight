@@ -50,6 +50,14 @@ the Windows app is unchanged. What the Mac passes:
    `SlideshowHelp.Build(keys, footer, "Trash")` (default `FileDeletion.RecycleBin`).
 3. **Pin shortcut text** - `PinnedFolders.ShortcutText(i, "⌘")` and `pins.ToolTip(i, "⌘")` give "⌘1" (default "Ctrl+").
 Doc comments that say "Ctrl+Right" etc. describe Windows; no code change needed.
+4. **Folder-tree root filtering** (added 2026-10-17, commit 3770b31) - `PathUtil.MatchesPattern`/`MatchesAnyPattern`
+   ('*' wildcard, matches path separators too) and `FolderTreeRoots.FilterIgnored(roots, patterns)`;
+   `AppSettings.IgnoredTreeRootPatterns` defaults to empty (today's Windows behaviour - nothing hidden). The Mac
+   seeds its own default the first time settings load with an empty list (`MainWindowController`, same "only
+   when untouched" convention as the sort-order default below): `/dev`, `/System/*`,
+   `/Volumes/.timemachine/*`, `/Volumes/com.apple.TimeMachine.localsnapshots/*`, `/Volumes/Recovery` - mounts
+   `DriveInfo.GetDrives()` reports on macOS that are never useful to browse. User-editable (hand-edit
+   settings.json for now - there's no settings UI yet).
 
 Already fine as they are: `SettingsStore.Load/Save` take a path (the Mac passes
 `~/Library/Application Support/Emberlight/settings.json`); `ImageFileTypes` takes an extension list and has
@@ -138,7 +146,12 @@ Each phase ends with the app running on the Mac and the user trying it.
    as a sheet), Move to Trash with confirmation, Rotate (EXIF), drag and drop in and out. The user's decision:
    lower priority for this testing version; see `mac/CLAUDE.md`. File > Open Folder (Cmd+O) was pulled out of
    this phase and done on its own instead, since it doesn't touch any file-mutating command.
-5. **Pinned folders:** list, Cmd+number, File > Pinned Folders, Rename Pin, Move Up/Down, tree right-click Pin.
+5. **Pinned folders - implemented 2026-10-17, awaiting testing:** `NSTableView` pin list above the tree
+   (collapsed to zero height while empty, with a 1px `NSBox` separator), tree right-click Pin/Unpin Folder, pin
+   list right-click Rename Pin/Unpin Folder/Move Up/Move Down, F2 in the pin list, File > Pinned Folders (per-pin
+   Cmd+1..9 - via each item's own KeyEquivalent, which AppKit dispatches globally on its own, unlike Windows'
+   explicit key map) plus Pin/Unpin Current Folder, a from-scratch `PinNameWindow` rename dialog (the app's first
+   custom modal dialog), and immediate settings persistence on every pin/unpin/rename/move.
 6. **Settings window:** the same tabs as Windows' Preferences; colour settings; ignored types.
 7. **Animated GIFs and extra formats:** GIF playback rules; the ImageIO format list.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.

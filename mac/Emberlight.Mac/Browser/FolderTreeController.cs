@@ -17,17 +17,43 @@ internal sealed class FolderTreeController
     private readonly List<FolderNode> _roots = new();
     private readonly Dictionary<string, FolderNode> _rootByPath = new(PathUtil.Comparer);
     private readonly Dictionary<string, Task> _childLoadsInFlight = new(PathUtil.Comparer);
+    private readonly AppSettings _settings;
+    private readonly PinnedFolders _pins;
+    private readonly NSMenuItem _pinToggleItem;
     private NSTimer? _drivePoll;
     private Action<string>? _onFolderSelected;
+    private Action<string>? _onTogglePin;
     private bool _suppressSelectionCallback;
     private int _selectVersion;
+    private string? _contextPath;
 
-    public FolderTreeController()
+    /// <summary><paramref name="pins"/> is shared with MainWindowController and PinListController - this
+    /// controller only reads it, to label its own right-click "Pin Folder"/"Unpin Folder" item. Drive polling
+    /// reads <paramref name="settings"/>.IgnoredTreeRootPatterns live, so a future settings UI change takes
+    /// effect on the next poll without needing to rebuild the tree.</summary>
+    public FolderTreeController(AppSettings settings, PinnedFolders pins)
     {
+        _settings = settings;
+        _pins = pins;
         View = new NSOutlineView
         {
             HeaderView = null,
-            SelectionHighlightStyle = NSTableViewSelectionHighlightStyle.SourceList,
+            // Regular, not SourceList: SourceList draws its selection as a rounded "sidebar" pill with built-in
+            // vertical padding baked into the highlight itself, independent of RowHeight - at this compact row
+            // height that padding reads as a gap above and below the selected row that the unselected rows don't
+            // have. Regular draws a plain rectangle that exactly fills the row.
+            SelectionHighlightStyle = NSTableViewSelectionHighlightStyle.Regular,
+            // The modern replacement for the (deprecated) SelectionHighlightStyle above, left at its own default
+            // otherwise - confirmed on the pin list (PinListController, same NSTableView base class) to reserve a
+            // fixed top inset independent of RowHeight/IntercellSpacing (RectForRow(0) started at y=10, not y=0).
+            // Not visibly wrong here only because the tree always has enough rows to already exceed its viewport;
+            // Plain removes that reserved padding so a near-top row isn't silently offset by it regardless.
+            Style = NSTableViewStyle.Plain,
+            // Without an explicit RowHeight/font, NSOutlineView falls back to its own (noticeably taller) default
+            // sizing - the same problem Windows hit and fixed the same way (its default TreeView rows were 31px
+            // at 14px text; CLAUDE.md "Gotchas" documents hardcoding 12px/22px there). 20 here is tighter still,
+            // per the user's own pixel-by-pixel call after seeing 22 on screen.
+            RowHeight = 20,
             // A single column that always fills the pane - without this it keeps NSTableColumn's fixed
             // default width regardless of how wide the pane actually is.
             ColumnAutoresizingStyle = NSTableViewColumnAutoresizingStyle.LastColumnOnly,
@@ -40,10 +66,23 @@ internal sealed class FolderTreeController
         View.OutlineTableColumn = _column;
         View.DataSource = new DataSource(this);
         View.Delegate = new Delegate(this);
+
+        // The folder tree's only context menu item, and (with the pin list's own menu) one of only two
+        // exceptions to "right-click menus only contain items that are also in the menu bar" - this one works
+        // on the folder clicked rather than the folder on screen, so pinning doesn't require opening it first
+        // (see root CLAUDE.md's Pinned folders section).
+        _pinToggleItem = new NSMenuItem("Pin Folder");
+        _pinToggleItem.Activated += (_, _) => { if (_contextPath != null) _onTogglePin?.Invoke(_contextPath); };
+        var menu = new NSMenu("Folder") { Delegate = new ContextMenuDelegate(this) };
+        menu.AddItem(_pinToggleItem);
+        View.Menu = menu;
     }
 
     /// <summary>Called with the chosen folder's path whenever the user picks a different row.</summary>
     public void OnFolderSelected(Action<string> callback) => _onFolderSelected = callback;
+
+    /// <summary>Called with the right-clicked folder's path when "Pin Folder"/"Unpin Folder" is chosen.</summary>
+    public void OnTogglePin(Action<string> callback) => _onTogglePin = callback;
 
     /// <summary>
     /// Expands the tree down to <paramref name="path"/> and selects it, without navigating (the caller does
@@ -148,6 +187,10 @@ internal sealed class FolderTreeController
             try { return DriveInfo.GetDrives().Select(d => d.RootDirectory.FullName).ToList(); }
             catch (IOException) { return new List<string>(); }
         });
+        // Hides noise DriveInfo reports as real mounts but that's never useful to browse: hidden Time Machine
+        // snapshot volumes, /dev, /System's internal volumes, the Recovery partition. User-editable (AppSettings.
+        // IgnoredTreeRootPatterns); MainWindowController seeds the default list on first run.
+        present = FolderTreeRoots.FilterIgnored(present, _settings.IgnoredTreeRootPatterns).ToList();
 
         var driveRootsInTree = _roots.Where(r => !FolderTreeRoots.IsShortcut(r.Label)).Select(r => r.Path);
         var update = FolderTreeRoots.CompareDrives(driveRootsInTree, Enumerable.Empty<string>(), present);
@@ -304,6 +347,7 @@ internal sealed class FolderTreeController
                     Editable = false,
                     DrawsBackground = false,
                     LineBreakMode = NSLineBreakMode.TruncatingTail,
+                    Font = NSFont.SystemFontOfSize(12),
                 };
             }
             field.StringValue = node.Label;
@@ -317,5 +361,21 @@ internal sealed class FolderTreeController
         }
 
         public override void SelectionDidChange(NSNotification notification) => _owner.OnSelectionChanged();
+    }
+
+    /// <summary>Sets up "Pin Folder"/"Unpin Folder" for whichever row was right-clicked (AppKit sets ClickedRow
+    /// itself before this runs) - null, and the item disabled, for a right-click that landed on no row at all.</summary>
+    private sealed class ContextMenuDelegate : NSMenuDelegate
+    {
+        private readonly FolderTreeController _owner;
+        public ContextMenuDelegate(FolderTreeController owner) => _owner = owner;
+
+        public override void MenuWillOpen(NSMenu menu)
+        {
+            nint row = _owner.View.ClickedRow;
+            _owner._contextPath = row >= 0 && _owner.View.ItemAtRow(row) is FolderNode node ? node.Path : null;
+            _owner._pinToggleItem.Title = _owner._pins.PinCommandText(_owner._contextPath, "Folder");
+            _owner._pinToggleItem.Enabled = _owner._contextPath != null;
+        }
     }
 }
