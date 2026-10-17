@@ -4,6 +4,8 @@ Read `PLAN.md` (this folder) first: it has the decisions, the Windows-to-Mac map
 `CLAUDE.md` still applies (license, attribution, architecture rule, behaviour decisions); this file adds the Mac
 rules.
 
+- **Never push the `mac` branch to GitHub** (or any remote the user hasn't named); it stays local. The user's
+  decision, 2026-10-16.
 - Work on the `mac` branch only. Everything Mac-specific stays under `mac/`; never put Mac-specific code in
   `src/Emberlight.Core`. Generic Core changes (a parameter with today's Windows value as the default) go to `main`
   first and are merged into `mac`.

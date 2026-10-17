@@ -6,7 +6,7 @@ See `README.md` for the mapping from original classes to this code.
 
 **macOS version (`mac` branch only):** a personal AppKit build of Emberlight lives under `mac/`. Read
 `mac/PLAN.md` and `mac/CLAUDE.md` before working on it. Mac-specific code never goes in Core; generic Core changes
-land on `main` first.
+land on `main` first. **Never push the `mac` branch to GitHub**; it stays local (user's decision).
 
 Naming (decided with the user): the app was developed as "Phoenix Slides for Windows" and renamed **Emberlight** so
 it doesn't reuse the original author's name. The attribution "Emberlight is a Windows port of Phoenix Slides by
