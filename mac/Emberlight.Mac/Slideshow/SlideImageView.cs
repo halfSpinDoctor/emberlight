@@ -27,10 +27,18 @@ internal sealed class SlideImageView : NSView
     public Action? DoubleClicked;
 
     /// <summary>A plain (non-Ctrl) wheel event the view itself has no use for - not zooming, and not panning
-    /// because the image isn't zoomed in. The delta is passed through unscaled (matching the *40 notch-ish
-    /// scale already used for pan/zoom below) for the controller's own WheelStepper to accumulate into slides.</summary>
-    public Action<double>? WheelAdvance;
+    /// because the image isn't zoomed in. Fires with +1/-1 once per debounced wheel gesture (see
+    /// <see cref="ScrollWheel"/>) for the controller to jump a slide.</summary>
+    public Action<int>? WheelAdvance;
 
+    /// <summary>How long a burst of wheel events (one flick or click of the wheel) can stay quiet before the
+    /// next event is treated as a new gesture rather than a continuation of this one. Measured against this
+    /// app's own debug logging of a real wheel mouse: events within one flick arrive 40-70ms apart, a deliberate
+    /// separate tap is hundreds of ms later.</summary>
+    private static readonly TimeSpan WheelGestureGap = TimeSpan.FromMilliseconds(100);
+
+    private NSTimer? _advanceWheelCooldown;
+    private NSTimer? _zoomWheelCooldown;
     private readonly CALayer _imageLayer = new();
     private int _rawWidth, _rawHeight;
     private CGPoint? _dragStart;
@@ -167,16 +175,30 @@ internal sealed class SlideImageView : NSView
         var p = ConvertPointFromView(theEvent.LocationInWindow, null);
         if (ctrl)
         {
-            double step = ViewerInput.WheelZoomStep(theEvent.DeltaY > 0 ? 1 : -1);
-            if (Viewport.ZoomBy(step, p.X, p.Y)) { Relayout(); ViewChanged?.Invoke(); }
+            // Ctrl+wheel zoom and plain-wheel advance are discrete, one-step-per-click actions, but a real
+            // wheel mouse's DeltaY is an analog rate signal, not a click counter: logged against actual
+            // hardware, one gentle nudge reports ~0.1, one fast flick ramps up to 5+ across several events sent
+            // 40-70ms apart, with no fixed scale that turns either into "1.0 per click" without also making the
+            // other wildly over- or under-sensitive. So instead of summing magnitude, treat the first event in
+            // a burst (an event arriving more than WheelGestureGap since the last one) as the whole gesture and
+            // ignore the rest of the burst - see WheelGestureGap for the timing this was calibrated against.
+            if (_zoomWheelCooldown == null)
+            {
+                double step = ViewerInput.WheelZoomStep(theEvent.DeltaY > 0 ? 1 : -1);
+                if (Viewport.ZoomBy(step, p.X, p.Y)) { Relayout(); ViewChanged?.Invoke(); }
+            }
+            _zoomWheelCooldown?.Invalidate();
+            _zoomWheelCooldown = NSTimer.CreateScheduledTimer(WheelGestureGap, _ => _zoomWheelCooldown = null);
             return;
         }
         if (Viewport.CanPan)
         {
-            // A trackpad's two-finger scroll gives independent X and Y deltas directly, unlike the single-axis
-            // mouse wheel ViewerInput.WheelPan's Shift-for-horizontal convention was designed around (Windows
-            // has no routine two-axis wheel input) - so feed each axis through it separately instead of trying
-            // to pick one axis via Shift.
+            // Panning is a continuous, analog interaction (unlike zoom/advance above) - the picture should
+            // keep following the wheel's motion, not jump by one fixed step per gesture - so this stays on raw
+            // magnitude. A trackpad's two-finger scroll gives independent X and Y deltas directly, unlike the
+            // single-axis mouse wheel ViewerInput.WheelPan's Shift-for-horizontal convention was designed
+            // around (Windows has no routine two-axis wheel input) - so feed each axis through it separately
+            // rather than trying to pick one axis via Shift.
             var (_, dy) = ViewerInput.WheelPan((int)(theEvent.DeltaY * 40), 1.0, horizontal: false);
             var (dx, _) = ViewerInput.WheelPan((int)(theEvent.DeltaX * 40), 1.0, horizontal: true);
             Viewport.PanBy(dx, dy);
@@ -184,7 +206,10 @@ internal sealed class SlideImageView : NSView
             ViewChanged?.Invoke();
             return;
         }
-        WheelAdvance?.Invoke(theEvent.DeltaY * 40);
+        if (_advanceWheelCooldown == null && theEvent.DeltaY != 0)
+            WheelAdvance?.Invoke(theEvent.DeltaY > 0 ? -1 : 1);
+        _advanceWheelCooldown?.Invalidate();
+        _advanceWheelCooldown = NSTimer.CreateScheduledTimer(WheelGestureGap, _ => _advanceWheelCooldown = null);
     }
 
     /// <summary>Trackpad pinch - the Mac equivalent of Ctrl+wheel. <see cref="NSEvent.Magnification"/> is

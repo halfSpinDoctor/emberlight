@@ -10,7 +10,7 @@ namespace Emberlight.Mac;
 /// toggle, and the "no more images" / "could not open" message overlay - all via <see cref="OverlayPanel"/>, the
 /// Mac equivalent of Windows' Border+TextBlock overlays. Round 4 adds auto-advance (an <see cref="NSTimer"/>
 /// standing in for Windows' DispatcherTimer), random order with a toast (a bottom-centred <see cref="OverlayPanel"/>),
-/// and wheel-to-advance (<see cref="WheelStepper"/>, used only once the view itself has ruled out zoom/pan for a
+/// and wheel-to-advance (debounced in <see cref="SlideImageView"/> itself, once it has ruled out zoom/pan for a
 /// wheel event). Still to come: preload, folder jumps, delete - their keys are already mapped but
 /// <see cref="Execute"/> doesn't act on them yet.
 /// </summary>
@@ -59,7 +59,6 @@ internal sealed class SlideshowWindowController : NSWindowController
     private readonly OverlayPanel _helpPanel;
     private readonly OverlayPanel _messagePanel;
     private readonly OverlayPanel _toastPanel;
-    private readonly WheelStepper _wheel = new();
     private readonly string _helpText;
     private NSApplicationPresentationOptions _previousPresentationOptions;
     private NSTimer? _timer;
@@ -100,11 +99,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.Clicked += () => Navigate(() => _state.Jump(1));
         _imageView.DoubleClicked += CloseSlideshow;
         _imageView.ViewChanged += AfterViewChanged;
-        _imageView.WheelAdvance += delta =>
-        {
-            int steps = _wheel.Add((int)delta);
-            if (steps != 0) Navigate(() => _state.Jump(steps));
-        };
+        _imageView.WheelAdvance += steps => Navigate(() => _state.Jump(steps));
         window.ContentView!.AddSubview(_imageView);
 
         _infoPanel = new OverlayPanel(
