@@ -15,22 +15,26 @@ internal sealed class MainWindowController : NSWindowController
     private readonly AppSettings _settings;
     private readonly FolderTreeController _tree;
     private readonly ThumbnailGridController _grid;
+    private readonly StatusBarController _statusBar;
     private readonly DirectoryScanner _scanner;
     private readonly FileListing<ThumbnailItem> _listing;
 
     private string? _currentFolder;
     private CancellationTokenSource? _scanCts;
 
-    public MainWindowController(AppSettings settings) : this(settings, new FolderTreeController(), new ThumbnailGridController(settings))
+    public MainWindowController(AppSettings settings)
+        : this(settings, new FolderTreeController(), new ThumbnailGridController(settings), new StatusBarController(
+            new CGRect(0, 0, settings.MainWindowWidth, StatusBarHeight), settings))
     {
     }
 
-    private MainWindowController(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid)
-        : base(CreateWindow(settings, tree, grid))
+    private MainWindowController(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
+        : base(CreateWindow(settings, tree, grid, statusBar))
     {
         _settings = settings;
         _tree = tree;
         _grid = grid;
+        _statusBar = statusBar;
         _scanner = new DirectoryScanner(new ImageFileTypes());
         _listing = new FileListing<ThumbnailItem>(_grid.Items, path => new ThumbnailItem(path), i => i.Path,
             settings.SortOrder, _grid.ReplaceAll);
@@ -38,11 +42,23 @@ internal sealed class MainWindowController : NSWindowController
         WindowFrameAutosaveName = AutosaveName;
 
         _tree.OnFolderSelected(path => _ = NavigateAsync(path));
+        _grid.OnSelectionChanged(UpdateStatus);
+        _statusBar.OnSubfoldersToggled(on =>
+        {
+            _settings.IncludeSubfolders = on;
+            if (_currentFolder != null) _ = NavigateAsync(_currentFolder);
+        });
+        _statusBar.OnSizeChanged(width =>
+        {
+            _settings.ThumbCellWidth = ThumbnailGridMath.ClampCellWidth(width);
+            _grid.CellWidthChanged();
+        });
     }
 
     public void ShowWindow()
     {
         Window!.MakeKeyAndOrderFront(null);
+        UpdateStatus();
         _ = _tree.LoadRootsAsync();
     }
 
@@ -55,23 +71,42 @@ internal sealed class MainWindowController : NSWindowController
         _listing.ResetMetadata();
         Window!.Title = DisplayText.BrowserTitle(path);
         _listing.Clear();
+        _statusBar.BeginBusy(DisplayText.ScanStarted);
+
+        var progress = new Progress<int>(n =>
+        {
+            if (!cts.IsCancellationRequested) _statusBar.SetBusyMessage(DisplayText.Scanning(n));
+        });
 
         List<string> files;
         try
         {
-            files = await Task.Run(() => _scanner.Scan(path, _settings.IncludeSubfolders, cts.Token));
+            files = await Task.Run(() => _scanner.Scan(path, _settings.IncludeSubfolders, cts.Token, progress));
+            if (cts.IsCancellationRequested) return;
+            if (_listing.Order.NeedsFileInspection)
+                _statusBar.SetBusyMessage(DisplayText.Sorting(files.Count, _listing.Order));
+            await Task.Run(() => files.Sort(_listing.Comparer));
         }
         catch (OperationCanceledException)
         {
             return;
         }
         if (cts.IsCancellationRequested) return;
-        files.Sort(_listing.Comparer);
-        if (cts.IsCancellationRequested) return;
+
         _listing.Populate(files);
+        _statusBar.EndBusy();
+        UpdateStatus();
     }
 
-    private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid)
+    private void UpdateStatus()
+    {
+        var selected = _grid.SelectedItems().ToList();
+        string? name = selected.Count == 1 ? System.IO.Path.GetFileName(selected[0].Path) : null;
+        var info = selected.Count == 1 ? selected[0].Loaded?.Info : null;
+        _statusBar.SetStatusText(DisplayText.BrowserStatus(_grid.Items.Count, selected.Count, name, info));
+    }
+
+    private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
     {
         var contentRect = new CGRect(0, 0, settings.MainWindowWidth, settings.MainWindowHeight);
         var window = new NSWindow(contentRect,
@@ -79,12 +114,12 @@ internal sealed class MainWindowController : NSWindowController
             NSBackingStore.Buffered, false)
         {
             Title = "Emberlight",
-            ContentView = BuildContent(contentRect, settings, tree, grid),
+            ContentView = BuildContent(contentRect, settings, tree, grid, statusBar),
         };
         return window;
     }
 
-    private static NSView BuildContent(CGRect contentRect, AppSettings settings, FolderTreeController tree, ThumbnailGridController grid)
+    private static NSView BuildContent(CGRect contentRect, AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
     {
         var root = new NSView(contentRect);
 
@@ -108,11 +143,10 @@ internal sealed class MainWindowController : NSWindowController
         split.AddSubview(Scrollable(grid.View, new CGRect(0, 0, gridWidth, splitHeight)));
         split.AddSubview(PlaceholderPane("Info", new CGRect(0, 0, infoWidth, splitHeight)));
 
-        var status = PlaceholderPane("Status bar", new CGRect(0, 0, contentRect.Width, StatusBarHeight));
-        status.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.MaxYMargin;
+        statusBar.View.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.MaxYMargin;
 
         root.AddSubview(split);
-        root.AddSubview(status);
+        root.AddSubview(statusBar.View);
         return root;
     }
 
@@ -125,18 +159,15 @@ internal sealed class MainWindowController : NSWindowController
             AutohidesScrollers = true,
             AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
         };
+        // Width-only autoresizing, not Auto Layout: NSOutlineView/NSCollectionView size their own frame
+        // natively from row/item count (like NSTableView always has, predating Auto Layout), and don't
+        // reliably report a usable intrinsic *height* to Auto Layout - pinning them via constraints with no
+        // explicit height left the clip view's scrollable range stuck at zero (wheel/scrollbar did nothing,
+        // even though the view visually grew). Width still needs to track the pane, so WidthSizable stays;
+        // HeightSizable must NOT be set, or it would force-match the clip view's height and the view could
+        // never be taller than the viewport, i.e. never scrollable.
+        documentView.AutoresizingMask = NSViewResizingMask.WidthSizable;
         scroll.DocumentView = documentView;
-
-        // Autoresizing masks on the document view are unreliable for keeping it in sync with the clip view's
-        // width as the pane resizes; pin it explicitly instead (height is left to the view's own intrinsic
-        // content size, so it can still be taller than the viewport and scroll).
-        documentView.TranslatesAutoresizingMaskIntoConstraints = false;
-        NSLayoutConstraint.ActivateConstraints(new[]
-        {
-            documentView.LeadingAnchor.ConstraintEqualTo(scroll.ContentView.LeadingAnchor),
-            documentView.TrailingAnchor.ConstraintEqualTo(scroll.ContentView.TrailingAnchor),
-            documentView.TopAnchor.ConstraintEqualTo(scroll.ContentView.TopAnchor),
-        });
         return scroll;
     }
 

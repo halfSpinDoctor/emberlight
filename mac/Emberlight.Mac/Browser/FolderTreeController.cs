@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using CoreFoundation;
 using Emberlight.Core;
 
 namespace Emberlight.Mac;
@@ -49,16 +50,43 @@ internal sealed class FolderTreeController
     /// at window-show time.</summary>
     public void FitColumnToWidth(nfloat width) => _column.Width = (nfloat)Math.Max(0, width - 16);
 
+    // NSOutlineView.ReloadData()/ReloadItem() change the document view's content size, but the enclosing
+    // NSScrollView doesn't reliably notice on its own here (same class of issue as the column width) - the
+    // scroller stays stuck at whatever range it had, and the wheel/scrollbar do nothing until something else
+    // forces a relayout (e.g. a manual resize). Reflecting the clip view explicitly fixes it.
+    private void ReloadData()
+    {
+        View.ReloadData();
+        RefreshScrollBounds();
+    }
+
+    private void ReloadItem(FolderNode node)
+    {
+        View.ReloadItem(node, true);
+        RefreshScrollBounds();
+    }
+
+    private void RefreshScrollBounds()
+    {
+        // ReloadData()/ReloadItem() don't synchronously resize anything - the outline view's real content
+        // size is only known after the next AppKit layout pass, so reflecting immediately has nothing new
+        // to pick up. Deferring to the next run-loop tick lets that layout pass happen first.
+        DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            if (View.EnclosingScrollView is { } scroll) scroll.ReflectScrolledClipView(scroll.ContentView);
+        });
+    }
+
     /// <summary>Builds the top-level shortcuts and drives. Safe to call once, early (e.g. from DidFinishLaunching).</summary>
     public async Task LoadRootsAsync()
     {
         _roots.Clear();
         _rootByPath.Clear();
-        View.ReloadData();
+        ReloadData();
 
         var shortcuts = await Task.Run(() => FolderTreeRoots.Shortcuts());
         foreach (var (path, label) in shortcuts) AddRoot(new FolderNode(path, label, null));
-        View.ReloadData();
+        ReloadData();
 
         await PollDrivesAsync();
         _drivePoll = NSTimer.CreateRepeatingScheduledTimer(FolderTreeRoots.DrivePollInterval, timer => { _ = PollDrivesAsync(); });
@@ -95,7 +123,7 @@ internal sealed class FolderTreeController
             AddRoot(new FolderNode(path, label, null), shortcutCount + index);
         }
 
-        if (update.Removed.Count > 0 || update.ToCheck.Count > 0) View.ReloadData();
+        if (update.Removed.Count > 0 || update.ToCheck.Count > 0) ReloadData();
     }
 
     private static string DriveLabel(string rootPath)
@@ -121,7 +149,7 @@ internal sealed class FolderTreeController
             foreach (string dir in dirs)
                 node.Children.Add(new FolderNode(dir, System.IO.Path.GetFileName(dir), node));
             node.ChildrenLoaded = true;
-            View.ReloadItem(node, true);
+            ReloadItem(node);
         }
         finally
         {
@@ -143,7 +171,7 @@ internal sealed class FolderTreeController
             node.Children.RemoveAll(c => PathUtil.SamePath(c.Path, removedPath));
         foreach (var (index, path) in update.Inserted)
             node.Children.Insert(Math.Min(index, node.Children.Count), new FolderNode(path, System.IO.Path.GetFileName(path), node));
-        View.ReloadItem(node, true);
+        ReloadItem(node);
     }
 
     /// <summary>Every root-level route down to <paramref name="folder"/> that is already loaded - mirrors Windows'
