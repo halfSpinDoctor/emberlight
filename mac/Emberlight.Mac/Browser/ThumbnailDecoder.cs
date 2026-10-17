@@ -12,29 +12,18 @@ internal static class ThumbnailDecoder
         width = height = 0;
         using var source = CGImageSource.FromUrl(NSUrl.FromFilename(path));
         if (source == null) return false;
-        return TryReadSize(source, out width, out height);
-    }
-
-    private static bool TryReadSize(CGImageSource source, out int width, out int height)
-    {
-        width = height = 0;
-        var dict = source.CopyProperties((NSDictionary?)null, 0);
-        if (dict == null) return false;
-        if (dict.ObjectForKey(ImageIO.CGImageProperties.PixelWidth) is not NSNumber w) return false;
-        if (dict.ObjectForKey(ImageIO.CGImageProperties.PixelHeight) is not NSNumber h) return false;
-        width = w.Int32Value;
-        height = h.Int32Value;
-        return true;
+        return ImageIOHelpers.TryReadSize(source, out width, out height);
     }
 
     /// <summary>Decodes a thumbnail no larger than <paramref name="maxDimension"/> on its longest side, with EXIF
-    /// orientation already applied to the pixels (so <see cref="ImageInfo.ExifOrientation"/> is left at Identity).</summary>
+    /// orientation already applied to the pixels (so <see cref="ImageInfo.ExifOrientation"/> is left at Identity).
+    /// Thumbnails are never rotated live (unlike slides - see SlideDecoder), so baking it in at decode time is fine.</summary>
     public static LoadedImage? LoadThumbnail(string path, int maxDimension)
     {
         using var source = CGImageSource.FromUrl(NSUrl.FromFilename(path));
         if (source == null) return null;
 
-        if (!TryReadSize(source, out int pixelWidth, out int pixelHeight)) return null;
+        if (!ImageIOHelpers.TryReadSize(source, out int pixelWidth, out int pixelHeight)) return null;
 
         var options = new CGImageThumbnailOptions
         {

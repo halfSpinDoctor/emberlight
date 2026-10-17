@@ -27,6 +27,8 @@ internal sealed class MainWindowController : NSWindowController
 
     private string? _currentFolder;
     private CancellationTokenSource? _scanCts;
+    private SlideshowWindowController? _slideshow;
+    private NSObject? _returnKeyMonitor;
 
     public MainWindowController(AppSettings settings)
         : this(settings, new FolderTreeController(), new ThumbnailGridController(settings),
@@ -79,6 +81,24 @@ internal sealed class MainWindowController : NSWindowController
             _settings.ThumbCellWidth = ThumbnailGridMath.ClampCellWidth(width);
             _grid.CellWidthChanged();
         });
+
+        // Plain Return starts the slideshow (File menu's key equivalent alone doesn't reach this reliably -
+        // NSOutlineView/NSCollectionView, as first responder, apparently claim the key before the menu system's
+        // own key-equivalent dispatch sees it). A local monitor intercepts it before AppKit routes it anywhere.
+        // The returned token must be kept (here, as a field) or AddLocalMonitorForEventsMatchingMask's handler
+        // can be garbage collected almost immediately, silently ending the monitor.
+        const ushort keyReturn = 36;
+        const NSEventModifierMask relevantMods = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask
+            | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ShiftKeyMask;
+        _returnKeyMonitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown, evt =>
+        {
+            if (evt.KeyCode == keyReturn && (evt.ModifierFlags & relevantMods) == 0)
+            {
+                StartSlideshow();
+                return null!;
+            }
+            return evt;
+        });
     }
 
     public void ShowWindow()
@@ -87,6 +107,37 @@ internal sealed class MainWindowController : NSWindowController
         UpdateStatus();
         UpdateInfoPanel();
         _ = _tree.LoadRootsAsync();
+    }
+
+    /// <summary>The File menu: just "Start Slideshow" for now (Phase 3, round 1) - Copy To/Move To/Rename/Trash
+    /// join it in Phase 4.</summary>
+    public NSMenuItem BuildFileMenu()
+    {
+        var menu = new NSMenu("File");
+        // NSMenuItem.KeyEquivalentModifierMask defaults to Command when not set explicitly, so without this
+        // the shortcut would actually be Cmd+Return, not the plain Return Windows uses.
+        var start = new NSMenuItem("Start Slideshow") { KeyEquivalent = "\r", KeyEquivalentModifierMask = 0 };
+        start.Activated += (_, _) => StartSlideshow();
+        menu.AddItem(start);
+        return new NSMenuItem("File") { Submenu = menu };
+    }
+
+    /// <summary>All images currently in the grid, starting from the first selected one (or the first image if
+    /// nothing's selected) - a slideshow iterates the whole folder listing, not just a selection.</summary>
+    private void StartSlideshow()
+    {
+        if (_grid.Items.Count == 0 || _slideshow != null) return;
+        var selected = _grid.SelectedItems().FirstOrDefault();
+        int startIndex = selected != null ? Math.Max(0, _grid.Items.IndexOf(selected)) : 0;
+        var files = _grid.Items.Select(i => i.Path).ToList();
+
+        _slideshow = new SlideshowWindowController(files, startIndex, _settings.SlideshowRandom);
+        _slideshow.Closed += () =>
+        {
+            _slideshow = null;
+            Window!.MakeKeyAndOrderFront(null);
+        };
+        _slideshow.Show();
     }
 
     /// <summary>The View menu: Sort By, Show Filenames, Refresh. Built here (rather than a standalone menu
