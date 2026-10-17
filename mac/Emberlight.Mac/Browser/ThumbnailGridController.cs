@@ -62,6 +62,16 @@ internal sealed class ThumbnailGridController
     public IEnumerable<ThumbnailItem> SelectedItems()
         => View.SelectionIndexPaths.Cast<NSIndexPath>().Select(p => Items[(int)p.Item]);
 
+    /// <summary>Re-selects items after a rescan reconciled the list - a watcher/subfolders-toggle rescan
+    /// reuses existing ThumbnailItem instances for paths that survive, but the collection view's own selection
+    /// is keyed by index path, which can shift under a reconcile, so it has to be restored explicitly.</summary>
+    public void Select(IEnumerable<ThumbnailItem> items)
+    {
+        var indexPaths = items.Select(item => Items.IndexOf(item)).Where(i => i >= 0)
+            .Select(i => (NSObject)NSIndexPath.FromItemSection(i, 0)).ToArray();
+        View.SelectionIndexPaths = new NSSet(indexPaths);
+    }
+
     /// <summary>Replaces every item in one step - the Mac equivalent of a single Reset notification.</summary>
     public void ReplaceAll(IEnumerable<ThumbnailItem> items)
     {

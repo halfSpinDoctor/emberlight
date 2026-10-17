@@ -90,6 +90,10 @@ internal sealed class StatusBarController
 
     public void SetStatusText(string text) => _statusText.StringValue = text;
 
+    /// <summary>SubfolderScope can switch the setting off on its own (leaving the tree it was turned on in) -
+    /// the checkbox needs to follow without re-entering OnSubfoldersToggled's callback.</summary>
+    public void SetSubfoldersChecked(bool on) => _subfoldersCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+
     public void BeginBusy(string message)
     {
         _statusText.StringValue = message;

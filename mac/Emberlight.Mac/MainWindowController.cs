@@ -1,11 +1,12 @@
+using CoreFoundation;
 using Emberlight.Core;
 
 namespace Emberlight.Mac;
 
 /// <summary>
-/// The browser window: folder tree | thumbnail grid | info panel above a status bar. Sorting and the folder watcher
-/// (in-place rescans) are still the rest of Phase 2. Size and position are handed to AppKit's own frame-autosave
-/// mechanism, so after the first launch macOS remembers both without any help from <see cref="AppSettings"/>.
+/// The browser window: folder tree | thumbnail grid | info panel above a status bar, with a folder watcher keeping
+/// the grid live. Size and position are handed to AppKit's own frame-autosave mechanism, so after the first launch
+/// macOS remembers both without any help from <see cref="AppSettings"/>.
 /// </summary>
 internal sealed class MainWindowController : NSWindowController
 {
@@ -19,6 +20,8 @@ internal sealed class MainWindowController : NSWindowController
     private readonly InfoPanelController _infoPanel;
     private readonly DirectoryScanner _scanner;
     private readonly FileListing<ThumbnailItem> _listing;
+    private readonly SubfolderScope _subfolders;
+    private readonly FolderWatcher _watcher;
 
     private readonly Dictionary<SortField, NSMenuItem> _sortMenuItems = new();
 
@@ -44,6 +47,8 @@ internal sealed class MainWindowController : NSWindowController
         _scanner = new DirectoryScanner(new ImageFileTypes());
         _listing = new FileListing<ThumbnailItem>(_grid.Items, path => new ThumbnailItem(path), i => i.Path,
             settings.SortOrder, _grid.ReplaceAll);
+        _subfolders = new SubfolderScope(settings);
+        _watcher = new FolderWatcher(_scanner.ShouldShowFile);
 
         WindowFrameAutosaveName = AutosaveName;
 
@@ -55,9 +60,20 @@ internal sealed class MainWindowController : NSWindowController
         });
         _statusBar.OnSubfoldersToggled(on =>
         {
-            _settings.IncludeSubfolders = on;
-            if (_currentFolder != null) _ = NavigateAsync(_currentFolder);
+            _subfolders.Set(on, _currentFolder);
+            if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
         });
+
+        // FolderWatcher raises events on a thread-pool thread; every handler marshals to the main thread itself
+        // (Core deliberately doesn't do this for you - see FolderWatcher's doc comment).
+        _watcher.FilesChanged += (changed, deleted) =>
+            DispatchQueue.MainQueue.DispatchAsync(() => OnWatcherChanged(changed, deleted));
+        _watcher.RootChanged += () => DispatchQueue.MainQueue.DispatchAsync(OnWatcherRootChanged);
+        _watcher.RescanNeeded += () => DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
+        });
+        _watcher.FoldersChanged += folders => DispatchQueue.MainQueue.DispatchAsync(() => RefreshTreeFolders(folders));
         _statusBar.OnSizeChanged(width =>
         {
             _settings.ThumbCellWidth = ThumbnailGridMath.ClampCellWidth(width);
@@ -111,24 +127,38 @@ internal sealed class MainWindowController : NSWindowController
             KeyEquivalent = "r",
             KeyEquivalentModifierMask = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask,
         };
-        refresh.Activated += (_, _) => { if (_currentFolder != null) _ = NavigateAsync(_currentFolder); };
+        // Explicitly inPlace:false - unlike a watcher-driven or subfolders-toggle rescan, F5/Refresh is a true
+        // "start over" (also the one that catches a watcher overflow the rest would miss).
+        refresh.Activated += (_, _) => { if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: false); };
         menu.AddItem(refresh);
 
         SyncViewMenu();
         return new NSMenuItem("View") { Submenu = menu };
     }
 
-    private async Task NavigateAsync(string path)
+    /// <summary><paramref name="inPlace"/> only actually behaves differently if <paramref name="path"/> is the
+    /// folder already on screen; otherwise it silently falls back to a full load, same as Windows' NavigateToAsync.</summary>
+    private async Task NavigateAsync(string path, bool inPlace = false)
     {
+        inPlace &= _currentFolder != null && PathUtil.SamePath(path, _currentFolder);
+        _subfolders.BeforeNavigate(_currentFolder, path);
+        _statusBar.SetSubfoldersChecked(_settings.IncludeSubfolders);
+
         _scanCts?.Cancel();
         var cts = new CancellationTokenSource();
         _scanCts = cts;
         _currentFolder = path;
+        _watcher.Stop();
         _listing.ResetMetadata();
-        Window!.Title = DisplayText.BrowserTitle(path);
-        _listing.Clear();
+
+        if (!inPlace)
+        {
+            Window!.Title = DisplayText.BrowserTitle(path);
+            _listing.Clear();
+        }
         _statusBar.BeginBusy(DisplayText.ScanStarted);
 
+        bool recurse = _settings.IncludeSubfolders;
         var progress = new Progress<int>(n =>
         {
             if (!cts.IsCancellationRequested) _statusBar.SetBusyMessage(DisplayText.Scanning(n));
@@ -137,7 +167,7 @@ internal sealed class MainWindowController : NSWindowController
         List<string> files;
         try
         {
-            files = await Task.Run(() => _scanner.Scan(path, _settings.IncludeSubfolders, cts.Token, progress));
+            files = await Task.Run(() => _scanner.Scan(path, recurse, cts.Token, progress));
             if (cts.IsCancellationRequested) return;
             if (_listing.Order.NeedsFileInspection)
                 _statusBar.SetBusyMessage(DisplayText.Sorting(files.Count, _listing.Order));
@@ -149,9 +179,54 @@ internal sealed class MainWindowController : NSWindowController
         }
         if (cts.IsCancellationRequested) return;
 
-        _listing.Populate(files);
+        if (inPlace) ApplyRescan(files); else _listing.Populate(files);
+
+        _watcher.Watch(path, recurse);
         _statusBar.EndBusy();
         UpdateStatus();
+        UpdateInfoPanel();
+    }
+
+    /// <summary>Reconciles the grid with a fresh scan without starting over - files that survive keep their
+    /// ThumbnailItem (and so their decoded thumbnail), and the previous selection is restored where it still
+    /// applies (reconciling can change index paths, so the collection view's own selection doesn't survive it).</summary>
+    private void ApplyRescan(List<string> files)
+    {
+        var selected = _grid.SelectedItems().ToList();
+        _listing.Reconcile(files);
+        _grid.View.ReloadData();
+        var stillPresent = selected.Where(item => _listing.TryGet(item.Path, out var same) && ReferenceEquals(same, item)).ToList();
+        if (stillPresent.Count > 0) _grid.Select(stillPresent);
+    }
+
+    private void OnWatcherChanged(IReadOnlyList<string> changed, IReadOnlyList<string> deleted)
+    {
+        foreach (string path in deleted)
+        {
+            _grid.Invalidate(path);
+            _listing.Remove(path);
+        }
+        foreach (string path in changed)
+        {
+            _grid.Invalidate(path);
+            var result = _listing.Upsert(path, out var item);
+            if (result != UpsertResult.Added) item.ResetThumbnail();
+        }
+        _grid.View.ReloadData();
+        UpdateStatus();
+    }
+
+    private void OnWatcherRootChanged()
+    {
+        // The folder on screen was deleted or renamed out from under us - fall back to the nearest ancestor
+        // that still exists, as a full navigate (not in-place; there's nothing sensible to reconcile against).
+        if (PathUtil.NearestExistingFolder(_currentFolder) is { } nearest) _ = NavigateAsync(nearest);
+    }
+
+    private void RefreshTreeFolders(IReadOnlyList<string> folders)
+    {
+        foreach (var node in folders.SelectMany(f => _tree.LoadedNodesFor(f)).Distinct())
+            _ = _tree.RefreshChildrenAsync(node);
     }
 
     private void UpdateStatus()
