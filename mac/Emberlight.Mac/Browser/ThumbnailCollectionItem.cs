@@ -27,11 +27,27 @@ internal sealed class ThumbnailCollectionItem : NSCollectionViewItem
 
     private bool _showFilenames;
 
+    /// <summary>Set by ThumbnailGridController each time a cell is configured (construction, via
+    /// RegisterClassForItem, happens before that's known) - fires on a double-click anywhere on the cell.</summary>
+    public Action? DoubleClicked;
+
     public override void LoadView()
     {
         var container = new NSView { WantsLayer = true };
         container.AddSubview(_imageView);
         container.AddSubview(_caption);
+        // A gesture recognizer rather than overriding MouseDown: the collection view's own click-to-select
+        // handling needs the first click of the pair to still reach it normally, which intercepting mouseDown
+        // directly on the cell's view would risk swallowing. DelaysPrimaryMouseButtonEvents = false matters here
+        // for the same reason: by default a gesture recognizer waiting to see if a second click arrives holds
+        // back the underlying view's own mouse handling until it decides - which broke shift-click range
+        // selection (NSCollectionView builds a range from the *previous* click's anchor, delayed past the point
+        // where the next click needed it) and made every click feel laggy even when it wasn't a double-click.
+        container.AddGestureRecognizer(new NSClickGestureRecognizer(() => DoubleClicked?.Invoke())
+        {
+            NumberOfClicksRequired = 2,
+            DelaysPrimaryMouseButtonEvents = false,
+        });
         View = container;
     }
 

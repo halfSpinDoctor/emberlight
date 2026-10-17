@@ -4,10 +4,11 @@ namespace Emberlight.Mac;
 
 /// <summary>
 /// The status bar: a busy indicator pinned to the far left while scanning, item-count/selection text filling the
-/// space next to it (shifting left to take over the indicator's space while it's hidden), Include Subfolders and
-/// the thumbnail-size slider pinned to the right. Plain frames + autoresizing masks, like the rest of the window -
-/// this bar's own height never changes, only its width, so springs-and-struts is enough here (unlike the scroll
-/// views, which needed explicit Auto Layout - see MainWindowController.Scrollable).
+/// space next to it (shifting left to take over the indicator's space while it's hidden), and - right-aligned, in
+/// this order, matching Windows' MainWindow.xaml status bar exactly - the Slideshow button, Include Subfolders,
+/// Random and the thumbnail-size slider. Plain frames + autoresizing masks, like the rest of the window - this
+/// bar's own height never changes, only its width, so springs-and-struts is enough here (unlike the scroll views,
+/// which needed explicit Auto Layout - see MainWindowController.Scrollable).
 /// </summary>
 internal sealed class StatusBarController
 {
@@ -17,20 +18,26 @@ internal sealed class StatusBarController
 
     private readonly NSTextField _statusText;
     private readonly NSProgressIndicator _progress;
+    private readonly NSButton _slideshowButton;
     private readonly NSButton _subfoldersCheck;
+    private readonly NSButton _randomCheck;
     private readonly NSSlider _sizeSlider;
     private readonly double _textRightEdge;
+    private Action? _onSlideshowClicked;
     private Action<bool>? _onSubfoldersToggled;
+    private Action<bool>? _onRandomToggled;
     private Action<double>? _onSizeChanged;
 
     public StatusBarController(CGRect barFrame, AppSettings settings)
     {
-        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 100;
+        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 85, slideshowWidth = 80, groupGap = 10;
 
         double sliderX = barFrame.Width - Margin - sliderWidth;
         double sizeLabelX = sliderX - Gap - sizeLabelWidth;
-        double checkboxX = sizeLabelX - 16 - checkboxWidth;
-        _textRightEdge = checkboxX - 16;
+        double randomX = sizeLabelX - groupGap - checkboxWidth;
+        double subfoldersX = randomX - groupGap - checkboxWidth;
+        double slideshowX = subfoldersX - groupGap - slideshowWidth;
+        _textRightEdge = slideshowX - groupGap;
 
         _progress = new NSProgressIndicator(new CGRect(Margin, 12, ProgressWidth, 12))
         {
@@ -50,7 +57,17 @@ internal sealed class StatusBarController
         };
         PositionStatusText(busy: false);
 
-        _subfoldersCheck = new NSButton(new CGRect(checkboxX, 8, checkboxWidth, 18))
+        // Disabled while the grid is empty, like Windows' SlideshowButton - MainWindowController enables it
+        // alongside UpdateStatus, which already runs whenever the item count could have changed.
+        _slideshowButton = new NSButton(new CGRect(slideshowX, 7, slideshowWidth, 20))
+        {
+            Title = "Slideshow",
+            Enabled = false,
+            AutoresizingMask = NSViewResizingMask.MinXMargin,
+        };
+        _slideshowButton.Activated += (_, _) => _onSlideshowClicked?.Invoke();
+
+        _subfoldersCheck = new NSButton(new CGRect(subfoldersX, 8, checkboxWidth, 18))
         {
             Title = "Subfolders",
             AutoresizingMask = NSViewResizingMask.MinXMargin,
@@ -59,7 +76,19 @@ internal sealed class StatusBarController
         _subfoldersCheck.State = settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
         _subfoldersCheck.Activated += (_, _) => _onSubfoldersToggled?.Invoke(_subfoldersCheck.State == NSCellStateValue.On);
 
-        var sizeLabel = new NSTextField(new CGRect(sizeLabelX, TextY, sizeLabelWidth, TextHeight))
+        // The same setting as Slideshow > Random Order once that menu exists; for now just AppSettings.SlideshowRandom.
+        _randomCheck = new NSButton(new CGRect(randomX, 8, checkboxWidth, 18))
+        {
+            Title = "Random",
+            AutoresizingMask = NSViewResizingMask.MinXMargin,
+        };
+        _randomCheck.SetButtonType(NSButtonType.Switch);
+        _randomCheck.State = settings.SlideshowRandom ? NSCellStateValue.On : NSCellStateValue.Off;
+        _randomCheck.Activated += (_, _) => _onRandomToggled?.Invoke(_randomCheck.State == NSCellStateValue.On);
+
+        // 1px lower than TextY (used elsewhere for the status text): "Size" sat visibly higher than the
+        // checkboxes' own labels ("Subfolders", "Random"), which don't use this text field at all.
+        var sizeLabel = new NSTextField(new CGRect(sizeLabelX, TextY - 1, sizeLabelWidth, TextHeight))
         {
             StringValue = "Size",
             Bordered = false,
@@ -68,7 +97,10 @@ internal sealed class StatusBarController
             AutoresizingMask = NSViewResizingMask.MinXMargin,
         };
 
-        _sizeSlider = new NSSlider(new CGRect(sliderX, 8, sliderWidth, 20))
+        // Taller than it looks (28, not 20) so the circular knob has room to render without clipping at the
+        // top, and nudged 3px below the checkboxes/label's own centre (18) - the knob's visual centre still
+        // sits a little high within that taller frame even with the clipping fixed.
+        _sizeSlider = new NSSlider(new CGRect(sliderX, 1, sliderWidth, 28))
         {
             MinValue = AppSettings.MinThumbCellWidth,
             MaxValue = AppSettings.MaxThumbCellWidth,
@@ -80,19 +112,27 @@ internal sealed class StatusBarController
         View = new NSView(barFrame);
         View.AddSubview(_progress);
         View.AddSubview(_statusText);
+        View.AddSubview(_slideshowButton);
         View.AddSubview(_subfoldersCheck);
+        View.AddSubview(_randomCheck);
         View.AddSubview(sizeLabel);
         View.AddSubview(_sizeSlider);
     }
 
+    public void OnSlideshowClicked(Action callback) => _onSlideshowClicked = callback;
     public void OnSubfoldersToggled(Action<bool> callback) => _onSubfoldersToggled = callback;
+    public void OnRandomToggled(Action<bool> callback) => _onRandomToggled = callback;
     public void OnSizeChanged(Action<double> callback) => _onSizeChanged = callback;
 
     public void SetStatusText(string text) => _statusText.StringValue = text;
 
+    public void SetSlideshowEnabled(bool enabled) => _slideshowButton.Enabled = enabled;
+
     /// <summary>SubfolderScope can switch the setting off on its own (leaving the tree it was turned on in) -
     /// the checkbox needs to follow without re-entering OnSubfoldersToggled's callback.</summary>
     public void SetSubfoldersChecked(bool on) => _subfoldersCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+
+    public void SetRandomChecked(bool on) => _randomCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
 
     public void BeginBusy(string message)
     {

@@ -20,7 +20,9 @@ internal sealed class ThumbnailGridController
     private readonly NSCollectionViewFlowLayout _layout;
     private readonly ThumbnailScheduler<ThumbnailItem, LoadedImage> _loader;
     private readonly AppSettings _settings;
+    private readonly Delegate _delegate;
     private Action? _onSelectionChanged;
+    private Action? _onDoubleClicked;
 
     public ThumbnailGridController(AppSettings settings)
     {
@@ -46,7 +48,8 @@ internal sealed class ThumbnailGridController
         };
         View.RegisterClassForItem(typeof(ThumbnailCollectionItem), ItemIdentifier);
         View.DataSource = new DataSource(this);
-        View.Delegate = new Delegate(this);
+        _delegate = new Delegate(this);
+        View.Delegate = _delegate;
 
         _loader = new ThumbnailScheduler<ThumbnailItem, LoadedImage>(
             decode: (path, size) => ThumbnailDecoder.LoadThumbnail(path, size),
@@ -58,6 +61,10 @@ internal sealed class ThumbnailGridController
     }
 
     public void OnSelectionChanged(Action callback) => _onSelectionChanged = callback;
+
+    /// <summary>Double-clicking a thumbnail (its first click already selects it, same as Finder, collapsing
+    /// any larger existing selection first) - the Mac equivalent of Windows' OnThumbDoubleClick.</summary>
+    public void OnDoubleClicked(Action callback) => _onDoubleClicked = callback;
 
     public IEnumerable<ThumbnailItem> SelectedItems()
         => View.SelectionIndexPaths.Cast<NSIndexPath>().Select(p => Items[(int)p.Item]);
@@ -88,6 +95,7 @@ internal sealed class ThumbnailGridController
         Items.Clear();
         foreach (var item in items) Items.Add(item);
         View.ReloadData();
+        _delegate.ResetRangeAnchor();   // indices just changed completely; a stale anchor could range nowhere sensible
     }
 
     /// <summary>Call when the cell-width preference changes; re-buckets the decode size and, if the bucket actually
@@ -141,6 +149,7 @@ internal sealed class ThumbnailGridController
         if (index < 0 || index >= Items.Count) return;
         var item = Items[index];
         _loader.Request(item);
+        cell.DoubleClicked = _onDoubleClicked;
         cell.Configure(item, _settings.ShowFilenames);
     }
 
@@ -160,6 +169,7 @@ internal sealed class ThumbnailGridController
         public override NSCollectionViewItem GetItem(NSCollectionView collectionView, NSIndexPath indexPath)
         {
             var cell = (ThumbnailCollectionItem)collectionView.MakeItem(ItemIdentifier, indexPath);
+            cell.DoubleClicked = _owner._onDoubleClicked;
             cell.Configure(_owner.Items[(int)indexPath.Item], _owner._settings.ShowFilenames);
             return cell;
         }
@@ -168,7 +178,39 @@ internal sealed class ThumbnailGridController
     private sealed class Delegate : NSCollectionViewDelegateFlowLayout
     {
         private readonly ThumbnailGridController _owner;
+        private int? _rangeAnchor;
         public Delegate(ThumbnailGridController owner) => _owner = owner;
+
+        public void ResetRangeAnchor() => _rangeAnchor = null;
+
+        /// <summary>
+        /// NSCollectionView, unlike NSTableView, doesn't implement shift-click range selection on its own -
+        /// confirmed by logging an actual shift-click: it proposed only the single newly-clicked item added to
+        /// the existing selection, identical to what a plain Cmd-click proposes. This is the documented way to
+        /// add it: return a different index-path set than what was proposed, expanding a shift-click into the
+        /// full range from the last plain/Cmd click (_rangeAnchor) to the newly-clicked item.
+        /// </summary>
+        public override NSSet ShouldSelectItems(NSCollectionView collectionView, NSSet proposedIndexPaths)
+        {
+            bool shift = (NSApplication.SharedApplication.CurrentEvent?.ModifierFlags ?? 0)
+                .HasFlag(NSEventModifierMask.ShiftKeyMask);
+            var proposed = proposedIndexPaths.Cast<NSIndexPath>().Select(p => (int)p.Item).ToHashSet();
+            var current = collectionView.SelectionIndexPaths.Cast<NSIndexPath>().Select(p => (int)p.Item).ToHashSet();
+            var added = proposed.Except(current).ToList();
+
+            if (shift && _rangeAnchor is { } anchor && added.Count == 1)
+            {
+                int lo = Math.Min(anchor, added[0]), hi = Math.Max(anchor, added[0]);
+                var range = Enumerable.Range(lo, hi - lo + 1).Select(i => (NSObject)NSIndexPath.FromItemSection(i, 0));
+                return new NSSet(range.ToArray());
+            }
+
+            // A plain or Cmd-click becomes the anchor the next shift-click ranges from; a shift-click itself
+            // (whether or not it took the branch above) leaves the anchor where it was, so repeated shift-clicks
+            // keep extending/shrinking the same range instead of re-anchoring from wherever was clicked last.
+            if (!shift && added.Count > 0) _rangeAnchor = added[^1];
+            return proposedIndexPaths;
+        }
 
         public override void ItemsSelected(NSCollectionView collectionView, NSSet indexPaths)
             => _owner._onSelectionChanged?.Invoke();

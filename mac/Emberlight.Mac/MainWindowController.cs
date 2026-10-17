@@ -40,6 +40,8 @@ internal sealed class MainWindowController : NSWindowController
     private NSTimer? _followTimer;
     private string? _pendingSelectPath;
     private bool _isLoading;
+    private NSMenuItem? _infoPanelMenuItem;
+    private int _infoPanelVersion;
 
     public MainWindowController(AppSettings settings)
         : this(settings, new FolderTreeController(), new ThumbnailGridController(settings),
@@ -58,8 +60,16 @@ internal sealed class MainWindowController : NSWindowController
         _statusBar = statusBar;
         _infoPanel = infoPanel;
         _scanner = new DirectoryScanner(new ImageFileTypes());
+        // The Mac port's own default is ascending Full Path (the user's preference for this build) rather
+        // than Core's Name-ascending default (which matches the original app, for Windows) - only when
+        // nothing's been customized yet, so picking any order later (even Name again) is remembered from
+        // then on, the same way Core's own "untouched" convention already works.
+        var sortOrder = settings.SortOrder == SortOrder.Default
+            ? new SortOrder(SortField.FilePath, Descending: false)
+            : settings.SortOrder;
+        settings.SortOrder = sortOrder;
         _listing = new FileListing<ThumbnailItem>(_grid.Items, path => new ThumbnailItem(path), i => i.Path,
-            settings.SortOrder, _grid.ReplaceAll);
+            sortOrder, _grid.ReplaceAll);
         _subfolders = new SubfolderScope(settings);
         _watcher = new FolderWatcher(_scanner.ShouldShowFile);
 
@@ -72,11 +82,14 @@ internal sealed class MainWindowController : NSWindowController
             UpdateInfoPanel();
             PreloadFromSelection();
         });
+        _grid.OnDoubleClicked(StartSlideshow);
+        _statusBar.OnSlideshowClicked(StartSlideshow);
         _statusBar.OnSubfoldersToggled(on =>
         {
             _subfolders.Set(on, _currentFolder);
             if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
         });
+        _statusBar.OnRandomToggled(on => _settings.SlideshowRandom = on);
 
         // FolderWatcher raises events on a thread-pool thread; every handler marshals to the main thread itself
         // (Core deliberately doesn't do this for you - see FolderWatcher's doc comment).
@@ -197,17 +210,17 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>All images currently in the grid, starting from the first selected one (or the first image if
-    /// nothing's selected) - a slideshow iterates the whole folder listing, not just a selection. Opens a
-    /// slideshow that reports back to this browser: it follows folder jumps (<see cref="OnSlideshowFolderJumped"/>),
-    /// and selects the last image shown once it closes (matching Windows' MainWindow.ShowSlideshow).</summary>
+    /// nothing's selected), or just the selection when several images are selected - a slideshow iterates the
+    /// whole folder listing only when that doesn't apply (StartupTarget.FromSelection, Core). Opens a slideshow
+    /// that reports back to this browser: it follows folder jumps (<see cref="OnSlideshowFolderJumped"/>), and
+    /// selects the last image shown once it closes (matching Windows' MainWindow.ShowSlideshow).</summary>
     private void StartSlideshow()
     {
         if (_grid.Items.Count == 0 || _slideshow != null) return;
-        int startIndex = SlideshowStartIndex();
-        var files = _grid.Items.Select(i => i.Path).ToList();
+        var target = SlideshowTarget();
 
-        var show = new SlideshowWindowController(_settings, files, startIndex, _settings.SlideshowRandom,
-            _scanner, _listing.Order, _settings.IncludeSubfolders, _currentFolder, _preloadCache);
+        var show = new SlideshowWindowController(_settings, target.Files, target.StartIndex, _settings.SlideshowRandom,
+            _scanner, _listing.Order, _settings.IncludeSubfolders, target.Folder, _preloadCache);
         _slideshow = show;
         show.FolderJumped += OnSlideshowFolderJumped;
         show.Closed += () =>
@@ -231,14 +244,12 @@ internal sealed class MainWindowController : NSWindowController
         show.Show();
     }
 
-    /// <summary>Where a slideshow would start from the grid as it stands now: the first selected item, or the
-    /// first image if nothing's selected - shared by <see cref="StartSlideshow"/> and the anticipatory preload
-    /// below, so the preload always warms up what a slideshow would actually show first.</summary>
-    private int SlideshowStartIndex()
-    {
-        var selected = _grid.SelectedItems().FirstOrDefault();
-        return selected != null ? Math.Max(0, _grid.Items.IndexOf(selected)) : 0;
-    }
+    /// <summary>What a slideshow would show if started from the grid as it stands now - shared by
+    /// <see cref="StartSlideshow"/> and the anticipatory preload below, so the preload always warms up what a
+    /// slideshow would actually show first.</summary>
+    private StartupTarget SlideshowTarget()
+        => StartupTarget.FromSelection(_grid.Items.Select(i => i.Path).ToList(),
+            _grid.SelectedItems().Select(i => i.Path).ToList(), _currentFolder);
 
     /// <summary>Starts decoding what a slideshow would show first if started from the grid as it stands right
     /// now - the browser's own anticipatory use of <see cref="_preloadCache"/>, shared with the slideshow itself
@@ -246,10 +257,10 @@ internal sealed class MainWindowController : NSWindowController
     private void PreloadFromSelection()
     {
         if (_grid.Items.Count == 0) return;
+        var target = SlideshowTarget();
         var frame = NSScreen.MainScreen?.Frame ?? new CGRect(0, 0, 1024, 768);
         int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, frame.Width, frame.Height);
-        _preloadCache.Preload(_grid.Items.Select(i => i.Path).ToList(), SlideshowStartIndex(), decodeTarget,
-            SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
+        _preloadCache.Preload(target.Files, target.StartIndex, decodeTarget, SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
     }
 
     /// <summary>The slideshow jumped to another folder (Cmd+Right/Cmd+Left). Bring the browser along quietly in
@@ -302,6 +313,12 @@ internal sealed class MainWindowController : NSWindowController
             _grid.ShowFilenamesChanged();
         };
         menu.AddItem(showFilenames);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+
+        var infoPanelItem = new NSMenuItem("Info Panel") { KeyEquivalent = "i" };
+        infoPanelItem.Activated += (_, _) => ToggleInfoPanel();
+        menu.AddItem(infoPanelItem);
+        _infoPanelMenuItem = infoPanelItem;
         menu.AddItem(NSMenuItem.SeparatorItem);
 
         // Cmd+Shift+R: mac/PLAN.md's proposed-pending-confirmation shortcut (Cmd+R alone is Random, matching
@@ -428,17 +445,31 @@ internal sealed class MainWindowController : NSWindowController
         string? name = selected.Count == 1 ? System.IO.Path.GetFileName(selected[0].Path) : null;
         var info = selected.Count == 1 ? selected[0].Loaded?.Info : null;
         _statusBar.SetStatusText(DisplayText.BrowserStatus(_grid.Items.Count, selected.Count, name, info));
+        _statusBar.SetSlideshowEnabled(_grid.Items.Count > 0);
     }
 
+    /// <summary>Reading a file's size/dimensions/EXIF (InfoPanelBody) is real disk I/O - on a slow or network
+    /// drive this was running synchronously on the main thread on every single click, blocking the click's own
+    /// selection highlight and info-panel update from ever reaching the screen until it finished (a double-click
+    /// doesn't go through this at all, which is why it felt instant by comparison). The body now loads in the
+    /// background; the header (just the filename) is cheap and still shows immediately.</summary>
     private void UpdateInfoPanel()
     {
         var selected = _grid.SelectedItems().ToList();
+        int version = ++_infoPanelVersion;
         if (selected.Count == 1)
         {
             string path = selected[0].Path;
-            (int Width, int Height)? size = ThumbnailDecoder.TryReadSize(path, out int w, out int h) ? (w, h) : null;
-            _infoPanel.Show(DisplayText.InfoPanelHeader(1, System.IO.Path.GetFileName(path)),
-                DisplayText.InfoPanelBody(path, size, _settings.InfoPanelMoreExif));
+            string header = DisplayText.InfoPanelHeader(1, System.IO.Path.GetFileName(path));
+            Task.Run(() =>
+            {
+                (int Width, int Height)? size = ThumbnailDecoder.TryReadSize(path, out int w, out int h) ? (w, h) : null;
+                string body = DisplayText.InfoPanelBody(path, size, _settings.InfoPanelMoreExif);
+                DispatchQueue.MainQueue.DispatchAsync(() =>
+                {
+                    if (version == _infoPanelVersion) _infoPanel.Show(header, body);
+                });
+            });
         }
         else
         {
@@ -464,6 +495,24 @@ internal sealed class MainWindowController : NSWindowController
             item.State = active ? NSCellStateValue.On : NSCellStateValue.Off;
             item.Title = active ? $"{SortOrder.LabelFor(field)} {(_listing.Order.Descending ? "▼" : "▲")}" : SortOrder.LabelFor(field);
         }
+        if (_infoPanelMenuItem != null)
+            _infoPanelMenuItem.State = _settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
+    }
+
+    /// <summary>View > Info Panel (Cmd+I) - matches Windows' MenuInfoPanel/SetInfoPanelVisible, including the
+    /// default: Windows' own XAML starts InfoColumn at Width="0" (hidden until the user turns it on), which
+    /// AppSettings.InfoPanelVisible already defaults to false for, so this needs no extra "first run" handling.</summary>
+    private void ToggleInfoPanel() => SetInfoPanelVisible(!_settings.InfoPanelVisible);
+
+    private void SetInfoPanelVisible(bool visible)
+    {
+        if (_infoPanel.View.Superview is not NSSplitView split) return;
+        var frame = _infoPanel.View.Frame;
+        if (!visible && frame.Width > 0) _settings.InfoPanelWidth = frame.Width;   // remember before collapsing
+        _infoPanel.View.Frame = new CGRect(frame.X, frame.Y, visible ? _settings.InfoPanelWidth : 0, frame.Height);
+        split.AdjustSubviews();
+        _settings.InfoPanelVisible = visible;
+        SyncViewMenu();
     }
 
     private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid,
@@ -493,7 +542,8 @@ internal sealed class MainWindowController : NSWindowController
         };
 
         double treeWidth = settings.FolderTreeWidth;
-        double infoWidth = settings.InfoPanelWidth;
+        // Matches Windows' InfoColumn Width="0" default: hidden until View > Info Panel turns it on.
+        double infoWidth = settings.InfoPanelVisible ? settings.InfoPanelWidth : 0;
         double gridWidth = Math.Max(100, contentRect.Width - treeWidth - infoWidth);
 
         var treeScroll = Scrollable(tree.View, new CGRect(0, 0, treeWidth, splitHeight));
@@ -503,6 +553,9 @@ internal sealed class MainWindowController : NSWindowController
         tree.FitColumnToWidth(treeScroll.ContentView.Bounds.Width);
         split.AddSubview(treeScroll);
         split.AddSubview(Scrollable(grid.View, new CGRect(0, 0, gridWidth, splitHeight)));
+        // InfoPanelController's own constructor sizes it to settings.InfoPanelWidth regardless of visibility;
+        // override that here so the split view lays out with it actually collapsed when starting hidden.
+        infoPanel.View.Frame = new CGRect(0, 0, infoWidth, splitHeight);
         infoPanel.View.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
         split.AddSubview(infoPanel.View);
 

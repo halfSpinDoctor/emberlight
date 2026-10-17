@@ -10,6 +10,10 @@ public sealed class AppDelegate : NSApplicationDelegate
 
     public override void DidFinishLaunching(NSNotification notification)
     {
+        // AppKit otherwise auto-injects "Show Tab Bar"/"Show All Tabs" into a menu - this is a single-window
+        // app with no use for native window tabbing. Must be set before any window is created.
+        NSWindow.AllowsAutomaticWindowTabbing = false;
+
         _settings = SettingsStore.Load(AppPaths.SettingsPath);
 
         _mainWindow = new MainWindowController(_settings);
