@@ -1,0 +1,104 @@
+namespace Emberlight.Mac;
+
+/// <summary>
+/// A text panel for the slideshow's on-screen overlays - the Mac equivalent of Windows' Border+TextBlock
+/// overlays (SlideshowWindow.xaml): info/EXIF top-left, help and status messages centred. Frame-based like the
+/// rest of this app (no Auto Layout): sizes itself to its text via NSCell.CellSizeForBounds, the reliable way to
+/// measure a wrapping NSTextField's natural size without Auto Layout's intrinsic-size machinery (mac/CLAUDE.md's
+/// AppKit lessons flag this codebase has been burned before by relying on AppKit's automatic layout for sizing).
+/// A second, smaller text field (the EXIF block under the file info) is optional per instance.
+/// </summary>
+internal sealed class OverlayPanel : NSView
+{
+    public enum Anchor { TopLeft, Center }
+
+    private readonly Anchor _anchor;
+    private readonly double _maxWidth, _padding, _margin;
+    private readonly NSTextField _primary;
+    private readonly NSTextField? _secondary;
+
+    public OverlayPanel(Anchor anchor, double maxWidth, double padding, double margin,
+        NSColor? background, nfloat cornerRadius, NSTextAlignment alignment,
+        NSFont primaryFont, NSColor primaryColor, NSFont? secondaryFont = null, NSColor? secondaryColor = null)
+        : base(CGRect.Empty)
+    {
+        _anchor = anchor;
+        _maxWidth = maxWidth;
+        _padding = padding;
+        _margin = margin;
+
+        if (background != null)
+        {
+            WantsLayer = true;
+            Layer!.BackgroundColor = background.CGColor;
+            Layer!.CornerRadius = cornerRadius;
+        }
+        Hidden = true;
+
+        _primary = MakeField(primaryFont, primaryColor, alignment);
+        AddSubview(_primary);
+        if (secondaryFont != null)
+        {
+            _secondary = MakeField(secondaryFont, secondaryColor!, alignment);
+            AddSubview(_secondary);
+        }
+    }
+
+    private static NSTextField MakeField(NSFont font, NSColor color, NSTextAlignment alignment)
+    {
+        var field = new NSTextField
+        {
+            Bezeled = false,
+            Editable = false,
+            Selectable = false,
+            DrawsBackground = false,
+            Font = font,
+            TextColor = color,
+        };
+        field.Cell!.Wraps = true;
+        field.Cell!.UsesSingleLineMode = false;
+        field.Cell!.LineBreakMode = NSLineBreakMode.ByWordWrapping;
+        field.Cell!.Alignment = alignment;
+        return field;
+    }
+
+    /// <summary>Shows the panel with this text (hides it instead if <paramref name="primary"/> is null/empty),
+    /// sized to fit and positioned against <paramref name="containerBounds"/> (the content view's own bounds -
+    /// not flipped, unlike SlideImageView, so this positions in plain Y-up AppKit coordinates).</summary>
+    public void Show(string? primary, string? secondary, CGRect containerBounds)
+    {
+        if (string.IsNullOrEmpty(primary)) { Hidden = true; return; }
+
+        double innerWidth = _maxWidth - _padding * 2;
+        var bounds = new CGRect(0, 0, innerWidth, float.MaxValue);
+
+        _primary.StringValue = primary;
+        var primarySize = _primary.Cell!.CellSizeForBounds(bounds);
+
+        double contentHeight = primarySize.Height;
+        double primaryY = _padding;
+
+        if (_secondary != null && !string.IsNullOrEmpty(secondary))
+        {
+            _secondary.Hidden = false;
+            _secondary.StringValue = secondary;
+            var secondarySize = _secondary.Cell!.CellSizeForBounds(bounds);
+            const double gap = 8;
+            _secondary.Frame = new CGRect(_padding, _padding, innerWidth, secondarySize.Height);
+            primaryY = _padding + secondarySize.Height + gap;
+            contentHeight += secondarySize.Height + gap;
+        }
+        else if (_secondary != null)
+        {
+            _secondary.Hidden = true;
+        }
+
+        _primary.Frame = new CGRect(_padding, primaryY, innerWidth, primarySize.Height);
+
+        double width = innerWidth + _padding * 2, height = contentHeight + _padding * 2;
+        Frame = _anchor == Anchor.TopLeft
+            ? new CGRect(_margin, containerBounds.Height - _margin - height, width, height)
+            : new CGRect((containerBounds.Width - width) / 2, (containerBounds.Height - height) / 2, width, height);
+        Hidden = false;
+    }
+}

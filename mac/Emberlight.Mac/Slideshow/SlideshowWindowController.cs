@@ -3,21 +3,69 @@ using Emberlight.Core;
 namespace Emberlight.Mac;
 
 /// <summary>
-/// The slideshow window. Round 2 adds zoom/pan/rotate/flip (<see cref="SlideImageView"/>/<see cref="ImageViewport"/>),
+/// The slideshow window. Round 2 added zoom/pan/rotate/flip (<see cref="SlideImageView"/>/<see cref="ImageViewport"/>),
 /// EXIF-default orientation, per-slide view-state memory for the running session (<see cref="SlideshowState.GetViewState"/>),
 /// and the full-resolution re-decode once zoomed in past what the current decode can render sharply
-/// (<see cref="DecodePolicy.NeedsFullResolution"/>). Still to come: the info/EXIF overlay, auto-advance, random,
+/// (<see cref="DecodePolicy.NeedsFullResolution"/>). Round 3 adds the info/EXIF overlay, the help screen, the path
+/// toggle, and the "no more images" / "could not open" message overlay - all via <see cref="OverlayPanel"/>, the
+/// Mac equivalent of Windows' Border+TextBlock overlays. Still to come: auto-advance, random, wheel-to-advance,
 /// preload, folder jumps, delete - their keys are already mapped but <see cref="Execute"/> doesn't act on them yet.
 /// </summary>
 internal sealed class SlideshowWindowController : NSWindowController
 {
+    /// <summary>The key names for the help screen (H), on a US keyboard - the Mac equivalent of Windows'
+    /// SlideshowWindow.HelpKeys (same topics, same order; only the key names differ where the mapping does:
+    /// Cmd instead of Ctrl for folder jumps, Option instead of Alt/Shift for "in original order").</summary>
+    private static readonly Dictionary<SlideshowHelpTopic, string> HelpKeys = new()
+    {
+        [SlideshowHelpTopic.Next] = "Right  Down  Space",
+        [SlideshowHelpTopic.Previous] = "Left  Up  Option+Space",
+        [SlideshowHelpTopic.InOrder] = "Option+Right  Option+Left",
+        [SlideshowHelpTopic.FirstLast] = "Home  End",
+        [SlideshowHelpTopic.Folders] = "Cmd+Right  Cmd+Left",
+        [SlideshowHelpTopic.Pages] = "Page Up  Page Down",
+        [SlideshowHelpTopic.Timer] = "1-9",
+        [SlideshowHelpTopic.StopTimer] = "0",
+        [SlideshowHelpTopic.QuickTimer] = "Shift+1  Shift+2",
+        [SlideshowHelpTopic.Pause] = "Space",
+        [SlideshowHelpTopic.Zoom] = "+  -",
+        [SlideshowHelpTopic.ActualSize] = "=",
+        [SlideshowHelpTopic.ResetView] = "*",
+        [SlideshowHelpTopic.Rotate] = "L  R",
+        [SlideshowHelpTopic.Flip] = "F",
+        [SlideshowHelpTopic.Pan] = "Keypad 1-9",
+        [SlideshowHelpTopic.Info] = "I",
+        [SlideshowHelpTopic.MoreExif] = "Shift+I",
+        [SlideshowHelpTopic.Path] = "P",
+        [SlideshowHelpTopic.Delete] = "Delete",
+        [SlideshowHelpTopic.Random] = "S",
+        [SlideshowHelpTopic.Help] = "H  ?",
+        [SlideshowHelpTopic.Quit] = "Q  Esc  .",
+    };
+
+    /// <summary>Describes only what's actually wired up so far (Round 4 will add wheel-to-advance).</summary>
+    private const string MouseHelp =
+        "Mouse: click = next, double-click = quit,\n" +
+        "       Ctrl+wheel or pinch = zoom, drag or wheel = pan when zoomed";
+
     private readonly FullScreenWindow _window;
     private readonly AppSettings _settings;
     private readonly SlideshowState _state = new();
     private readonly SlideImageView _imageView;
+    private readonly SlideshowOverlay _overlay;
+    private readonly OverlayPanel _infoPanel;
+    private readonly OverlayPanel _helpPanel;
+    private readonly OverlayPanel _messagePanel;
+    private readonly string _helpText;
     private NSApplicationPresentationOptions _previousPresentationOptions;
     private int _displayVersion;
     private LoadedImage? _current;
+
+    /// <summary>EXIF for the slide on screen, read once alongside its decode (<see cref="DisplayCurrentAsync"/>)
+    /// rather than every time the info overlay refreshes - zoom, pan, rotate and flip all call
+    /// <see cref="UpdateInfo"/>, and re-reading the file from disk on every one of those was the actual cost
+    /// behind what looked like lag from just cycling the overlay with I.</summary>
+    private ExifData? _currentExif;
 
     public string? LastShownPath { get; private set; }
     public event Action? Closed;
@@ -32,6 +80,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _settings = settings;
         _window = window;
+        _overlay = new SlideshowOverlay(settings);
+        _helpText = SlideshowHelp.Build(HelpKeys, MouseHelp, trashName: "Trash");
 
         _imageView = new SlideImageView(window.ContentView!.Bounds)
         {
@@ -44,7 +94,24 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.ViewChanged += AfterViewChanged;
         window.ContentView!.AddSubview(_imageView);
 
-        window.HandleKeyDown = evt => Execute(SlideshowCommandMap.Map(evt));
+        _infoPanel = new OverlayPanel(
+            anchor: OverlayPanel.Anchor.TopLeft, maxWidth: 720, padding: 10, margin: 14,
+            background: NSColor.FromRgba((byte)0, (byte)0, (byte)0, (byte)0xB3), cornerRadius: 6,
+            alignment: NSTextAlignment.Left, primaryFont: NSFont.SystemFontOfSize(14), primaryColor: NSColor.White,
+            secondaryFont: NSFont.SystemFontOfSize(12), secondaryColor: NSColor.FromRgba((byte)0xDD, (byte)0xDD, (byte)0xDD, (byte)0xFF));
+        _helpPanel = new OverlayPanel(
+            anchor: OverlayPanel.Anchor.Center, maxWidth: 2000, padding: 18, margin: 0,
+            background: NSColor.FromRgba((byte)0x10, (byte)0x10, (byte)0x10, (byte)0xE6), cornerRadius: 8,
+            alignment: NSTextAlignment.Left, primaryFont: NSFont.UserFixedPitchFontOfSize(13), primaryColor: NSColor.White);
+        _messagePanel = new OverlayPanel(
+            anchor: OverlayPanel.Anchor.Center, maxWidth: 800, padding: 0, margin: 0,
+            background: null, cornerRadius: 0,
+            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(22), primaryColor: NSColor.FromRgba((byte)0xBB, (byte)0xBB, (byte)0xBB, (byte)0xFF));
+        window.ContentView!.AddSubview(_infoPanel);
+        window.ContentView!.AddSubview(_messagePanel);
+        window.ContentView!.AddSubview(_helpPanel);
+
+        window.HandleKeyDown = evt => Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
         window.WillClose += (_, _) => OnWillClose();
 
         _state.CurrentChanged += () => _ = DisplayCurrentAsync();
@@ -89,8 +156,11 @@ internal sealed class SlideshowWindowController : NSWindowController
                     AfterViewChanged();
                 }
                 break;
-            // CycleInfo/MoreExif/TogglePath/Help: Round 3. ToggleRandom/StartAutoAdvance/SetAutoAdvance: Round 4.
-            // NextFolder/PreviousFolder: Round 5. Delete: Round 6.
+            case SlideshowCommand.CycleInfo: _overlay.Cycle(); UpdateInfo(); break;
+            case SlideshowCommand.MoreExif: _overlay.ToggleMoreExif(); UpdateInfo(); break;
+            case SlideshowCommand.TogglePath: _overlay.TogglePath(); UpdateInfo(); break;
+            case SlideshowCommand.Help: ToggleHelp(); break;
+            // ToggleRandom/StartAutoAdvance/SetAutoAdvance: Round 4. NextFolder/PreviousFolder: Round 5. Delete: Round 6.
         }
     }
 
@@ -100,6 +170,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _imageView.SetOrientation(next);
         SaveViewState();
+        UpdateInfo();
     }
 
     /// <summary>Back to the EXIF-driven default orientation and the default fit/actual-size zoom, discarding
@@ -110,12 +181,14 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.SetOrientation(DefaultOrientation());
         _imageView.Viewport.Reset();
         _imageView.Relayout();
+        UpdateInfo();
     }
 
     private void AfterViewChanged()
     {
         _imageView.Relayout();
         SaveViewState();
+        UpdateInfo();
         _ = EnsureFullResolutionIfNeededAsync();
     }
 
@@ -130,6 +203,32 @@ internal sealed class SlideshowWindowController : NSWindowController
     private ImageOrientation DefaultOrientation()
         => _current != null && _settings.AutoRotateByOrientationTag ? _current.Info.ExifOrientation : ImageOrientation.Identity;
 
+    private void ToggleHelp()
+    {
+        if (_helpPanel.Hidden) _helpPanel.Show(_helpText, null, _window.ContentView!.Bounds);
+        else _helpPanel.Hidden = true;
+    }
+
+    /// <summary>Refreshes the info/EXIF overlay (top-left) from current state - called after every slide change,
+    /// zoom/pan/rotate/flip, and the I/Shift+I/P keys that control what it shows.</summary>
+    private void UpdateInfo()
+    {
+        if (!_overlay.ShowsInfo) { _infoPanel.Hidden = true; return; }
+
+        string info = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info,
+            _imageView.Viewport.Scale, _imageView.Orientation);
+        _infoPanel.Show(info, ExifOverlayText(), _window.ContentView!.Bounds);
+    }
+
+    /// <summary>Formats the cached <see cref="_currentExif"/> exactly as <see cref="DisplayText.ExifOverlay"/>
+    /// would from the file, without its file read.</summary>
+    private string? ExifOverlayText()
+    {
+        if (!_overlay.ShowsExif) return null;
+        string text = _currentExif?.ToDisplayString(_overlay.MoreExif) ?? "";
+        return text.Length > 0 ? text : "(no EXIF data)";
+    }
+
     private async Task DisplayCurrentAsync()
     {
         int version = ++_displayVersion;
@@ -139,25 +238,37 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (path == null)
         {
             _current = null;
+            _currentExif = null;
             _imageView.Clear();
             _window.Title = "Emberlight";
+            _messagePanel.Show(DisplayText.PastEnd(_state.Files.Count), null, _window.ContentView!.Bounds);
+            UpdateInfo();
             return;
         }
 
         _window.Title = DisplayText.SlideshowTitle(path);
 
         int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
-        var loaded = await Task.Run(() => SlideDecoder.Load(path, decodeTarget));
+        var (loaded, exif) = await Task.Run(() => (SlideDecoder.Load(path, decodeTarget), ExifReader.Read(path)));
         if (version != _displayVersion) return;
 
         _current = loaded;
-        if (loaded == null) { _imageView.Clear(); return; }
+        _currentExif = exif;
+        if (loaded == null)
+        {
+            _imageView.Clear();
+            _messagePanel.Show(DisplayText.CouldNotOpen(path), null, _window.ContentView!.Bounds);
+            UpdateInfo();
+            return;
+        }
 
+        _messagePanel.Hidden = true;
         _state.TryGetViewState(path, out var saved);
         var orientation = saved?.Orientation ?? DefaultOrientation();
         _imageView.SetImage(loaded.Bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
+        UpdateInfo();
 
         _ = EnsureFullResolutionIfNeededAsync();
     }

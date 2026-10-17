@@ -8,9 +8,8 @@ namespace Emberlight.Mac;
 /// (<see cref="NSEvent.CharactersIgnoringModifiers"/>), which needs no hardcoded keycodes and - unlike Windows'
 /// <c>Key</c> enum - is shift-insensitive for plain letters "for free" (Shift+L and L both produce 'l'/'L', and
 /// both map to the same command, matching Windows' behaviour of ignoring Shift for those). Only the handful of
-/// non-printable keys (arrows, Home/End, Page Up/Down, Escape, Delete, Space) need macOS's well-known, stable
-/// virtual keycodes. Round 1 doesn't wire zoom/pan/rotate yet, so those commands are mapped here already (reading
-/// ahead from the same table Windows uses) but won't do anything until a later round.
+/// non-printable keys (arrows, Home/End, Page Up/Down, Escape, Delete, Space, numpad digits) need macOS's
+/// well-known, stable virtual keycodes.
 /// </summary>
 internal static class SlideshowCommandMap
 {
@@ -18,7 +17,16 @@ internal static class SlideshowCommandMap
         KeyPageUp = 116, KeyPageDown = 121, KeyHome = 115, KeyEnd = 119, KeyForwardDelete = 117,
         KeyLeft = 123, KeyRight = 124, KeyDown = 125, KeyUp = 126;
 
-    public static SlideshowInput Map(NSEvent evt)
+    // Numpad digit keys are their own, separate virtual keycodes on macOS (unlike Windows' Key.NumPad0-9 vs
+    // Key.D0-9 distinction made from the same event stream) - CharactersIgnoringModifiers can't tell a numpad
+    // digit from a top-row one, both just produce the digit character.
+    private const ushort KeyPad0 = 82, KeyPad1 = 83, KeyPad2 = 84, KeyPad3 = 85, KeyPad4 = 86,
+        KeyPad5 = 87, KeyPad6 = 88, KeyPad7 = 89, KeyPad8 = 91, KeyPad9 = 92;
+
+    /// <param name="canPan"><see cref="Emberlight.Core.ImageViewport.CanPan"/> for the slide on screen - a numpad
+    /// digit pans only while zoomed in (matching Windows' SlideshowWindow.MapKey); otherwise it falls through to
+    /// the same auto-advance-timer handling as a top-row digit.</param>
+    public static SlideshowInput Map(NSEvent evt, bool canPan)
     {
         var mods = evt.ModifierFlags;
         bool cmd = (mods & NSEventModifierMask.CommandKeyMask) != 0;
@@ -50,6 +58,15 @@ internal static class SlideshowCommandMap
             case KeyPageDown: return new SlideshowInput(SlideshowCommand.ForwardPage);
             case KeyDelete: case KeyForwardDelete: return new SlideshowInput(SlideshowCommand.Delete);
         }
+
+        int keypadDigit = code switch
+        {
+            KeyPad0 => 0, KeyPad1 => 1, KeyPad2 => 2, KeyPad3 => 3, KeyPad4 => 4,
+            KeyPad5 => 5, KeyPad6 => 6, KeyPad7 => 7, KeyPad8 => 8, KeyPad9 => 9,
+            _ => -1,
+        };
+        if (keypadDigit == 0) return new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0);
+        if (keypadDigit >= 1 && canPan) return new SlideshowInput(SlideshowCommand.KeypadPan, keypadDigit);
 
         string chars = evt.CharactersIgnoringModifiers ?? "";
         if (chars.Length != 1) return default;
