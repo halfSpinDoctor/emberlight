@@ -13,7 +13,8 @@ look and Mac conventions. Not publicly distributed.
   `mac` (see "Core changes" below), so `src/` never diverges between branches and merges stay conflict-free.
 - **UI:** native AppKit through .NET for macOS (`net10.0-macos`), built in code (no XIBs/storyboards). No NuGet, no
   bundled native libraries; only the system frameworks (AppKit, ImageIO, CoreGraphics, Foundation).
-- **Mac conventions:** Cmd instead of Ctrl, menu bar at the top of the screen with an Emberlight application menu
+- **Mac conventions** (confirmed by the user: Mac location names, modifier keys, menus at the top of the screen):
+  Cmd instead of Ctrl, menu bar at the top of the screen with an Emberlight application menu
   (About, Settings... Cmd+, , Quit Cmd+Q), Trash instead of Recycle Bin, Finder instead of Explorer, Mac key glyphs
   in menus and help (⌘ ⌥ ⇧ ⌃). Same command names as Windows wherever a Mac convention doesn't override them.
 - **Look:** layout like the Windows app; controls are standard AppKit (no imitation of Windows 11 Fluent). Follows
@@ -73,7 +74,8 @@ units of 120, so the Mac converts its scroll deltas to those units; `IRecycleBin
 | `app.ico` | `.icns` made from the same artwork |
 
 ## Keyboard mapping
-Decided with the user: **Include subfolders Cmd+F** (kept from Windows despite Find), **Random Cmd+R** (instead of
+Decided with the user (Mac modifier keys throughout, so the user's "Ctrl+F"/"Ctrl+R" mean Cmd):
+**Include subfolders Cmd+F** (kept from Windows despite Find), **Random Cmd+R** (instead of
 Cmd+S, which is Save), and slideshow next/previous folder **Cmd+Right / Cmd+Left** (Ctrl+arrows switch Spaces in
 macOS).
 Proposed, not yet confirmed: Open Cmd+O, Refresh Cmd+Shift+R (Cmd+R is now Random), Slideshow Cmd+Return (and the
@@ -101,6 +103,4 @@ Each phase ends with the app running on the Mac and the user trying it.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
 
 ## Open questions for the user
-- "Ctrl+F" / "Ctrl+R" in the user's answer were read as Cmd+F / Cmd+R (Mac convention); confirm, and confirm
-  Refresh as Cmd+Shift+R.
-- The user's message was cut off at "In cases where..." (about Mac conventions) - ask what the rest was.
+- Refresh as Cmd+Shift+R (Cmd+R is Random); confirm when the browser menus are built.
