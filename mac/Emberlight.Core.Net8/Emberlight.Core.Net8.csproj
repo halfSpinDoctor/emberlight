@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiles the real Emberlight.Core's own source files into a second, net8.0-only assembly.
+    This has to be a separate project rather than a second TargetFramework on Emberlight.Core itself:
+    the Mac app can only be built by the .NET 8 SDK (see mac/CLAUDE.md - net9.0/net10.0-macos don't build
+    against the Xcode installed here), and that older SDK's restore fails just from seeing "net10.0" listed
+    anywhere in a referenced project's TargetFrameworks, even behind SetTargetFramework. Keeping this as its
+    own single-TFM project sidesteps that: it never mentions net10.0 at all.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Emberlight.Core</AssemblyName>
+    <RootNamespace>Emberlight.Core</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Emberlight.Core\**\*.cs"
+             Exclude="..\..\src\Emberlight.Core\obj\**\*.cs;..\..\src\Emberlight.Core\bin\**\*.cs" />
+  </ItemGroup>
+
+</Project>

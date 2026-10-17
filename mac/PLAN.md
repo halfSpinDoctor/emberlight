@@ -11,8 +11,9 @@ look and Mac conventions. Not publicly distributed.
   changes are fine (e.g. a parameter instead of a hard-coded Windows word), as long as Windows behaviour is
   unchanged and the Core tests still pass. Generic Core changes should land on `main` first and be merged into
   `mac` (see "Core changes" below), so `src/` never diverges between branches and merges stay conflict-free.
-- **UI:** native AppKit through .NET for macOS (`net10.0-macos`), built in code (no XIBs/storyboards). No NuGet, no
-  bundled native libraries; only the system frameworks (AppKit, ImageIO, CoreGraphics, Foundation).
+- **UI:** native AppKit through .NET for macOS, built in code (no XIBs/storyboards). No NuGet, no bundled native
+  libraries; only the system frameworks (AppKit, ImageIO, CoreGraphics, Foundation). Actually `net8.0-macos`, not
+  the originally planned `net10.0-macos` - this machine's Xcode can't build anything newer; see `mac/CLAUDE.md`.
 - **Mac conventions** (confirmed by the user: Mac location names, modifier keys, menus at the top of the screen):
   Cmd instead of Ctrl, menu bar at the top of the screen with an Emberlight application menu
   (About, Settings... Cmd+, , Quit Cmd+Q), Trash instead of Recycle Bin, Finder instead of Explorer, Mac key glyphs
@@ -28,8 +29,11 @@ look and Mac conventions. Not publicly distributed.
     mac/
       PLAN.md                     this file
       CLAUDE.md                   working notes for Claude on the Mac (build commands, gotchas)
-      Emberlight.Mac.sln          Mac solution: Core + Mac app + Mac tests (Emberlight.sln stays Windows-only)
-      Emberlight.Mac/             the AppKit app (net10.0-macos), references ../../src/Emberlight.Core
+      global.json                 pins this subtree to the .NET 8 SDK band (see CLAUDE.md)
+      Emberlight.Mac.sln          Emberlight.Core.Net8 + Mac app + Mac tests (Emberlight.sln stays Windows-only;
+                                  the real, net10.0 src/Emberlight.Core isn't in this one - see CLAUDE.md)
+      Emberlight.Core.Net8/       compiles src/Emberlight.Core's own .cs files again, under net8.0 (see CLAUDE.md)
+      Emberlight.Mac/             the AppKit app (net8.0-macos), references Emberlight.Core.Net8
       Emberlight.Mac.Tests/       dependency-free runner like tests/Emberlight.Tests, for Mac-only pure logic
                                   (key maps, file-name rules, ImageIO type list filtering...)
 
@@ -88,8 +92,14 @@ make one step).
 ## Phases
 Each phase ends with the app running on the Mac and the user trying it.
 0. **Core prep:** done (see "Core changes").
-1. **Skeleton:** `mac/Emberlight.Mac.sln`, the app project, an application menu, an empty main window with the
-   split view and status bar; settings load/save; window size and position remembered.
+1. **Skeleton:** done 2026-10-16. `mac/Emberlight.Mac.sln`; the app project (`AppDelegate`, `AppMenu`,
+   `MainWindowController`); an application menu (About, Settings, Quit); an empty main window - an `NSSplitView`
+   with three placeholder panes (Folders, Thumbnails, Info) above a placeholder status bar, both built with plain
+   frames/autoresizing masks rather than Auto Layout; settings load/save (`SettingsStore`, loaded in
+   `DidFinishLaunching`, saved in `WillTerminate`, path from `AppPaths.SettingsPath`); window size seeded from
+   `AppSettings.MainWindowWidth/Height` and then handed to `NSWindowController.WindowFrameAutosaveName`, which
+   remembers both size and position natively from the second launch on. Verified running (see `mac/CLAUDE.md`
+   toolchain note) but not yet looked at by the user on screen - do that before starting Phase 2.
 2. **Browser:** folder tree (shortcuts, volumes, lazy loading, click-to-expand rules), thumbnail grid with
    `ThumbnailScheduler`, sorting, thumbnail size slider, file names, info panel with splitter, loading feedback,
    in-place rescans (`FileListing.Reconcile`), Include subfolders, folder watcher.

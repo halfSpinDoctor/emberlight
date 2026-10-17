@@ -1,0 +1,4 @@
+using Emberlight.Mac.Tests;
+
+// Test groups land here as Mac-only pure logic (key maps, file-name rules, ImageIO type filtering...) is written.
+return T.Summary();
