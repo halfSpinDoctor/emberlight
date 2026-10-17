@@ -1,0 +1,150 @@
+using CoreFoundation;
+using System.Runtime.InteropServices;
+using Emberlight.Core;
+
+namespace Emberlight.Mac;
+
+/// <summary>
+/// The thumbnail grid. <see cref="NSCollectionView"/> already virtualizes and recycles cells, so unlike Windows'
+/// VirtualizingGridPanel there's no custom panel here - just a uniform-size flow layout sized by
+/// <see cref="ThumbnailGridMath"/>, and <see cref="ThumbnailScheduler{TItem,TImage}"/> driven from the
+/// will-display/did-end-displaying delegate callbacks instead of polling scroll position.
+/// </summary>
+internal sealed class ThumbnailGridController
+{
+    private const string ItemIdentifier = "ThumbnailCell";
+
+    public NSCollectionView View { get; }
+    public IList<ThumbnailItem> Items { get; } = new List<ThumbnailItem>();
+
+    private readonly NSCollectionViewFlowLayout _layout;
+    private readonly ThumbnailScheduler<ThumbnailItem, LoadedImage> _loader;
+    private readonly AppSettings _settings;
+    private Action? _onSelectionChanged;
+
+    public ThumbnailGridController(AppSettings settings)
+    {
+        _settings = settings;
+
+        _layout = new NSCollectionViewFlowLayout
+        {
+            MinimumInteritemSpacing = 0,
+            MinimumLineSpacing = 0,
+            SectionInset = new NSEdgeInsets((NFloat)ThumbnailGridMath.CellMargin, (NFloat)ThumbnailGridMath.CellMargin,
+                (NFloat)ThumbnailGridMath.CellMargin, (NFloat)ThumbnailGridMath.CellMargin),
+        };
+        UpdateItemSize();
+
+        View = new NSCollectionView
+        {
+            CollectionViewLayout = _layout,
+            Selectable = true,
+            AllowsMultipleSelection = true,
+            // Without this the document view doesn't track the clip view's width as the pane resizes, so the
+            // flow layout never re-wraps columns (see the same fix on FolderTreeController's NSOutlineView).
+            AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+        };
+        View.RegisterClassForItem(typeof(ThumbnailCollectionItem), ItemIdentifier);
+        View.DataSource = new DataSource(this);
+        View.Delegate = new Delegate(this);
+
+        _loader = new ThumbnailScheduler<ThumbnailItem, LoadedImage>(
+            decode: (path, size) => ThumbnailDecoder.LoadThumbnail(path, size),
+            isCurrent: (path, image) => image.Info.MatchesFile(path),
+            show: Show,
+            post: action => DispatchQueue.MainQueue.DispatchAsync(action),
+            decodeSize: CurrentDecodeSize(),
+            workerCount: ThumbnailScheduler<ThumbnailItem, LoadedImage>.DefaultWorkerCount);
+    }
+
+    public void OnSelectionChanged(Action callback) => _onSelectionChanged = callback;
+
+    public IEnumerable<ThumbnailItem> SelectedItems()
+        => View.SelectionIndexPaths.Cast<NSIndexPath>().Select(p => Items[(int)p.Item]);
+
+    /// <summary>Replaces every item in one step - the Mac equivalent of a single Reset notification.</summary>
+    public void ReplaceAll(IEnumerable<ThumbnailItem> items)
+    {
+        _loader.Reset();
+        Items.Clear();
+        foreach (var item in items) Items.Add(item);
+        View.ReloadData();
+    }
+
+    /// <summary>Call when the cell-width preference changes; re-buckets the decode size and, if the bucket actually
+    /// changed, forces every thumbnail to be decoded again (matches Windows' OnViewSettingsChanged).</summary>
+    public void CellWidthChanged()
+    {
+        UpdateItemSize();
+        if (_loader.Configure(CurrentDecodeSize()))
+            foreach (var item in Items) item.ResetThumbnail();
+        View.ReloadData();
+    }
+
+    public void ShowFilenamesChanged() => View.ReloadData();
+
+    public void Invalidate(string path) => _loader.Invalidate(path);
+
+    private int CurrentDecodeSize() => DecodePolicy.ThumbnailDecodeSize(_settings.ThumbCellWidth, 1.0);
+
+    private void UpdateItemSize()
+    {
+        double width = ThumbnailGridMath.ClampCellWidth(_settings.ThumbCellWidth);
+        double height = ThumbnailGridMath.CellHeight(width, _settings.ShowFilenames);
+        _layout.ItemSize = new CGSize(width, height);
+    }
+
+    private void Show(ThumbnailItem item, LoadedImage? image)
+    {
+        item.SetLoaded(image);
+        int index = Items.IndexOf(item);
+        if (index < 0) return;
+        var indexPath = NSIndexPath.FromItemSection(index, 0);
+        if (View.GetItem(indexPath) is ThumbnailCollectionItem cell) cell.Configure(item, _settings.ShowFilenames);
+    }
+
+    private void RequestThumbnail(NSIndexPath indexPath)
+    {
+        int index = (int)indexPath.Item;
+        if (index >= 0 && index < Items.Count) _loader.Request(Items[index]);
+    }
+
+    private void ReleaseThumbnail(NSIndexPath indexPath)
+    {
+        int index = (int)indexPath.Item;
+        if (index >= 0 && index < Items.Count) Items[index].ResetThumbnail();
+    }
+
+    private sealed class DataSource : NSCollectionViewDataSource
+    {
+        private readonly ThumbnailGridController _owner;
+        public DataSource(ThumbnailGridController owner) => _owner = owner;
+
+        public override nint GetNumberofItems(NSCollectionView collectionView, nint section) => _owner.Items.Count;
+
+        public override NSCollectionViewItem GetItem(NSCollectionView collectionView, NSIndexPath indexPath)
+        {
+            var cell = (ThumbnailCollectionItem)collectionView.MakeItem(ItemIdentifier, indexPath);
+            cell.Configure(_owner.Items[(int)indexPath.Item], _owner._settings.ShowFilenames);
+            return cell;
+        }
+    }
+
+    private sealed class Delegate : NSCollectionViewDelegateFlowLayout
+    {
+        private readonly ThumbnailGridController _owner;
+        public Delegate(ThumbnailGridController owner) => _owner = owner;
+
+        public override void ItemsSelected(NSCollectionView collectionView, NSSet indexPaths)
+            => _owner._onSelectionChanged?.Invoke();
+
+        public override void ItemsDeselected(NSCollectionView collectionView, NSSet indexPaths)
+            => _owner._onSelectionChanged?.Invoke();
+
+        public override void WillDisplayItem(NSCollectionView collectionView, NSCollectionViewItem item, NSIndexPath indexPath)
+            => _owner.RequestThumbnail(indexPath);
+
+        public override void DisplayingItemEnded(NSCollectionView collectionView, NSCollectionViewItem item, NSIndexPath indexPath)
+            => _owner.ReleaseThumbnail(indexPath);
+    }
+}
