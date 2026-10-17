@@ -35,17 +35,16 @@ look and Mac conventions. Not publicly distributed.
 Same architecture rule as Windows: decisions live in Core (or, if Mac-only, in plain classes the Mac tests can
 cover); AppKit code only draws, routes input and makes system calls.
 
-## Core changes (generic, on `main`)
-Found by searching Core for Windows assumptions. Each one is a parameter or hook with today's Windows value as the
-default, so the Windows app needs no changes.
-1. **File-name rules** - `FileRename` hard-codes Windows' forbidden characters, reserved names (CON, PRN...) and the
-   trailing-dot rule. Make the rules a value (`FileNameRules`, `FileNameRules.Windows` as default). The Mac supplies
-   its own (only `/` and `:` forbidden, no reserved names, 255 UTF-8 bytes) from `mac/`.
-2. **The trash's name** - "Recycle Bin" is in `FileDeletion.ConfirmationText`, `DisplayText.RecycleFailed` and the
-   slideshow help's Delete line. Take the place name as a parameter ("Recycle Bin" by default; the Mac passes "Trash").
-3. **Shortcut text for pins** - `PinnedFolders.ShortcutText` returns "Ctrl+1". Take the modifier text as a parameter
-   (the Mac passes "⌘").
-4. Doc-comment wording that says "Ctrl+Right" etc. can say "(on Windows)"; no code change.
+## Core changes (generic, on `main`) - done 2026-10-16 (commit 1741ce0, merged into `mac`)
+Found by searching Core for Windows assumptions. Each is a parameter with today's Windows value as the default, so
+the Windows app is unchanged. What the Mac passes:
+1. **File-name rules** - `FileRename.Problem(path, typed, rules)` and `FileRename.Rename(path, typed, rules)` take a
+   `FileNameRules` (default `FileNameRules.Windows`). The Mac defines its rules in `mac/`:
+   `new FileNameRules("/:", [], NoTrailingDot: false, MaxNameLength: 255, NameLengthUnit.Utf8Bytes, "macOS")`.
+2. **The trash's name** - `FileDeletion.ConfirmationText(paths, "Trash")`, `DisplayText.RecycleFailed(error, "Trash")`,
+   `SlideshowHelp.Build(keys, footer, "Trash")` (default `FileDeletion.RecycleBin`).
+3. **Pin shortcut text** - `PinnedFolders.ShortcutText(i, "⌘")` and `pins.ToolTip(i, "⌘")` give "⌘1" (default "Ctrl+").
+Doc comments that say "Ctrl+Right" etc. describe Windows; no code change needed.
 
 Already fine as they are: `SettingsStore.Load/Save` take a path (the Mac passes
 `~/Library/Application Support/Emberlight/settings.json`); `ImageFileTypes` takes an extension list and has
@@ -68,24 +67,25 @@ units of 120, so the Mac converts its scroll deltas to those units; `IRecycleBin
 | Shortcuts (★ Pictures...) | Same `FolderTreeRoots.Shortcuts` (.NET maps them to ~/Pictures etc.) |
 | `FolderWatcher` (FileSystemWatcher) | Unchanged; .NET uses FSEvents on macOS |
 | Slideshow window | Borderless full-screen `NSWindow` on the current screen, menu bar and Dock hidden (presentation options) |
-| Colour picker popup | Decision needed: the system `NSColorPanel`/`NSColorWell` (has opacity), or port `ColorPickerButton` to AppKit |
+| Colour picker popup | The system colour panel (user's choice): an `NSColorWell` beside each text box, `NSColorPanel.ShowsAlpha = true`; the well writes #RRGGBB / #AARRGGBB into the box (`ColorText` formats and parses), a name typed by hand stays as typed |
 | Win32 Yes/No boxes | `NSAlert` |
 | "Open with" / command line | `CFBundleDocumentTypes` in Info.plist + `application:openFiles:` feeding `StartupArgs` |
 | `app.ico` | `.icns` made from the same artwork |
 
-## Keyboard mapping (proposal - confirm with the user)
-Browser: Open Cmd+O, Refresh Cmd+R, Slideshow Cmd+Return (and the button), Info panel Cmd+I, Move to Trash
-Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to Cmd+9, thumbnail size Cmd+= / Cmd+-, Settings Cmd+,.
-Include subfolders and Random: Cmd+F / Cmd+S would match Windows but are Find / Save on a Mac; ask the user.
-Slideshow: the single-letter keys stay as on Windows. Next/previous folder becomes **Cmd+Right / Cmd+Left**, because
-Ctrl+arrows switch Spaces in macOS. Delete key = Move to Trash (asks first, as on Windows).
+## Keyboard mapping
+Decided with the user: **Include subfolders Cmd+F** (kept from Windows despite Find), **Random Cmd+R** (instead of
+Cmd+S, which is Save), and slideshow next/previous folder **Cmd+Right / Cmd+Left** (Ctrl+arrows switch Spaces in
+macOS).
+Proposed, not yet confirmed: Open Cmd+O, Refresh Cmd+Shift+R (Cmd+R is now Random), Slideshow Cmd+Return (and the
+button), Info panel Cmd+I, Move to Trash Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to Cmd+9,
+thumbnail size Cmd+= / Cmd+-, Settings Cmd+,.
+Slideshow: the single-letter keys stay as on Windows. Delete key = Move to Trash (asks first, as on Windows).
 Scrolling: one slide per notch on a mouse wheel; trackpad deltas are added up by `WheelStepper` (tune how many points
 make one step).
 
 ## Phases
 Each phase ends with the app running on the Mac and the user trying it.
-0. **Core prep (on `main`, can be done on Windows):** the three generic changes above, with tests and TESTS.md;
-   merge into `mac`.
+0. **Core prep:** done (see "Core changes").
 1. **Skeleton:** `mac/Emberlight.Mac.sln`, the app project, an application menu, an empty main window with the
    split view and status bar; settings load/save; window size and position remembered.
 2. **Browser:** folder tree (shortcuts, volumes, lazy loading, click-to-expand rules), thumbnail grid with
@@ -101,6 +101,6 @@ Each phase ends with the app running on the Mac and the user trying it.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
 
 ## Open questions for the user
-- Browser keys for Include subfolders and Random (Cmd+F / Cmd+S clash with Find / Save conventions).
-- Colour settings: system colour panel, or port the Windows picker?
+- "Ctrl+F" / "Ctrl+R" in the user's answer were read as Cmd+F / Cmd+R (Mac convention); confirm, and confirm
+  Refresh as Cmd+Shift+R.
 - The user's message was cut off at "In cases where..." (about Mac conventions) - ask what the rest was.
