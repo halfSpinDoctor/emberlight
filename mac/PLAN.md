@@ -83,9 +83,10 @@ Decided with the user (Mac modifier keys throughout, so the user's "Ctrl+F"/"Ctr
 Cmd+S, which is Save). Slideshow next/previous folder was originally moved to Cmd+Right/Cmd+Left, since
 Ctrl+arrows switch Spaces in macOS by default - but matching Windows' own **Ctrl+Right / Ctrl+Left** exactly is
 what the user actually wants, confirming Ctrl+arrows are free on their own machines (2026-10-17).
-Proposed, not yet confirmed: Open Cmd+O, Refresh Cmd+Shift+R (Cmd+R is now Random), Slideshow Cmd+Return (and the
-button), Info panel Cmd+I, Move to Trash Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to Cmd+9,
-thumbnail size Cmd+= / Cmd+-, Settings Cmd+,.
+**Open Cmd+O** and **Refresh Cmd+Shift+R** (Cmd+R is now Random) are both done and confirmed, as is Slideshow's
+plain Return (not Cmd+Return - a local event monitor, see `MainWindowController`'s constructor). Proposed, not
+yet confirmed: Info panel Cmd+I, Move to Trash Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to
+Cmd+9, thumbnail size Cmd+= / Cmd+-, Settings Cmd+, - several of these are file commands now on hold (Phase 4).
 Slideshow: the single-letter keys stay as on Windows. Delete key = Move to Trash (asks first, as on Windows).
 Scrolling: one slide per notch on a mouse wheel; trackpad deltas are added up by `WheelStepper` (tune how many points
 make one step).
@@ -133,8 +134,10 @@ Each phase ends with the app running on the Mac and the user trying it.
    full `ReloadData()` (resize, filename toggle) exposed it by tearing down every visible cell at once.
 3. **Slideshow:** `SlideshowState` navigation, key map and help screen, zoom/pan/rotate (`ImageViewport`), info
    overlay and EXIF, auto-advance, random, wheel, preload, folder jumps and browser follow, "open with".
-4. **File commands:** thumbnail right-click menu, Copy To / Move To, Rename (`RenameWindow` as a sheet), Move to
-   Trash with confirmation, Rotate (EXIF), drag and drop in and out.
+4. **File commands - on hold, 2026-10-17:** thumbnail right-click menu, Copy To / Move To, Rename (`RenameWindow`
+   as a sheet), Move to Trash with confirmation, Rotate (EXIF), drag and drop in and out. The user's decision:
+   lower priority for this testing version; see `mac/CLAUDE.md`. File > Open Folder (Cmd+O) was pulled out of
+   this phase and done on its own instead, since it doesn't touch any file-mutating command.
 5. **Pinned folders:** list, Cmd+number, File > Pinned Folders, Rename Pin, Move Up/Down, tree right-click Pin.
 6. **Settings window:** the same tabs as Windows' Preferences; colour settings; ignored types.
 7. **Animated GIFs and extra formats:** GIF playback rules; the ImageIO format list.

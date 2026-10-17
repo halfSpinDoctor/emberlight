@@ -1,5 +1,6 @@
 using CoreFoundation;
 using Emberlight.Core;
+using UniformTypeIdentifiers;
 
 namespace Emberlight.Mac;
 
@@ -35,6 +36,7 @@ internal sealed class MainWindowController : NSWindowController
     private CancellationTokenSource? _scanCts;
     private SlideshowWindowController? _slideshow;
     private NSObject? _returnKeyMonitor;
+    private AliasAwareFolderPanelDelegate? _openPanelDelegate;
     private NSTimer? _followTimer;
     private string? _pendingSelectPath;
     private bool _isLoading;
@@ -119,17 +121,79 @@ internal sealed class MainWindowController : NSWindowController
         _ = _tree.LoadRootsAsync();
     }
 
-    /// <summary>The File menu: just "Start Slideshow" for now (Phase 3, round 1) - Copy To/Move To/Rename/Trash
-    /// join it in Phase 4.</summary>
+    /// <summary>The File menu: Open Folder and Start Slideshow. Copy To/Move To/Rename/Trash are deliberately
+    /// not planned for this port unless the user asks again (see mac/CLAUDE.md).</summary>
     public NSMenuItem BuildFileMenu()
     {
         var menu = new NSMenu("File");
+        var open = new NSMenuItem("Open Folder…") { KeyEquivalent = "o" };
+        open.Activated += (_, _) => ShowOpenFolderPanel();
+        menu.AddItem(open);
+        menu.AddItem(NSMenuItem.SeparatorItem);
         // NSMenuItem.KeyEquivalentModifierMask defaults to Command when not set explicitly, so without this
         // the shortcut would actually be Cmd+Return, not the plain Return Windows uses.
         var start = new NSMenuItem("Start Slideshow") { KeyEquivalent = "\r", KeyEquivalentModifierMask = 0 };
         start.Activated += (_, _) => StartSlideshow();
         menu.AddItem(start);
         return new NSMenuItem("File") { Submenu = menu };
+    }
+
+    /// <summary>File > Open Folder (Cmd+O) - matches Windows' OnOpenFolder: a native folder picker, defaulting
+    /// to the folder on screen, that opens whatever was chosen.</summary>
+    private void ShowOpenFolderPanel()
+    {
+        var panel = NSOpenPanel.OpenPanel;
+        panel.Title = "Choose a folder of images";
+        panel.CanChooseDirectories = true;
+        // CanChooseFiles=true, not false: with it false the panel excludes every non-directory item from the
+        // browsable list outright (confirmed by logging ShouldEnableUrl - a Finder alias, itself a regular file
+        // on disk, never appeared as a candidate at all). AllowedContentTypes below does the real filtering
+        // instead - restricting what the panel even shows to folders and aliases, by type rather than per-row -
+        // so this being true doesn't actually mean "show every file": it means "let AllowedContentTypes decide".
+        panel.CanChooseFiles = true;
+        // Only folders and alias files are shown at all - the panel's own native type filter, applied while it
+        // enumerates rather than per-row, so a folder full of thousands of photos doesn't hang the panel while
+        // ShouldEnableUrl below runs on every single one of them.
+        panel.AllowedContentTypes = [UTTypes.Folder, UTTypes.AliasFile];
+        panel.AllowsMultipleSelection = false;
+        panel.ResolvesAliases = true;   // resolves an alias to its target in the *result* once chosen
+        if (_currentFolder != null) panel.DirectoryUrl = NSUrl.FromFilename(_currentFolder);
+
+        // Still needed: AllowedContentTypes lets any alias through regardless of its target, so this disables
+        // one pointing at a plain file rather than a folder (rare, but AllowedContentTypes alone can't tell).
+        _openPanelDelegate = new AliasAwareFolderPanelDelegate();
+        panel.Delegate = _openPanelDelegate;
+
+        if (panel.RunModal() == (nint)NSModalResponse.OK && panel.Urls.FirstOrDefault()?.Path is { } path)
+            OpenFolder(path);
+    }
+
+    /// <summary>Enables a row in the Open Folder panel if it is a folder, or a classic Finder alias (not a
+    /// symlink - those already resolve transparently) pointing at one. AllowedContentTypes (see
+    /// ShowOpenFolderPanel) already keeps this from running on ordinary files, but it lets any alias through
+    /// regardless of its target - the common case, a real folder, is still checked first so an alias pointing
+    /// at a plain file is the only thing that ever pays for the resource lookup below.</summary>
+    private sealed class AliasAwareFolderPanelDelegate : NSOpenSavePanelDelegate
+    {
+        public override bool ShouldEnableUrl(NSSavePanel panel, NSUrl url)
+        {
+            if (url.Path is { } path && Directory.Exists(path)) return true;
+
+            var values = url.GetResourceValues([NSUrl.IsAliasFileKey], out _);
+            if (values?.ObjectForKey(NSUrl.IsAliasFileKey) is not NSNumber { BoolValue: true }) return false;
+            string? resolvedPath = NSUrl.ResolveAlias(url, NSUrlBookmarkResolutionOptions.WithoutUI, out _)?.Path;
+            return resolvedPath != null && Directory.Exists(resolvedPath);
+        }
+    }
+
+    /// <summary>Navigates the browser to <paramref name="path"/> and brings the tree along (expanding and
+    /// selecting it there too) - matches Windows' OpenFolder(path), shared by File > Open Folder and the
+    /// browser following a slideshow's folder jumps (<see cref="FlushFolderFollow"/>).</summary>
+    private void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        _ = _tree.SelectPathAsync(path);
+        _ = NavigateAsync(path);
     }
 
     /// <summary>All images currently in the grid, starting from the first selected one (or the first image if
@@ -206,7 +270,7 @@ internal sealed class MainWindowController : NSWindowController
         // The slideshow just showed this folder (with its subfolders if that option is on), so the browser
         // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
         _subfolders.FollowedSlideshowTo(path);
-        _ = NavigateAsync(path);
+        OpenFolder(path);
     }
 
     /// <summary>The View menu: Sort By, Show Filenames, Refresh. Built here (rather than a standalone menu

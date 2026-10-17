@@ -12,6 +12,10 @@ rules.
 - AppKit via .NET for macOS, UI built in code. No NuGet, no bundled native libraries.
 - Mac conventions (Cmd, top menu bar, Trash, Finder), the Windows app's layout and command names.
 - Personal build only: no signing, packaging or release workflow.
+- **File commands (Copy To, Move To, Rename, Move to Trash, EXIF Rotate, drag and drop - `mac/PLAN.md` Phase 4)
+  are deliberately not planned for this port.** The user's decision, 2026-10-17: lower priority for this testing
+  version. Do not propose or start them as a "what's next" suggestion - only pick this phase up if the user
+  brings it up again themselves.
 
 ## Toolchain: `net8.0-macos`, not `net10.0-macos` - found 2026-10-16
 This machine (a 2018 Intel Mac mini, macOS 12.7.6 Monterey, Xcode 14.2 - the newest Xcode this OS can run) can't

@@ -16,10 +16,11 @@ internal sealed class FolderTreeController
     private readonly NSTableColumn _column;
     private readonly List<FolderNode> _roots = new();
     private readonly Dictionary<string, FolderNode> _rootByPath = new(PathUtil.Comparer);
-    private readonly HashSet<string> _childLoadsInFlight = new(PathUtil.Comparer);
+    private readonly Dictionary<string, Task> _childLoadsInFlight = new(PathUtil.Comparer);
     private NSTimer? _drivePoll;
     private Action<string>? _onFolderSelected;
     private bool _suppressSelectionCallback;
+    private int _selectVersion;
 
     public FolderTreeController()
     {
@@ -43,6 +44,48 @@ internal sealed class FolderTreeController
 
     /// <summary>Called with the chosen folder's path whenever the user picks a different row.</summary>
     public void OnFolderSelected(Action<string> callback) => _onFolderSelected = callback;
+
+    /// <summary>
+    /// Expands the tree down to <paramref name="path"/> and selects it, without navigating (the caller does
+    /// that itself, e.g. File &gt; Open Folder) - the Mac equivalent of Windows' SelectPathInTreeAsync. Each
+    /// level's subfolders are read in the background, so this can take a while on a slow or network drive; it
+    /// gives up if another folder gets selected in the meantime.
+    /// </summary>
+    public async Task SelectPathAsync(string path)
+    {
+        int version = ++_selectVersion;
+        var current = FindStartingPoint(path);
+        if (current == null) return;
+
+        while (!PathUtil.SamePath(current.Path, path))
+        {
+            View.ExpandItem(current);
+            await LoadChildrenAsync(current);
+            if (version != _selectVersion) return;   // the user picked another folder while this one loaded
+            var child = current.Children.FirstOrDefault(c => PathUtil.IsSameOrDescendant(path, c.Path));
+            if (child == null) break;
+            current = child;
+        }
+
+        nint row = View.RowForItem(current);
+        if (row < 0) return;
+        _suppressSelectionCallback = true;
+        try { View.SelectRow(row, byExtendingSelection: false); }
+        finally { _suppressSelectionCallback = false; }
+        // The rows above it were only just expanded and haven't been laid out, so scrolling now would use
+        // stale positions; wait a tick for layout first (mirrors ReloadData's own deferred scroll-bounds fix).
+        DispatchQueue.MainQueue.DispatchAsync(() => View.ScrollRowToVisible(row));
+    }
+
+    /// <summary>The best root to start <see cref="SelectPathAsync"/>'s walk from: the drive whose path is the
+    /// longest match for <paramref name="path"/> - never a shortcut, matching Windows' SelectPathInTreeAsync
+    /// (always walks from the drive letter, even past a shortcut that's a shorter prefix). Unlike Windows' drive
+    /// letters, macOS has a single filesystem root ("/") for every volume, so a mounted drive other than the
+    /// startup disk needs its own dedicated tree root found here (e.g. "/Volumes/Backup") rather than walking
+    /// down from "/" through "Volumes" as if it were an ordinary subfolder.</summary>
+    private FolderNode? FindStartingPoint(string path)
+        => _roots.Where(r => !FolderTreeRoots.IsShortcut(r.Label) && PathUtil.IsSameOrDescendant(path, r.Path))
+            .OrderByDescending(r => r.Path.Length).FirstOrDefault();
 
     /// <summary>Keeps the (single) column filling the pane. AppKit's own column-autoresize-on-layout doesn't
     /// reliably fire here, so this is driven explicitly from the enclosing scroll view's clip view - see
@@ -139,9 +182,21 @@ internal sealed class FolderTreeController
         }
     }
 
-    private async Task LoadChildrenAsync(FolderNode node)
+    /// <summary>Loads a folder's children (once); a second call for the same node while one is already in
+    /// flight shares and awaits that same task, rather than returning as if already done - that gap let
+    /// SelectPathAsync's own explicit call race View.ExpandItem's delegate-triggered one (ItemDidExpand fires
+    /// before ExpandItem even returns), losing the race and moving on with an empty, not-yet-loaded node.</summary>
+    private Task LoadChildrenAsync(FolderNode node)
     {
-        if (node.ChildrenLoaded || !_childLoadsInFlight.Add(node.Path)) return;
+        if (node.ChildrenLoaded) return Task.CompletedTask;
+        if (_childLoadsInFlight.TryGetValue(node.Path, out var running)) return running;
+        var load = LoadChildrenCoreAsync(node);
+        if (!load.IsCompleted) _childLoadsInFlight[node.Path] = load;
+        return load;
+    }
+
+    private async Task LoadChildrenCoreAsync(FolderNode node)
+    {
         try
         {
             var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(node.Path));
