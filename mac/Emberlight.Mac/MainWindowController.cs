@@ -3,8 +3,8 @@ using Emberlight.Core;
 namespace Emberlight.Mac;
 
 /// <summary>
-/// The browser window: folder tree | thumbnail grid | info panel (still a placeholder) above a status bar (still a
-/// placeholder - both arrive with the rest of Phase 2). Size and position are handed to AppKit's own frame-autosave
+/// The browser window: folder tree | thumbnail grid | info panel above a status bar. Sorting and the folder watcher
+/// (in-place rescans) are still the rest of Phase 2. Size and position are handed to AppKit's own frame-autosave
 /// mechanism, so after the first launch macOS remembers both without any help from <see cref="AppSettings"/>.
 /// </summary>
 internal sealed class MainWindowController : NSWindowController
@@ -16,6 +16,7 @@ internal sealed class MainWindowController : NSWindowController
     private readonly FolderTreeController _tree;
     private readonly ThumbnailGridController _grid;
     private readonly StatusBarController _statusBar;
+    private readonly InfoPanelController _infoPanel;
     private readonly DirectoryScanner _scanner;
     private readonly FileListing<ThumbnailItem> _listing;
 
@@ -23,18 +24,21 @@ internal sealed class MainWindowController : NSWindowController
     private CancellationTokenSource? _scanCts;
 
     public MainWindowController(AppSettings settings)
-        : this(settings, new FolderTreeController(), new ThumbnailGridController(settings), new StatusBarController(
-            new CGRect(0, 0, settings.MainWindowWidth, StatusBarHeight), settings))
+        : this(settings, new FolderTreeController(), new ThumbnailGridController(settings),
+            new StatusBarController(new CGRect(0, 0, settings.MainWindowWidth, StatusBarHeight), settings),
+            new InfoPanelController(new CGRect(0, 0, settings.InfoPanelWidth, settings.MainWindowHeight - StatusBarHeight)))
     {
     }
 
-    private MainWindowController(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
-        : base(CreateWindow(settings, tree, grid, statusBar))
+    private MainWindowController(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid,
+        StatusBarController statusBar, InfoPanelController infoPanel)
+        : base(CreateWindow(settings, tree, grid, statusBar, infoPanel))
     {
         _settings = settings;
         _tree = tree;
         _grid = grid;
         _statusBar = statusBar;
+        _infoPanel = infoPanel;
         _scanner = new DirectoryScanner(new ImageFileTypes());
         _listing = new FileListing<ThumbnailItem>(_grid.Items, path => new ThumbnailItem(path), i => i.Path,
             settings.SortOrder, _grid.ReplaceAll);
@@ -42,7 +46,11 @@ internal sealed class MainWindowController : NSWindowController
         WindowFrameAutosaveName = AutosaveName;
 
         _tree.OnFolderSelected(path => _ = NavigateAsync(path));
-        _grid.OnSelectionChanged(UpdateStatus);
+        _grid.OnSelectionChanged(() =>
+        {
+            UpdateStatus();
+            UpdateInfoPanel();
+        });
         _statusBar.OnSubfoldersToggled(on =>
         {
             _settings.IncludeSubfolders = on;
@@ -59,6 +67,7 @@ internal sealed class MainWindowController : NSWindowController
     {
         Window!.MakeKeyAndOrderFront(null);
         UpdateStatus();
+        UpdateInfoPanel();
         _ = _tree.LoadRootsAsync();
     }
 
@@ -106,7 +115,24 @@ internal sealed class MainWindowController : NSWindowController
         _statusBar.SetStatusText(DisplayText.BrowserStatus(_grid.Items.Count, selected.Count, name, info));
     }
 
-    private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
+    private void UpdateInfoPanel()
+    {
+        var selected = _grid.SelectedItems().ToList();
+        if (selected.Count == 1)
+        {
+            string path = selected[0].Path;
+            (int Width, int Height)? size = ThumbnailDecoder.TryReadSize(path, out int w, out int h) ? (w, h) : null;
+            _infoPanel.Show(DisplayText.InfoPanelHeader(1, System.IO.Path.GetFileName(path)),
+                DisplayText.InfoPanelBody(path, size, _settings.InfoPanelMoreExif));
+        }
+        else
+        {
+            _infoPanel.Show(DisplayText.InfoPanelHeader(selected.Count, null), "");
+        }
+    }
+
+    private static NSWindow CreateWindow(AppSettings settings, FolderTreeController tree, ThumbnailGridController grid,
+        StatusBarController statusBar, InfoPanelController infoPanel)
     {
         var contentRect = new CGRect(0, 0, settings.MainWindowWidth, settings.MainWindowHeight);
         var window = new NSWindow(contentRect,
@@ -114,12 +140,13 @@ internal sealed class MainWindowController : NSWindowController
             NSBackingStore.Buffered, false)
         {
             Title = "Emberlight",
-            ContentView = BuildContent(contentRect, settings, tree, grid, statusBar),
+            ContentView = BuildContent(contentRect, settings, tree, grid, statusBar, infoPanel),
         };
         return window;
     }
 
-    private static NSView BuildContent(CGRect contentRect, AppSettings settings, FolderTreeController tree, ThumbnailGridController grid, StatusBarController statusBar)
+    private static NSView BuildContent(CGRect contentRect, AppSettings settings, FolderTreeController tree,
+        ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel)
     {
         var root = new NSView(contentRect);
 
@@ -141,7 +168,8 @@ internal sealed class MainWindowController : NSWindowController
         tree.FitColumnToWidth(treeScroll.ContentView.Bounds.Width);
         split.AddSubview(treeScroll);
         split.AddSubview(Scrollable(grid.View, new CGRect(0, 0, gridWidth, splitHeight)));
-        split.AddSubview(PlaceholderPane("Info", new CGRect(0, 0, infoWidth, splitHeight)));
+        infoPanel.View.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
+        split.AddSubview(infoPanel.View);
 
         statusBar.View.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.MaxYMargin;
 
@@ -170,12 +198,4 @@ internal sealed class MainWindowController : NSWindowController
         scroll.DocumentView = documentView;
         return scroll;
     }
-
-    private static NSBox PlaceholderPane(string label, CGRect frame) => new(frame)
-    {
-        Title = label,
-        TitlePosition = NSTitlePosition.AtTop,
-        BoxType = NSBoxType.NSBoxPrimary,
-        AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
-    };
 }
