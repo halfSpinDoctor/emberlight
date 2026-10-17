@@ -5,7 +5,7 @@
 	<key>CFBundleName</key>
 	<string>Emberlight</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.emberlight.mac</string>
+	<string>net.paradime.emberlight</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1</string>
 	<key>CFBundleVersion</key>
