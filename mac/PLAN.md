@@ -92,17 +92,44 @@ make one step).
 ## Phases
 Each phase ends with the app running on the Mac and the user trying it.
 0. **Core prep:** done (see "Core changes").
-1. **Skeleton:** done 2026-10-16. `mac/Emberlight.Mac.sln`; the app project (`AppDelegate`, `AppMenu`,
-   `MainWindowController`); an application menu (About, Settings, Quit); an empty main window - an `NSSplitView`
-   with three placeholder panes (Folders, Thumbnails, Info) above a placeholder status bar, both built with plain
-   frames/autoresizing masks rather than Auto Layout; settings load/save (`SettingsStore`, loaded in
-   `DidFinishLaunching`, saved in `WillTerminate`, path from `AppPaths.SettingsPath`); window size seeded from
-   `AppSettings.MainWindowWidth/Height` and then handed to `NSWindowController.WindowFrameAutosaveName`, which
-   remembers both size and position natively from the second launch on. Verified running (see `mac/CLAUDE.md`
-   toolchain note) but not yet looked at by the user on screen - do that before starting Phase 2.
-2. **Browser:** folder tree (shortcuts, volumes, lazy loading, click-to-expand rules), thumbnail grid with
-   `ThumbnailScheduler`, sorting, thumbnail size slider, file names, info panel with splitter, loading feedback,
-   in-place rescans (`FileListing.Reconcile`), Include subfolders, folder watcher.
+1. **Skeleton:** done 2026-10-16, confirmed running by the user. `mac/Emberlight.Mac.sln`; the app project
+   (`AppDelegate`, `AppMenu`, `MainWindowController`); an application menu (About, Settings, Quit); an empty main
+   window - an `NSSplitView` with three placeholder panes (Folders, Thumbnails, Info) above a placeholder status
+   bar, both built with plain frames/autoresizing masks rather than Auto Layout; settings load/save
+   (`SettingsStore`, loaded in `DidFinishLaunching`, saved in `WillTerminate`, path from `AppPaths.SettingsPath`);
+   window size seeded from `AppSettings.MainWindowWidth/Height` and then handed to
+   `NSWindowController.WindowFrameAutosaveName`, which remembers both size and position natively from the second
+   launch on.
+2. **Browser:** done 2026-10-17, confirmed working against real folders (including a slow network one) by the
+   user. `FolderTreeController` (`NSOutlineView`: shortcuts/drives as roots, lazy per-folder loading, drive
+   polling) and `ThumbnailGridController` (`NSCollectionView` with a uniform flow layout, `ThumbnailScheduler`
+   driven from will-display/did-end-displaying rather than polling scroll position, `ThumbnailDecoder` for
+   ImageIO decode); `StatusBarController` (busy indicator, item-count/selection text, Include Subfolders
+   checkbox, thumbnail-size slider); `InfoPanelController` (header + scrollable EXIF/file-info body); a View menu
+   (Sort By, Show Filenames, Refresh = Cmd+Shift+R - the plan's proposed shortcut, used without objection, so
+   treating it as confirmed); `SubfolderScope` and `FolderWatcher` both wired into `MainWindowController`'s
+   `NavigateAsync`, matching Windows' three update granularities (single-file upsert/remove, in-place
+   `FileListing.Reconcile`, full reload for F5).
+
+   **Not carried over from Windows, deliberately scoped down for this pass:** the folder tree's click-to-expand
+   accordion behaviour (`ClickExpandTracker` exists in Core but isn't wired up - the tree uses plain AppKit
+   disclosure-triangle expand/collapse for now); the "release thumbnails outside a retain margin" prefetch
+   optimization (cells just request/release exactly what `NSCollectionView` reports via
+   will-display/did-end-displaying, no overscan margin); fine-grained `NSCollectionView` insert/remove/reload
+   animations (every update, including a `Reconcile` or watcher upsert, just calls `View.ReloadData()` - correct
+   but not animated). Revisit any of these if they turn out to matter in practice.
+
+   **AppKit lessons worth remembering for the rest of this port** (each cost real debugging time against the
+   running app, not just reading docs): `NSOutlineView`/`NSCollectionView` need *width-only* autoresizing on
+   their document view, never `HeightSizable` and never Auto Layout constraints with no explicit height - they
+   self-size height from row/item count the way `NSTableView` always has, and fighting that broke scrolling
+   outright. A column/text container's width needs an explicit, actively-driven setter (a clip-view
+   frame-changed notification, in both the tree's column and the info panel's `NSTextView`) - AppKit's own
+   "resize with the pane" machinery doesn't reliably fire here. `RegisterClassForItem`-created views need the
+   `NativeHandle` constructor or they crash on creation. Custom `NSCollectionViewItem`s get no selection highlight
+   for free. And `WillDisplayItem`'s synchronous cache-hit path must configure the cell it's handed directly,
+   not re-query `View.GetItem(indexPath)` for it (unreliable mid-display-cycle) - this one looked fine until a
+   full `ReloadData()` (resize, filename toggle) exposed it by tearing down every visible cell at once.
 3. **Slideshow:** `SlideshowState` navigation, key map and help screen, zoom/pan/rotate (`ImageViewport`), info
    overlay and EXIF, auto-advance, random, wheel, preload, folder jumps and browser follow, "open with".
 4. **File commands:** thumbnail right-click menu, Copy To / Move To, Rename (`RenameWindow` as a sheet), Move to
@@ -113,4 +140,5 @@ Each phase ends with the app running on the Mac and the user trying it.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
 
 ## Open questions for the user
-- Refresh as Cmd+Shift+R (Cmd+R is Random); confirm when the browser menus are built.
+(none currently - Refresh as Cmd+Shift+R was the one open item, built into the View menu in Phase 2 and used
+during testing without objection)
