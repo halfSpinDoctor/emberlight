@@ -1,0 +1,495 @@
+using Emberlight.Core;
+using UniformTypeIdentifiers;
+
+namespace Emberlight.Mac;
+
+/// <summary>What changed that the caller (MainWindowController) needs to react to - everything else (sort order,
+/// subfolders) it can tell by comparing settings itself, the same way Windows' OnPreferences does.</summary>
+internal readonly record struct PreferencesResult(bool Accepted, bool FileTypesChanged);
+
+/// <summary>
+/// Preferences window (Cmd+,) - the Mac equivalent of Windows' PreferencesWindow. Same commit model: nothing is
+/// written to the live <see cref="AppSettings"/>/<see cref="ImageFileTypes"/> until OK is clicked (and then only
+/// after validation passes, so a bad value leaves everything unchanged); Cancel runs no code at all. Built the same
+/// way as <see cref="PinNameWindow"/> - explicit frames, no Auto Layout, a single static entry point.
+/// </summary>
+internal static class PreferencesWindow
+{
+    private const double Width = 480, Margin = 16, RowHeight = 24, IndentWidth = 20;
+
+    public static PreferencesResult Show(NSWindow owner, AppSettings settings, ImageFileTypes types)
+    {
+        var generalTab = BuildGeneralTab(settings, out Func<AppSettings, (string? error, Action apply)> commitGeneral);
+        var viewTab = BuildViewTab(settings, out Func<AppSettings, Action> commitView);
+        var slideshowTab = BuildSlideshowTab(settings, out Func<AppSettings, (string? error, Action apply)> commitSlideshow);
+        var fileTypesTab = BuildFileTypesTab(types, out Func<bool> anyFileTypeChanged, out Action<ImageFileTypes> commitFileTypes);
+
+        double tabContentHeight = new[] { generalTab.Height, viewTab.Height, slideshowTab.Height, fileTypesTab.Height }.Max();
+        const double tabBarHeight = 44, buttonRowHeight = 44;
+        double height = tabContentHeight + tabBarHeight + buttonRowHeight;
+
+        var tabView = new NSTabView(new CGRect(0, buttonRowHeight, Width, height - buttonRowHeight))
+        {
+            AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+        };
+        AddTab(tabView, "General", generalTab.View);
+        AddTab(tabView, "View", viewTab.View);
+        AddTab(tabView, "Slideshow", slideshowTab.View);
+        AddTab(tabView, "File Types", fileTypesTab.View);
+
+        var window = new NSWindow(new CGRect(0, 0, Width, height),
+            NSWindowStyle.Titled | NSWindowStyle.Closable, NSBackingStore.Buffered, false)
+        {
+            Title = "Preferences",
+        };
+        var ownerFrame = owner.Frame;
+        window.SetFrameOrigin(new CGPoint(
+            ownerFrame.X + (ownerFrame.Width - Width) / 2, ownerFrame.Y + (ownerFrame.Height - height) / 2));
+
+        var result = new PreferencesResult(false, false);
+        var cancel = new NSButton(new CGRect(Width - Margin - 164, 12, 76, 28))
+        {
+            Title = "Cancel",
+            KeyEquivalent = ((char)27).ToString(),
+        };
+        cancel.Activated += (_, _) => NSApplication.SharedApplication.StopModalWithCode((nint)NSModalResponse.Cancel);
+
+        var ok = new NSButton(new CGRect(Width - Margin - 76, 12, 76, 28)) { Title = "OK", KeyEquivalent = "\r" };
+        ok.Activated += (_, _) =>
+        {
+            // Validate everything first, so a bad value leaves every setting (and the file type list) unchanged -
+            // matches Windows' OnOk exactly.
+            var (generalError, applyGeneral) = commitGeneral(settings);
+            if (generalError != null) { ShowError(generalError); return; }
+            var (slideshowError, applySlideshow) = commitSlideshow(settings);
+            if (slideshowError != null) { ShowError(slideshowError); return; }
+
+            applyGeneral();
+            commitView(settings)();
+            applySlideshow();
+            bool fileTypesChanged = anyFileTypeChanged();
+            commitFileTypes(types);
+
+            result = new PreferencesResult(true, fileTypesChanged);
+            NSApplication.SharedApplication.StopModalWithCode((nint)NSModalResponse.OK);
+        };
+
+        var content = new NSView(new CGRect(0, 0, Width, height));
+        content.AddSubview(tabView);
+        content.AddSubview(cancel);
+        content.AddSubview(ok);
+        window.ContentView = content;
+
+        window.MakeKeyAndOrderFront(null);
+        NSApplication.SharedApplication.RunModalForWindow(window);
+        window.Close();
+        return result;
+    }
+
+    private static void AddTab(NSTabView tabView, string label, NSView view)
+    {
+        var item = new NSTabViewItem { Label = label, View = view };
+        tabView.Add(item);
+    }
+
+    private static void ShowError(string message)
+    {
+        using var alert = new NSAlert { MessageText = "Preferences", InformativeText = message, AlertStyle = NSAlertStyle.Warning };
+        alert.AddButton("OK");
+        alert.RunModal();
+    }
+
+    /// <summary>Makes a set of NSButton radios mutually exclusive by hand: sibling radio buttons are supposed to
+    /// auto-group just by sharing a superview, but that didn't hold here (clicking one left the other still
+    /// checked too, and the "committed" value was whichever radio happened to end up checked first rather than
+    /// whichever one was actually clicked) - confirmed by testing both the General tab's startup-folder radios and
+    /// the View tab's subfolder-mode radios. Returns a Select callback so code that needs to pick a radio
+    /// programmatically (Browse… choosing "this folder") goes through the same exclusivity logic instead of
+    /// setting .State directly and reintroducing the same bug.</summary>
+    private static Action<NSButton> LinkRadioGroup(params NSButton[] radios)
+    {
+        void Select(NSButton chosen)
+        {
+            foreach (var r in radios) r.State = r == chosen ? NSCellStateValue.On : NSCellStateValue.Off;
+        }
+        foreach (var radio in radios) radio.Activated += (_, _) => Select(radio);
+        return Select;
+    }
+
+    // ---- General tab ---------------------------------------------------------------------------------
+
+    private static (NSView View, double Height) BuildGeneralTab(AppSettings settings,
+        out Func<AppSettings, (string? error, Action apply)> commit)
+    {
+        var layout = new TabLayout(Width);
+
+        layout.GroupHeader("When Emberlight starts");
+        var startLast = layout.Radio("Show the last folder I viewed");
+        var startPictures = layout.Radio("Show this folder:");
+        var pathBox = layout.TextFieldWithBrowse(out NSButton browse);
+        startLast.State = settings.StartupOption == StartupFolder.LastFolder ? NSCellStateValue.On : NSCellStateValue.Off;
+        startPictures.State = settings.StartupOption == StartupFolder.PicturesFolder ? NSCellStateValue.On : NSCellStateValue.Off;
+        var selectStartup = LinkRadioGroup(startLast, startPictures);
+        pathBox.StringValue = settings.PicturesFolderPath;
+        browse.Activated += (_, _) =>
+        {
+            var panel = NSOpenPanel.OpenPanel;
+            panel.Title = "Choose a folder";
+            panel.CanChooseDirectories = true;
+            panel.CanChooseFiles = false;
+            panel.AllowsMultipleSelection = false;
+            if (panel.RunModal() == (nint)NSModalResponse.OK && panel.Urls.FirstOrDefault()?.Path is { } path)
+            {
+                pathBox.StringValue = path;
+                selectStartup(startPictures);
+            }
+        };
+        layout.Gap(8);
+
+        layout.GroupHeader("Thumbnails");
+        var autoRotate = layout.Checkbox("Rotate pictures upright using their EXIF orientation tag");
+        autoRotate.State = settings.AutoRotateByOrientationTag ? NSCellStateValue.On : NSCellStateValue.Off;
+        var preserveModDate = layout.Checkbox("Keep the modified date when rotating files (EXIF tag edit)");
+        preserveModDate.State = settings.PreserveModifiedDateOnEdit ? NSCellStateValue.On : NSCellStateValue.Off;
+        layout.Gap(8);
+
+        layout.GroupHeader("Opening files from Finder");
+        var openDoSlideshow = layout.Checkbox("Start a slideshow when files are opened with Emberlight");
+        openDoSlideshow.State = settings.OpenFilesDoSlideshow ? NSCellStateValue.On : NSCellStateValue.Off;
+        var openSubfolders = layout.Checkbox("Include subfolders when a folder is opened this way");
+        openSubfolders.State = settings.StartupSlideshowSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
+
+        commit = s => (null, () =>
+        {
+            s.StartupOption = startLast.State == NSCellStateValue.On ? StartupFolder.LastFolder : StartupFolder.PicturesFolder;
+            s.PicturesFolderPath = pathBox.StringValue;
+            s.AutoRotateByOrientationTag = autoRotate.State == NSCellStateValue.On;
+            s.PreserveModifiedDateOnEdit = preserveModDate.State == NSCellStateValue.On;
+            s.OpenFilesDoSlideshow = openDoSlideshow.State == NSCellStateValue.On;
+            s.StartupSlideshowSubfolders = openSubfolders.State == NSCellStateValue.On;
+        });
+        return layout.Finish();
+    }
+
+    // ---- View tab --------------------------------------------------------------------------------------
+
+    private static (NSView View, double Height) BuildViewTab(AppSettings settings, out Func<AppSettings, Action> commit)
+    {
+        var layout = new TabLayout(Width);
+
+        layout.GroupHeader("Thumbnails");
+        var sortPopup = layout.PopUpWithCheckbox(SortOrder.Choices.Select(c => c.Label).ToArray(), "Descending", out NSButton descending);
+        int sortIndex = SortOrder.Choices.ToList().FindIndex(c => c.Field == settings.SortOrder.Key);
+        sortPopup.SelectItem(Math.Max(0, sortIndex));
+        descending.State = settings.SortOrder.Descending ? NSCellStateValue.On : NSCellStateValue.Off;
+        var showFilenames = layout.Checkbox("Show file names under thumbnails");
+        showFilenames.State = settings.ShowFilenames ? NSCellStateValue.On : NSCellStateValue.Off;
+        layout.Gap(8);
+
+        layout.GroupHeader("Folders");
+        var includeSubfolders = layout.Checkbox("Include subfolders");
+        includeSubfolders.State = settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
+        var subAlways = layout.Radio("Always", indent: true);
+        var subReset = layout.Radio("Reset when changing folder trees", indent: true);
+        subAlways.State = settings.IncludeSubfoldersMode == SubfolderMode.Always ? NSCellStateValue.On : NSCellStateValue.Off;
+        subReset.State = settings.IncludeSubfoldersMode == SubfolderMode.ResetOnNewTree ? NSCellStateValue.On : NSCellStateValue.Off;
+        LinkRadioGroup(subAlways, subReset);
+        layout.Gap(8);
+
+        layout.GroupHeader("Info panel");
+        var infoPanel = layout.Checkbox("Show the info panel");
+        infoPanel.State = settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
+        var moreExif = layout.Checkbox("More EXIF details");
+        moreExif.State = settings.InfoPanelMoreExif ? NSCellStateValue.On : NSCellStateValue.Off;
+
+        commit = s => () =>
+        {
+            var field = SortOrder.Choices[(int)sortPopup.IndexOfSelectedItem].Field;
+            s.SortOrder = new SortOrder(field, descending.State == NSCellStateValue.On);
+            s.ShowFilenames = showFilenames.State == NSCellStateValue.On;
+            s.IncludeSubfolders = includeSubfolders.State == NSCellStateValue.On;
+            s.IncludeSubfoldersMode = subAlways.State == NSCellStateValue.On ? SubfolderMode.Always : SubfolderMode.ResetOnNewTree;
+            s.InfoPanelVisible = infoPanel.State == NSCellStateValue.On;
+            s.InfoPanelMoreExif = moreExif.State == NSCellStateValue.On;
+        };
+        return layout.Finish();
+    }
+
+    // ---- Slideshow tab -----------------------------------------------------------------------------------
+
+    private static (NSView View, double Height) BuildSlideshowTab(AppSettings settings,
+        out Func<AppSettings, (string? error, Action apply)> commit)
+    {
+        var layout = new TabLayout(Width);
+
+        var fullScreen = layout.Checkbox("Full screen (otherwise in a window)");
+        fullScreen.State = settings.SlideshowDefaultFullScreen ? NSCellStateValue.On : NSCellStateValue.Off;
+
+        var autoAdvance = layout.CheckboxWithTrailingField("Advance automatically every", "seconds", out NSTextField seconds);
+        autoAdvance.State = settings.SlideshowAutoAdvance ? NSCellStateValue.On : NSCellStateValue.Off;
+        seconds.StringValue = PreferencesInput.FormatSeconds(settings.SlideshowAutoAdvanceSeconds, System.Globalization.CultureInfo.CurrentCulture);
+
+        var loop = layout.Checkbox("Loop back to the start after the last slide");
+        loop.State = settings.SlideshowLoop ? NSCellStateValue.On : NSCellStateValue.Off;
+        var random = layout.Checkbox("Random order");
+        random.State = settings.SlideshowRandom ? NSCellStateValue.On : NSCellStateValue.Off;
+        var rerandomize = layout.Checkbox("Shuffle again each time a random slideshow loops", indent: true);
+        rerandomize.State = settings.RerandomizeOnLoop ? NSCellStateValue.On : NSCellStateValue.Off;
+        var suppressLoop = layout.Checkbox("Don't show the loop indicator", indent: true);
+        suppressLoop.State = settings.SuppressLoopIndicator ? NSCellStateValue.On : NSCellStateValue.Off;
+        var scaleUp = layout.Checkbox("Scale small pictures up to fill the screen");
+        scaleUp.State = settings.SlideshowScaleUp ? NSCellStateValue.On : NSCellStateValue.Off;
+        var actualSize = layout.Checkbox("Show pictures at actual size (100%)");
+        actualSize.State = settings.SlideshowActualSize ? NSCellStateValue.On : NSCellStateValue.Off;
+        var fitWindow = layout.Checkbox("Windowed slideshow: size the window to the picture");
+        fitWindow.State = settings.SlideshowWindowFitToImage ? NSCellStateValue.On : NSCellStateValue.Off;
+        var playGifs = layout.Checkbox("Play animated GIFs");
+        playGifs.State = settings.SlideshowPlayGifs ? NSCellStateValue.On : NSCellStateValue.Off;
+        var gifsFinish = layout.Checkbox("Let GIFs finish before auto-advancing", indent: true);
+        gifsFinish.State = settings.SlideshowGifsFinish ? NSCellStateValue.On : NSCellStateValue.Off;
+        layout.Gap(8);
+
+        var backgroundBox = layout.ColorRow("Background colour:", out NSColorWell backgroundWell);
+        backgroundBox.StringValue = settings.SlideshowBackgroundColor;
+        SyncWellFromText(backgroundWell, backgroundBox.StringValue);
+        backgroundWell.Activated += (_, _) => backgroundBox.StringValue = ColorText.Format(ColorConversion.ToArgb(backgroundWell.Color));
+
+        var transparentBox = layout.ColorRow("Behind transparent pictures:", out NSColorWell transparentWell);
+        transparentBox.StringValue = settings.TransparentImageBackgroundColor;
+        SyncWellFromText(transparentWell, transparentBox.StringValue);
+        transparentWell.Activated += (_, _) => transparentBox.StringValue = ColorText.Format(ColorConversion.ToArgb(transparentWell.Color));
+
+        commit = s =>
+        {
+            if (!PreferencesInput.TryParseSeconds(seconds.StringValue, System.Globalization.CultureInfo.CurrentCulture, out double parsedSeconds))
+                return (PreferencesInput.SecondsError, () => { });
+            if (!PreferencesInput.ColorsValid(backgroundBox.StringValue, transparentBox.StringValue))
+                return (PreferencesInput.ColorError, () => { });
+
+            return (null, () =>
+            {
+                s.SlideshowDefaultFullScreen = fullScreen.State == NSCellStateValue.On;
+                s.SlideshowAutoAdvance = autoAdvance.State == NSCellStateValue.On;
+                s.SlideshowAutoAdvanceSeconds = parsedSeconds;
+                s.SlideshowLoop = loop.State == NSCellStateValue.On;
+                s.SlideshowRandom = random.State == NSCellStateValue.On;
+                s.RerandomizeOnLoop = rerandomize.State == NSCellStateValue.On;
+                s.SuppressLoopIndicator = suppressLoop.State == NSCellStateValue.On;
+                s.SlideshowScaleUp = scaleUp.State == NSCellStateValue.On;
+                s.SlideshowActualSize = actualSize.State == NSCellStateValue.On;
+                s.SlideshowWindowFitToImage = fitWindow.State == NSCellStateValue.On;
+                s.SlideshowPlayGifs = playGifs.State == NSCellStateValue.On;
+                s.SlideshowGifsFinish = gifsFinish.State == NSCellStateValue.On;
+                s.SlideshowBackgroundColor = backgroundBox.StringValue;
+                s.TransparentImageBackgroundColor = transparentBox.StringValue;
+            });
+        };
+        return layout.Finish();
+    }
+
+    private static void SyncWellFromText(NSColorWell well, string text)
+    {
+        if (ColorConversion.ToNSColor(text) is { } color) well.Color = color;
+    }
+
+    // ---- File types tab ------------------------------------------------------------------------------
+
+    private static (NSView View, double Height) BuildFileTypesTab(ImageFileTypes types,
+        out Func<bool> anyChanged, out Action<ImageFileTypes> commit)
+    {
+        double height = 360;
+        var intro = new NSTextField(new CGRect(Margin, height - Margin - 32, Width - Margin * 2, 32))
+        {
+            StringValue = "Choose which file types appear in the browser. Formats are those macOS can decode out of the box.",
+            Bordered = false,
+            Editable = false,
+            DrawsBackground = false,
+            Font = NSFont.SystemFontOfSize(12),
+            LineBreakMode = NSLineBreakMode.ByWordWrapping,
+        };
+
+        var extensions = types.AllExtensions;
+        var checkboxes = new List<(string Ext, NSButton Box)>();
+        var listView = new NSView(new CGRect(0, 0, Width - Margin * 2, Math.Max(1, extensions.Count * RowHeight)));
+        double y = listView.Frame.Height - RowHeight;
+        foreach (string ext in extensions)
+        {
+            var box = new NSButton(new CGRect(0, y, listView.Frame.Width, RowHeight)) { Title = ext };
+            box.SetButtonType(NSButtonType.Switch);
+            box.State = types.IsEnabled(ext) ? NSCellStateValue.On : NSCellStateValue.Off;
+            listView.AddSubview(box);
+            checkboxes.Add((ext, box));
+            y -= RowHeight;
+        }
+
+        listView.AutoresizingMask = NSViewResizingMask.WidthSizable;
+        var scroll = new NSScrollView(new CGRect(Margin, Margin, Width - Margin * 2, height - Margin * 2 - 40))
+        {
+            HasVerticalScroller = true,
+            HasHorizontalScroller = false,
+            AutohidesScrollers = true,
+            BorderType = NSBorderType.BezelBorder,
+            DocumentView = listView,
+            AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+        };
+
+        var container = new NSView(new CGRect(0, 0, Width, height)) { AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable };
+        container.AddSubview(intro);
+        container.AddSubview(scroll);
+
+        anyChanged = () => checkboxes.Any(c => c.Box.State == NSCellStateValue.On != types.IsEnabled(c.Ext));
+        commit = t =>
+        {
+            foreach (var (ext, box) in checkboxes) t.SetEnabled(ext, box.State == NSCellStateValue.On);
+        };
+        return (container, height);
+    }
+
+    /// <summary>Lays out a tab's controls top-down with a running Y cursor, matching the hand-placed-frame style
+    /// used throughout the Mac app (PinNameWindow, StatusBarController) rather than Auto Layout.</summary>
+    /// <summary>A container whose coordinate system reads top-down (y=0 at the top, growing downward) - the
+    /// standard AppKit technique for laying out a form without Auto Layout, used here so TabLayout's own cursor
+    /// can just count down the page in the natural reading order instead of fighting NSView's default
+    /// bottom-left origin.</summary>
+    private sealed class FlippedView : NSView
+    {
+        public FlippedView(CGRect frame) : base(frame) { }
+        public override bool IsFlipped => true;
+    }
+
+    /// <summary>Lays out a tab's controls top-down with a running Y cursor, matching the hand-placed-frame style
+    /// used throughout the Mac app (PinNameWindow, StatusBarController) rather than Auto Layout.</summary>
+    private sealed class TabLayout
+    {
+        private readonly double _width;
+        private readonly FlippedView _view;
+        private double _y;
+
+        public TabLayout(double width)
+        {
+            _width = width;
+            _y = Margin;
+            _view = new FlippedView(new CGRect(0, 0, width, 0));
+        }
+
+        public void GroupHeader(string text)
+        {
+            if (_y > Margin) _y += 4;
+            var label = new NSTextField(new CGRect(Margin, _y, _width - Margin * 2, 16))
+            {
+                StringValue = text,
+                Bordered = false,
+                Editable = false,
+                DrawsBackground = false,
+                Font = NSFont.BoldSystemFontOfSize(12),
+            };
+            _view.AddSubview(label);
+            _y += 22;
+        }
+
+        public void Gap(double amount) => _y += amount;
+
+        public NSButton Checkbox(string title, bool indent = false)
+        {
+            double x = Margin + (indent ? IndentWidth : 0);
+            var box = new NSButton(new CGRect(x, _y, _width - x - Margin, RowHeight)) { Title = title };
+            box.SetButtonType(NSButtonType.Switch);
+            _view.AddSubview(box);
+            _y += RowHeight;
+            return box;
+        }
+
+        public NSButton Radio(string title, bool indent = false)
+        {
+            double x = Margin + (indent ? IndentWidth : 0);
+            var radio = new NSButton(new CGRect(x, _y, _width - x - Margin, RowHeight)) { Title = title };
+            radio.SetButtonType(NSButtonType.Radio);
+            _view.AddSubview(radio);
+            _y += RowHeight;
+            return radio;
+        }
+
+        public NSTextField TextFieldWithBrowse(out NSButton browse)
+        {
+            const double browseWidth = 76, gap = 8;
+            double x = Margin + IndentWidth;
+            double fieldWidth = _width - x - Margin - browseWidth - gap;
+            var field = new NSTextField(new CGRect(x, _y + 1, fieldWidth, 22));
+            browse = new NSButton(new CGRect(x + fieldWidth + gap, _y, browseWidth, RowHeight)) { Title = "Browse…" };
+            _view.AddSubview(field);
+            _view.AddSubview(browse);
+            _y += RowHeight;
+            return field;
+        }
+
+        public NSPopUpButton PopUpWithCheckbox(IReadOnlyList<string> items, string checkboxTitle, out NSButton checkbox)
+        {
+            const double popupWidth = 180, gap = 12;
+            var popup = new NSPopUpButton(new CGRect(Margin, _y, popupWidth, 22), false);
+            popup.AddItems(items.ToArray());
+            checkbox = new NSButton(new CGRect(Margin + popupWidth + gap, _y, _width - Margin * 2 - popupWidth - gap, RowHeight))
+            {
+                Title = checkboxTitle,
+            };
+            checkbox.SetButtonType(NSButtonType.Switch);
+            _view.AddSubview(popup);
+            _view.AddSubview(checkbox);
+            _y += RowHeight;
+            return popup;
+        }
+
+        public NSButton CheckboxWithTrailingField(string prefix, string suffix, out NSTextField field)
+        {
+            var checkbox = new NSButton(new CGRect(Margin, _y, 220, RowHeight)) { Title = prefix };
+            checkbox.SetButtonType(NSButtonType.Switch);
+            field = new NSTextField(new CGRect(Margin + 224, _y + 1, 50, 22)) { Alignment = NSTextAlignment.Right };
+            var suffixLabel = new NSTextField(new CGRect(Margin + 224 + 58, _y, 80, RowHeight))
+            {
+                StringValue = suffix,
+                Bordered = false,
+                Editable = false,
+                DrawsBackground = false,
+            };
+            _view.AddSubview(checkbox);
+            _view.AddSubview(field);
+            _view.AddSubview(suffixLabel);
+            _y += RowHeight;
+            return checkbox;
+        }
+
+        public NSTextField ColorRow(string labelText, out NSColorWell well)
+        {
+            const double labelWidth = 170, fieldWidth = 120, wellWidth = 44, gap = 8;
+            var label = new NSTextField(new CGRect(Margin, _y, labelWidth, RowHeight))
+            {
+                StringValue = labelText,
+                Bordered = false,
+                Editable = false,
+                DrawsBackground = false,
+            };
+            var field = new NSTextField(new CGRect(Margin + labelWidth, _y + 1, fieldWidth, 22));
+            // NSColorWell.SupportsAlpha: setting it threw NSInvalidArgumentException ("unrecognized selector")
+            // on macOS 12 Monterey - it's a newer API (added alongside NSColorWellStyle) that doesn't exist as a
+            // real selector on this OS version, even though the binding (built against a later SDK) exposes it.
+            // The exception crossed the native/managed boundary silently (no crash, no visible dialog - just
+            // "nothing happens" from a menu click), confirmed via a direct try/catch around PreferencesWindow.Show.
+            // Without it the well itself can't edit alpha, but the text box next to it still accepts a typed
+            // #AARRGGBB directly (ColorText parses it fine) - matching mac/PLAN.md's "a name typed by hand stays
+            // as typed" for this control.
+            well = new NSColorWell(new CGRect(Margin + labelWidth + fieldWidth + gap, _y, wellWidth, RowHeight));
+            _view.AddSubview(label);
+            _view.AddSubview(field);
+            _view.AddSubview(well);
+            _y += RowHeight;
+            return field;
+        }
+
+        public (NSView View, double Height) Finish()
+        {
+            double height = _y + Margin;
+            _view.Frame = new CGRect(0, 0, _width, height);
+            _view.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
+            return (_view, height);
+        }
+    }
+}

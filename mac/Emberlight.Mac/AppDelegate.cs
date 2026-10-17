@@ -18,9 +18,10 @@ public sealed class AppDelegate : NSApplicationDelegate
 
         _mainWindow = new MainWindowController(_settings);
 
-        var mainMenu = AppMenu.Build(ShowSettings);
+        var mainMenu = AppMenu.Build(_mainWindow.ShowSettings);
         mainMenu.AddItem(_mainWindow.BuildFileMenu());
         mainMenu.AddItem(_mainWindow.BuildViewMenu());
+        mainMenu.AddItem(_mainWindow.BuildSlideshowMenu());
         NSApplication.SharedApplication.MainMenu = mainMenu;
 
         _mainWindow.ShowWindow();
@@ -28,11 +29,7 @@ public sealed class AppDelegate : NSApplicationDelegate
 
     public override void WillTerminate(NSNotification notification)
     {
+        _mainWindow?.PrepareForQuit();
         SettingsStore.Save(_settings, AppPaths.SettingsPath);
-    }
-
-    private static void ShowSettings()
-    {
-        // The settings window arrives in a later phase.
     }
 }

@@ -105,6 +105,14 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _settings = settings;
         _window = window;
+        // CreateWindow() below has no settings to read from (it also builds the very first instance's window
+        // before any SlideshowWindowController exists to hand it one) - overridden here from the user's actual
+        // preference instead of staying hard-coded black. TransparentImageBackgroundColor is intentionally not
+        // wired up yet: showing it only behind a transparent image's own alpha pixels (rather than here, which
+        // would also tint the letterboxing margins around a smaller, non-scaled-up picture) needs compositing
+        // support SlideImageView/SlideDecoder don't have.
+        if (ColorConversion.ToNSColor(settings.SlideshowBackgroundColor) is { } backgroundColor)
+            window.BackgroundColor = backgroundColor;
         _state = new SlideshowState { Loop = settings.SlideshowLoop, RerandomizeOnLoop = settings.RerandomizeOnLoop };
         if (settings.SlideshowAutoAdvance) _state.SetAutoAdvance(settings.SlideshowAutoAdvanceSeconds);
         _overlay = new SlideshowOverlay(settings);

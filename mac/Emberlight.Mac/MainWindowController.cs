@@ -33,6 +33,7 @@ internal sealed class MainWindowController : NSWindowController
     private readonly ThumbnailGridController _grid;
     private readonly StatusBarController _statusBar;
     private readonly InfoPanelController _infoPanel;
+    private readonly ImageFileTypes _types;
     private readonly DirectoryScanner _scanner;
     private readonly FileListing<ThumbnailItem> _listing;
     private readonly SubfolderScope _subfolders;
@@ -55,7 +56,9 @@ internal sealed class MainWindowController : NSWindowController
     private string? _pendingSelectPath;
     private bool _isLoading;
     private NSMenuItem? _infoPanelMenuItem;
+    private NSMenuItem? _subfoldersMenuItem;
     private int _infoPanelVersion;
+    private NSMenuItem? _loopMenuItem, _randomMenuItem, _scaleUpMenuItem, _actualSizeMenuItem, _autoAdvanceMenuItem, _fullScreenMenuItem;
     private NSMenu? _pinnedMenu;
     private NSMenuItem? _pinCurrentItem;
     private NSScrollView? _pinScrollView;
@@ -101,7 +104,9 @@ internal sealed class MainWindowController : NSWindowController
             treeColumn.PostsFrameChangedNotifications = true;
             NSNotificationCenter.DefaultCenter.AddObserver(NSView.FrameChangedNotification, _ => UpdatePinListLayout(), treeColumn);
         }
-        _scanner = new DirectoryScanner(new ImageFileTypes());
+        _types = new ImageFileTypes();
+        _types.ApplyIgnored(settings.IgnoredFileTypes);
+        _scanner = new DirectoryScanner(_types);
         // The Mac port's own default is ascending Full Path (the user's preference for this build) rather
         // than Core's Name-ascending default (which matches the original app, for Windows) - only when
         // nothing's been customized yet, so picking any order later (even Name again) is remembered from
@@ -137,12 +142,8 @@ internal sealed class MainWindowController : NSWindowController
         });
         _grid.OnDoubleClicked(StartSlideshow);
         _statusBar.OnSlideshowClicked(StartSlideshow);
-        _statusBar.OnSubfoldersToggled(on =>
-        {
-            _subfolders.Set(on, _currentFolder);
-            if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
-        });
-        _statusBar.OnRandomToggled(on => _settings.SlideshowRandom = on);
+        _statusBar.OnSubfoldersToggled(SetIncludeSubfolders);
+        _statusBar.OnRandomToggled(SetRandomOrder);
 
         // FolderWatcher raises events on a thread-pool thread; every handler marshals to the main thread itself
         // (Core deliberately doesn't do this for you - see FolderWatcher's doc comment).
@@ -187,7 +188,20 @@ internal sealed class MainWindowController : NSWindowController
         Window!.MakeKeyAndOrderFront(null);
         UpdateStatus();
         UpdateInfoPanel();
-        _ = _tree.LoadRootsAsync();
+        _ = LaunchAsync();
+    }
+
+    /// <summary>Waits for the tree's roots first, so OpenFolder's SelectPathAsync has somewhere to start walking
+    /// down from instead of finding no roots and silently giving up on the tree part (the grid itself doesn't
+    /// depend on the tree and would have shown the folder regardless). Then restores the General tab's
+    /// "When Emberlight starts" folder (StartupArgs.BrowserFolder) - previously the app always opened with an
+    /// empty browser regardless of that setting.</summary>
+    private async Task LaunchAsync()
+    {
+        await _tree.LoadRootsAsync();
+        string folder = StartupArgs.BrowserFolder(null, _settings, out string? fileToSelect);
+        _pendingSelectPath = fileToSelect;
+        OpenFolder(folder);
     }
 
     /// <summary>The File menu: Open Folder, Pinned Folders and Start Slideshow. Copy To/Move To/Rename/Trash are
@@ -486,6 +500,16 @@ internal sealed class MainWindowController : NSWindowController
             _grid.ShowFilenamesChanged();
         };
         menu.AddItem(showFilenames);
+
+        // Cmd+F: mac/PLAN.md's keyboard-mapping decision (kept from Windows' Ctrl+F despite Find).
+        var subfoldersItem = new NSMenuItem("Include Subfolders")
+        {
+            KeyEquivalent = "f",
+            State = _settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off,
+        };
+        subfoldersItem.Activated += (_, _) => SetIncludeSubfolders(!_settings.IncludeSubfolders);
+        menu.AddItem(subfoldersItem);
+        _subfoldersMenuItem = subfoldersItem;
         menu.AddItem(NSMenuItem.SeparatorItem);
 
         var infoPanelItem = new NSMenuItem("Info Panel") { KeyEquivalent = "i" };
@@ -508,6 +532,67 @@ internal sealed class MainWindowController : NSWindowController
 
         SyncViewMenu();
         return new NSMenuItem("View") { Submenu = menu };
+    }
+
+    /// <summary>The Slideshow menu: Windows' 6 checkable slideshow-option items (its Image menu - Rotate/Reset
+    /// Orientation - is a file-editing command and stays out per mac/CLAUDE.md's Phase 4 hold). Random Order and
+    /// the status bar's own Random checkbox are the same setting (SlideshowRandom), kept in sync - matches
+    /// Windows' MenuRandom/the status bar checkbox, both wired to OnSlideshowOption/SyncMenuState there.</summary>
+    public NSMenuItem BuildSlideshowMenu()
+    {
+        var menu = new NSMenu("Slideshow");
+        _loopMenuItem = AddSlideshowToggle(menu, "Loop", () => _settings.SlideshowLoop, v => _settings.SlideshowLoop = v);
+        // Cmd+R: mac/PLAN.md's keyboard-mapping decision (Ctrl+S on Windows; Cmd+S is Save on Mac).
+        _randomMenuItem = AddSlideshowToggle(menu, "Random Order", () => _settings.SlideshowRandom, SetRandomOrder, "r");
+        _scaleUpMenuItem = AddSlideshowToggle(menu, "Scale Small Images Up", () => _settings.SlideshowScaleUp, v => _settings.SlideshowScaleUp = v);
+        _actualSizeMenuItem = AddSlideshowToggle(menu, "Show Actual Size", () => _settings.SlideshowActualSize, v => _settings.SlideshowActualSize = v);
+        _autoAdvanceMenuItem = AddSlideshowToggle(menu, "Auto-advance", () => _settings.SlideshowAutoAdvance, v => _settings.SlideshowAutoAdvance = v);
+        _fullScreenMenuItem = AddSlideshowToggle(menu, "Full Screen by Default", () => _settings.SlideshowDefaultFullScreen, v => _settings.SlideshowDefaultFullScreen = v);
+        return new NSMenuItem("Slideshow") { Submenu = menu };
+    }
+
+    private static NSMenuItem AddSlideshowToggle(NSMenu menu, string title, Func<bool> get, Action<bool> set, string keyEquivalent = "")
+    {
+        var item = new NSMenuItem(title) { KeyEquivalent = keyEquivalent, State = get() ? NSCellStateValue.On : NSCellStateValue.Off };
+        item.Activated += (_, _) =>
+        {
+            bool value = item.State != NSCellStateValue.On;
+            set(value);
+            item.State = value ? NSCellStateValue.On : NSCellStateValue.Off;
+        };
+        menu.AddItem(item);
+        return item;
+    }
+
+    /// <summary>Shared by the Slideshow menu's own Random Order item and the status bar's Random checkbox, so
+    /// whichever one the user didn't just click still updates to match.</summary>
+    private void SetRandomOrder(bool on)
+    {
+        _settings.SlideshowRandom = on;
+        _statusBar.SetRandomChecked(on);
+        if (_randomMenuItem != null) _randomMenuItem.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+    }
+
+    /// <summary>Shared by the status bar's Subfolders checkbox and the View menu's Include Subfolders item (Cmd+F),
+    /// so whichever one the user didn't just use still updates to match - the same pattern as SetRandomOrder.</summary>
+    private void SetIncludeSubfolders(bool on)
+    {
+        _subfolders.Set(on, _currentFolder);
+        _statusBar.SetSubfoldersChecked(on);
+        if (_subfoldersMenuItem != null) _subfoldersMenuItem.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+        if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
+    }
+
+    private void SyncSlideshowMenu()
+    {
+        if (_loopMenuItem == null) return;
+        _loopMenuItem.State = _settings.SlideshowLoop ? NSCellStateValue.On : NSCellStateValue.Off;
+        _randomMenuItem!.State = _settings.SlideshowRandom ? NSCellStateValue.On : NSCellStateValue.Off;
+        _scaleUpMenuItem!.State = _settings.SlideshowScaleUp ? NSCellStateValue.On : NSCellStateValue.Off;
+        _actualSizeMenuItem!.State = _settings.SlideshowActualSize ? NSCellStateValue.On : NSCellStateValue.Off;
+        _autoAdvanceMenuItem!.State = _settings.SlideshowAutoAdvance ? NSCellStateValue.On : NSCellStateValue.Off;
+        _fullScreenMenuItem!.State = _settings.SlideshowDefaultFullScreen ? NSCellStateValue.On : NSCellStateValue.Off;
+        _statusBar.SetRandomChecked(_settings.SlideshowRandom);
     }
 
     /// <summary><paramref name="inPlace"/> only actually behaves differently if <paramref name="path"/> is the
@@ -671,7 +756,61 @@ internal sealed class MainWindowController : NSWindowController
         }
         if (_infoPanelMenuItem != null)
             _infoPanelMenuItem.State = _settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
+        if (_subfoldersMenuItem != null)
+            _subfoldersMenuItem.State = _settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
     }
+
+    /// <summary>Cmd+, (AppMenu already wires the shortcut to this) - matches Windows' OnPreferences: nothing in
+    /// <see cref="_settings"/>/<see cref="_types"/> changes unless the dialog returns accepted, since
+    /// PreferencesWindow itself only commits on OK. Async so the file-types rescan/resort can be awaited rather
+    /// than fired-and-forgotten, like Windows' own awaited resort task.</summary>
+    public async void ShowSettings()
+    {
+        SortOrder oldSort = _listing.Order;
+        bool oldSubfolders = _settings.IncludeSubfolders;
+        SubfolderMode oldMode = _settings.IncludeSubfoldersMode;
+
+        var result = PreferencesWindow.Show(Window!, _settings, _types);
+        if (!result.Accepted) return;
+
+        _grid.ShowFilenamesChanged();
+        SetInfoPanelVisible(_settings.InfoPanelVisible);
+        UpdateInfoPanel();
+        _statusBar.SetSubfoldersChecked(_settings.IncludeSubfolders);
+
+        bool subfoldersChanged = _subfolders.AfterPreferences(oldSubfolders, oldMode, _currentFolder);
+        var followUp = PreferencesFollowUp.From(result.FileTypesChanged, subfoldersChanged, oldSort, _settings.SortOrder);
+        if (followUp.Sort == SortFollowUp.SetOrder) _listing.SetOrder(_settings.SortOrder);
+        else if (followUp.Sort == SortFollowUp.Resort) await _listing.SortAsync();
+        SyncViewMenu();
+        SyncSlideshowMenu();
+
+        CaptureSessionState();
+        if (!SettingsStore.Save(_settings, AppPaths.SettingsPath))
+            _statusBar.SetStatusText(DisplayText.PreferencesNotSaved(AppPaths.SettingsPath));
+
+        // A changed file-type list or subfolders setting actually changes which files are in the grid - a real
+        // rescan, not just a re-sort of what's already there (matches Windows' OnPreferences).
+        if (followUp.Rescan && _currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: false);
+        else _statusBar.SetStatusText(DisplayText.PreferencesSaved);
+    }
+
+    /// <summary>Settings that aren't shown anywhere in Preferences and so would otherwise only ever reflect
+    /// whatever they were at launch: the folder on screen (General tab's "last folder" startup option needs it)
+    /// and the tree/info-panel column widths (dragging the split view's dividers doesn't write to AppSettings as
+    /// it happens, unlike the thumbnail-size slider or sort order, which already save themselves immediately).
+    /// Call before any save, matching Windows' CaptureSessionState.</summary>
+    private void CaptureSessionState()
+    {
+        if (_currentFolder != null) _settings.LastFolderPath = _currentFolder;
+        if (_pinScrollView?.Superview is { } treeColumn) _settings.FolderTreeWidth = treeColumn.Frame.Width;
+        if (_settings.InfoPanelVisible && _infoPanel.View.Frame.Width > 0) _settings.InfoPanelWidth = _infoPanel.View.Frame.Width;
+    }
+
+    /// <summary>Called by AppDelegate.WillTerminate just before it saves - without this, LastFolderPath/
+    /// FolderTreeWidth/InfoPanelWidth would only ever get as fresh as the last time Preferences happened to be
+    /// opened (or never, for a session that never opens it).</summary>
+    public void PrepareForQuit() => CaptureSessionState();
 
     /// <summary>View > Info Panel (Cmd+I) - matches Windows' MenuInfoPanel/SetInfoPanelVisible, including the
     /// default: Windows' own XAML starts InfoColumn at Width="0" (hidden until the user turns it on), which

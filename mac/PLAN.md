@@ -146,13 +146,41 @@ Each phase ends with the app running on the Mac and the user trying it.
    as a sheet), Move to Trash with confirmation, Rotate (EXIF), drag and drop in and out. The user's decision:
    lower priority for this testing version; see `mac/CLAUDE.md`. File > Open Folder (Cmd+O) was pulled out of
    this phase and done on its own instead, since it doesn't touch any file-mutating command.
-5. **Pinned folders - implemented 2026-10-17, awaiting testing:** `NSTableView` pin list above the tree
+5. **Pinned folders - done 2026-10-17, tested and confirmed by the user (commit 6185e85):** `NSTableView` pin list above the tree
    (collapsed to zero height while empty, with a 1px `NSBox` separator), tree right-click Pin/Unpin Folder, pin
    list right-click Rename Pin/Unpin Folder/Move Up/Move Down, F2 in the pin list, File > Pinned Folders (per-pin
    Cmd+1..9 - via each item's own KeyEquivalent, which AppKit dispatches globally on its own, unlike Windows'
    explicit key map) plus Pin/Unpin Current Folder, a from-scratch `PinNameWindow` rename dialog (the app's first
    custom modal dialog), and immediate settings persistence on every pin/unpin/rename/move.
-6. **Settings window:** the same tabs as Windows' Preferences; colour settings; ignored types.
+6. **Settings window - done 2026-10-17, tested and confirmed by the user:** `PreferencesWindow` (`NSTabView`, 4 tabs -
+   General/View/Slideshow/File Types - matching Windows' exactly), same commit model as Windows (nothing written
+   to the live `AppSettings`/`ImageFileTypes` until OK, after validation; Cancel runs no code). Colour settings use
+   the already-decided `NSColorWell`/`NSColorPanel` (not a ported `ColorPickerModel` popup) backed by `ColorText`
+   for parse/format (`ColorConversion.cs`). Along with it, fixed real "persistent settings" gaps the Mac app had
+   regardless of a settings window: startup folder restore (`StartupArgs.BrowserFolder` - the app previously
+   always opened with an empty browser), `IgnoredFileTypes` actually filtering the scanner (was constructed with
+   an empty `ImageFileTypes`, ignoring the setting entirely), and `CaptureSessionState`/`PrepareForQuit`
+   (`LastFolderPath`, `FolderTreeWidth`, `InfoPanelWidth` previously only as fresh as whatever was in the settings
+   file at launch, never updated from what was actually on screen). `SlideshowBackgroundColor` is wired into the
+   slideshow window; `TransparentImageBackgroundColor` is not (needs alpha-compositing support `SlideImageView`/
+   `SlideDecoder` don't have yet) - persists like the GIF-playback settings, which also have no Mac-side behavior
+   yet (Phase 7), per the user's own call to include settings for not-yet-built features rather than hide them.
+   Also added the Slideshow menu (Loop/Random Order/Scale Small Images Up/Show Actual Size/Auto-advance/Full
+   Screen by Default - Windows' own 6 checkable items; its Image menu, Rotate/Reset Orientation, stays out per the
+   Phase 4 hold), synced both ways with the status bar's Random checkbox and with Preferences.
+   **Found and fixed during testing:** `NSColorWell.SupportsAlpha` threw `NSInvalidArgumentException`
+   ("unrecognized selector") on macOS 12 Monterey - a newer API (added alongside `NSColorWellStyle`) that the
+   binding exposes from a later SDK but doesn't exist as a real selector here; the exception crossed the
+   native/managed boundary silently (no crash, no visible dialog - just "nothing happens" from the menu click).
+   Removed; the well still works for picking a color, just not alpha, and the text box still accepts a typed
+   `#AARRGGBB` directly. Also found: sibling `NSButton` radios are supposed to auto-group into mutual exclusivity
+   just by sharing a superview, but that didn't hold here - clicking one left the other checked too, and the
+   committed value was whichever radio happened to be checked first rather than whichever was actually clicked
+   (both the General tab's startup-folder radios and the View tab's subfolder-mode radios). Fixed with an explicit
+   `LinkRadioGroup` helper instead of relying on the automatic behavior. Also added a missing View menu entry
+   (Include Subfolders, Cmd+F) the user caught was never ported, synced with the status bar checkbox and
+   Preferences the same way Random Order is; and indented the subfolder-mode radios under their checkbox, matching
+   Windows.
 7. **Animated GIFs and extra formats:** GIF playback rules; the ImageIO format list.
 8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
 
