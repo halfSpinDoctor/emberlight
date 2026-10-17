@@ -10,7 +10,7 @@ namespace Emberlight.Mac;
 /// </summary>
 internal sealed class OverlayPanel : NSView
 {
-    public enum Anchor { TopLeft, Center }
+    public enum Anchor { TopLeft, Center, BottomCenter }
 
     private readonly Anchor _anchor;
     private readonly double _maxWidth, _padding, _margin;
@@ -96,9 +96,12 @@ internal sealed class OverlayPanel : NSView
         _primary.Frame = new CGRect(_padding, primaryY, innerWidth, primarySize.Height);
 
         double width = innerWidth + _padding * 2, height = contentHeight + _padding * 2;
-        Frame = _anchor == Anchor.TopLeft
-            ? new CGRect(_margin, containerBounds.Height - _margin - height, width, height)
-            : new CGRect((containerBounds.Width - width) / 2, (containerBounds.Height - height) / 2, width, height);
+        Frame = _anchor switch
+        {
+            Anchor.TopLeft => new CGRect(_margin, containerBounds.Height - _margin - height, width, height),
+            Anchor.BottomCenter => new CGRect((containerBounds.Width - width) / 2, _margin, width, height),
+            _ => new CGRect((containerBounds.Width - width) / 2, (containerBounds.Height - height) / 2, width, height),
+        };
         Hidden = false;
     }
 }

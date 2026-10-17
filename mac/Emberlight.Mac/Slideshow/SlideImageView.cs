@@ -26,6 +26,11 @@ internal sealed class SlideImageView : NSView
     public Action? Clicked;
     public Action? DoubleClicked;
 
+    /// <summary>A plain (non-Ctrl) wheel event the view itself has no use for - not zooming, and not panning
+    /// because the image isn't zoomed in. The delta is passed through unscaled (matching the *40 notch-ish
+    /// scale already used for pan/zoom below) for the controller's own WheelStepper to accumulate into slides.</summary>
+    public Action<double>? WheelAdvance;
+
     private readonly CALayer _imageLayer = new();
     private int _rawWidth, _rawHeight;
     private CGPoint? _dragStart;
@@ -179,7 +184,7 @@ internal sealed class SlideImageView : NSView
             ViewChanged?.Invoke();
             return;
         }
-        base.ScrollWheel(theEvent);
+        WheelAdvance?.Invoke(theEvent.DeltaY * 40);
     }
 
     /// <summary>Trackpad pinch - the Mac equivalent of Ctrl+wheel. <see cref="NSEvent.Magnification"/> is

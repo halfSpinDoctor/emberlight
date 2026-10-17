@@ -6,10 +6,13 @@ namespace Emberlight.Mac;
 /// The slideshow window. Round 2 added zoom/pan/rotate/flip (<see cref="SlideImageView"/>/<see cref="ImageViewport"/>),
 /// EXIF-default orientation, per-slide view-state memory for the running session (<see cref="SlideshowState.GetViewState"/>),
 /// and the full-resolution re-decode once zoomed in past what the current decode can render sharply
-/// (<see cref="DecodePolicy.NeedsFullResolution"/>). Round 3 adds the info/EXIF overlay, the help screen, the path
+/// (<see cref="DecodePolicy.NeedsFullResolution"/>). Round 3 added the info/EXIF overlay, the help screen, the path
 /// toggle, and the "no more images" / "could not open" message overlay - all via <see cref="OverlayPanel"/>, the
-/// Mac equivalent of Windows' Border+TextBlock overlays. Still to come: auto-advance, random, wheel-to-advance,
-/// preload, folder jumps, delete - their keys are already mapped but <see cref="Execute"/> doesn't act on them yet.
+/// Mac equivalent of Windows' Border+TextBlock overlays. Round 4 adds auto-advance (an <see cref="NSTimer"/>
+/// standing in for Windows' DispatcherTimer), random order with a toast (a bottom-centred <see cref="OverlayPanel"/>),
+/// and wheel-to-advance (<see cref="WheelStepper"/>, used only once the view itself has ruled out zoom/pan for a
+/// wheel event). Still to come: preload, folder jumps, delete - their keys are already mapped but
+/// <see cref="Execute"/> doesn't act on them yet.
 /// </summary>
 internal sealed class SlideshowWindowController : NSWindowController
 {
@@ -43,21 +46,24 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
 
-    /// <summary>Describes only what's actually wired up so far (Round 4 will add wheel-to-advance).</summary>
     private const string MouseHelp =
-        "Mouse: click = next, double-click = quit,\n" +
+        "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
         "       Ctrl+wheel or pinch = zoom, drag or wheel = pan when zoomed";
 
     private readonly FullScreenWindow _window;
     private readonly AppSettings _settings;
-    private readonly SlideshowState _state = new();
+    private readonly SlideshowState _state;
     private readonly SlideImageView _imageView;
     private readonly SlideshowOverlay _overlay;
     private readonly OverlayPanel _infoPanel;
     private readonly OverlayPanel _helpPanel;
     private readonly OverlayPanel _messagePanel;
+    private readonly OverlayPanel _toastPanel;
+    private readonly WheelStepper _wheel = new();
     private readonly string _helpText;
     private NSApplicationPresentationOptions _previousPresentationOptions;
+    private NSTimer? _timer;
+    private NSTimer? _toastTimer;
     private int _displayVersion;
     private LoadedImage? _current;
 
@@ -80,6 +86,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _settings = settings;
         _window = window;
+        _state = new SlideshowState { Loop = settings.SlideshowLoop, RerandomizeOnLoop = settings.RerandomizeOnLoop };
+        if (settings.SlideshowAutoAdvance) _state.SetAutoAdvance(settings.SlideshowAutoAdvanceSeconds);
         _overlay = new SlideshowOverlay(settings);
         _helpText = SlideshowHelp.Build(HelpKeys, MouseHelp, trashName: "Trash");
 
@@ -89,9 +97,14 @@ internal sealed class SlideshowWindowController : NSWindowController
         };
         _imageView.Viewport.ScaleUp = settings.SlideshowScaleUp;
         _imageView.Viewport.ShowActualSize = settings.SlideshowActualSize;
-        _imageView.Clicked += () => _state.Jump(1);
+        _imageView.Clicked += () => Navigate(() => _state.Jump(1));
         _imageView.DoubleClicked += CloseSlideshow;
         _imageView.ViewChanged += AfterViewChanged;
+        _imageView.WheelAdvance += delta =>
+        {
+            int steps = _wheel.Add((int)delta);
+            if (steps != 0) Navigate(() => _state.Jump(steps));
+        };
         window.ContentView!.AddSubview(_imageView);
 
         _infoPanel = new OverlayPanel(
@@ -107,8 +120,13 @@ internal sealed class SlideshowWindowController : NSWindowController
             anchor: OverlayPanel.Anchor.Center, maxWidth: 800, padding: 0, margin: 0,
             background: null, cornerRadius: 0,
             alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(22), primaryColor: NSColor.FromRgba((byte)0xBB, (byte)0xBB, (byte)0xBB, (byte)0xFF));
+        _toastPanel = new OverlayPanel(
+            anchor: OverlayPanel.Anchor.BottomCenter, maxWidth: 600, padding: 14, margin: 48,
+            background: NSColor.FromRgba((byte)0, (byte)0, (byte)0, (byte)0xCC), cornerRadius: 8,
+            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(18), primaryColor: NSColor.White);
         window.ContentView!.AddSubview(_infoPanel);
         window.ContentView!.AddSubview(_messagePanel);
+        window.ContentView!.AddSubview(_toastPanel);
         window.ContentView!.AddSubview(_helpPanel);
 
         window.HandleKeyDown = evt => Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
@@ -133,14 +151,23 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         switch (input.Command)
         {
-            case SlideshowCommand.Next: _state.Jump(1, input.InOrder); break;
-            case SlideshowCommand.Previous: _state.Jump(-1, input.InOrder); break;
-            case SlideshowCommand.PauseOrNext: _state.PauseOrNext(input.InOrder); break;
-            case SlideshowCommand.First: _state.JumpToFirst(); break;
-            case SlideshowCommand.Last: _state.JumpToLast(); break;
-            case SlideshowCommand.BackPage: _state.Jump(-SlideshowCommands.PageSize); break;
-            case SlideshowCommand.ForwardPage: _state.Jump(SlideshowCommands.PageSize); break;
+            case SlideshowCommand.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
+            case SlideshowCommand.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
+            case SlideshowCommand.PauseOrNext:
+                if (Navigate(() => _state.PauseOrNext(input.InOrder)) == null) { RestartTimer(); UpdateInfo(); }
+                break;
+            case SlideshowCommand.First: Navigate(() => _state.JumpToFirst()); break;
+            case SlideshowCommand.Last: Navigate(() => _state.JumpToLast()); break;
+            case SlideshowCommand.BackPage: Navigate(() => _state.Jump(-SlideshowCommands.PageSize)); break;
+            case SlideshowCommand.ForwardPage: Navigate(() => _state.Jump(SlideshowCommands.PageSize)); break;
             case SlideshowCommand.Quit: CloseSlideshow(); break;
+            case SlideshowCommand.ToggleRandom: ToggleRandom(); break;
+            case SlideshowCommand.StartAutoAdvance:
+                Navigate(() => _state.StartAutoAdvance(input.Value));
+                RestartTimer();
+                UpdateInfo();
+                break;
+            case SlideshowCommand.SetAutoAdvance: SetAutoAdvance(input.Value); break;
             case SlideshowCommand.ZoomIn: if (_imageView.Viewport.ZoomIn()) AfterViewChanged(); break;
             case SlideshowCommand.ZoomOut: if (_imageView.Viewport.ZoomOut()) AfterViewChanged(); break;
             case SlideshowCommand.ActualSize: _imageView.Viewport.ZoomActualSize(); AfterViewChanged(); break;
@@ -160,8 +187,17 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.MoreExif: _overlay.ToggleMoreExif(); UpdateInfo(); break;
             case SlideshowCommand.TogglePath: _overlay.TogglePath(); UpdateInfo(); break;
             case SlideshowCommand.Help: ToggleHelp(); break;
-            // ToggleRandom/StartAutoAdvance/SetAutoAdvance: Round 4. NextFolder/PreviousFolder: Round 5. Delete: Round 6.
+            // NextFolder/PreviousFolder: Round 5. Delete: Round 6.
         }
+    }
+
+    /// <summary>Runs a move, beeping if it was blocked (e.g. Next at the last slide with Loop off). SlideshowState
+    /// raises CurrentChanged on an actual move, which triggers <see cref="DisplayCurrentAsync"/>.</summary>
+    private JumpResult? Navigate(Func<JumpResult?> move)
+    {
+        var result = move();
+        if (result == JumpResult.Blocked) AppKitFramework.NSBeep();
+        return result;
     }
 
     /// <summary>Rotate/Flip are temporary, in-memory-only adjustments for this slideshow session - never
@@ -203,6 +239,56 @@ internal sealed class SlideshowWindowController : NSWindowController
     private ImageOrientation DefaultOrientation()
         => _current != null && _settings.AutoRotateByOrientationTag ? _current.Info.ExifOrientation : ImageOrientation.Identity;
 
+    // ============================================================================================
+    // Auto-advance / random (this slideshow session only - neither touches AppSettings)
+    // ============================================================================================
+
+    private void RestartTimer()
+    {
+        _timer?.Invalidate();
+        _timer = null;
+        if (!_state.IsTimerActive) return;
+        _timer = NSTimer.CreateScheduledTimer(_state.AutoAdvanceInterval(null), OnTimerTick);
+    }
+
+    private void OnTimerTick(NSTimer timer)
+    {
+        _timer = null;
+        if (!_state.IsTimerActive) return;
+        if (!_state.ContinueAutoAdvance())
+        {
+            UpdateInfo();   // reached the end: the timer is off now
+            return;
+        }
+        Navigate(() => _state.Jump(1));
+    }
+
+    private void SetAutoAdvance(double seconds)
+    {
+        _state.SetAutoAdvance(seconds);
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <summary>S: toggles random order for the running slideshow only (the browser's own Random setting is
+    /// untouched). The slide on screen never changes: off continues in sort order from here, on reshuffles
+    /// the rest and keeps this slide first.</summary>
+    private void ToggleRandom()
+    {
+        if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
+        bool on = !_state.RandomMode;
+        _state.SetRandom(on);
+        ShowToast(DisplayText.RandomToggled(on));
+        UpdateInfo();
+    }
+
+    private void ShowToast(string text, double seconds = 2.4)
+    {
+        _toastPanel.Show(text, null, _window.ContentView!.Bounds);
+        _toastTimer?.Invalidate();
+        _toastTimer = NSTimer.CreateScheduledTimer(TimeSpan.FromSeconds(seconds), _ => _toastPanel.Hidden = true);
+    }
+
     private void ToggleHelp()
     {
         if (_helpPanel.Hidden) _helpPanel.Show(_helpText, null, _window.ContentView!.Bounds);
@@ -232,6 +318,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     private async Task DisplayCurrentAsync()
     {
         int version = ++_displayVersion;
+        _timer?.Invalidate();
+        _timer = null;
         string? path = _state.CurrentFile;
         if (path != null) LastShownPath = path;
 
@@ -259,6 +347,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             _imageView.Clear();
             _messagePanel.Show(DisplayText.CouldNotOpen(path), null, _window.ContentView!.Bounds);
             UpdateInfo();
+            RestartTimer();
             return;
         }
 
@@ -269,6 +358,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
         UpdateInfo();
+        RestartTimer();
 
         _ = EnsureFullResolutionIfNeededAsync();
     }
@@ -296,6 +386,8 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     private void OnWillClose()
     {
+        _timer?.Invalidate();
+        _toastTimer?.Invalidate();
         NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;
         Closed?.Invoke();
     }
