@@ -184,25 +184,47 @@ internal sealed class MainWindowController : NSWindowController
         });
     }
 
-    public void ShowWindow()
+    /// <param name="openWithPaths">Files/folders given on the command line or via "Open With" (AppDelegate.OpenUrls) -
+    /// empty for a plain launch, in which case <see cref="OpenStartupPaths"/> falls back to the General tab's
+    /// "When Emberlight starts" setting.</param>
+    public void ShowWindow(IReadOnlyList<string> openWithPaths)
     {
         Window!.MakeKeyAndOrderFront(null);
         UpdateStatus();
         UpdateInfoPanel();
-        _ = LaunchAsync();
+        _ = LaunchAsync(openWithPaths);
     }
 
     /// <summary>Waits for the tree's roots first, so OpenFolder's SelectPathAsync has somewhere to start walking
     /// down from instead of finding no roots and silently giving up on the tree part (the grid itself doesn't
-    /// depend on the tree and would have shown the folder regardless). Then restores the General tab's
-    /// "When Emberlight starts" folder (StartupArgs.BrowserFolder) - previously the app always opened with an
-    /// empty browser regardless of that setting.</summary>
-    private async Task LaunchAsync()
+    /// depend on the tree and would have shown the folder regardless).</summary>
+    private async Task LaunchAsync(IReadOnlyList<string> openWithPaths)
     {
         await _tree.LoadRootsAsync();
-        string folder = StartupArgs.BrowserFolder(null, _settings, out string? fileToSelect);
-        _pendingSelectPath = fileToSelect;
-        OpenFolder(folder);
+        OpenStartupPaths(openWithPaths);
+    }
+
+    /// <summary>"Open with" / files given on the command line - the Mac-side equivalent of Windows'
+    /// StartupArgs.Plan, reimplemented here (rather than called directly) so it uses this window's own
+    /// already-configured <see cref="_scanner"/> - including the Mac-specific extra formats ImageFormatProbe
+    /// registers at construction - instead of the generic helper's fresh, BuiltIn-only ImageFileTypes. Also the
+    /// entry point for AppDelegate.OpenUrls when the app is already running and the user opens another file.</summary>
+    public void OpenStartupPaths(IReadOnlyList<string> paths)
+    {
+        var target = paths.Count > 0 && _settings.OpenFilesDoSlideshow
+            ? StartupArgs.Resolve(paths, _scanner, _listing.Comparer, _settings.StartupSlideshowSubfolders)
+            : null;
+        if (target is { Files.Count: > 0 })
+        {
+            OpenFolder(StartupArgs.BrowserFolder(target.Folder ?? target.Files[target.StartIndex], _settings, out _));
+            StartSlideshowFrom(target);
+        }
+        else
+        {
+            string folder = StartupArgs.BrowserFolder(paths.Count > 0 ? paths[0] : null, _settings, out string? fileToSelect);
+            _pendingSelectPath = fileToSelect;
+            OpenFolder(folder);
+        }
     }
 
     /// <summary>The File menu: Open Folder, Pinned Folders and Start Slideshow. Copy To/Move To/Rename/Trash are
@@ -399,13 +421,16 @@ internal sealed class MainWindowController : NSWindowController
 
     /// <summary>All images currently in the grid, starting from the first selected one (or the first image if
     /// nothing's selected), or just the selection when several images are selected - a slideshow iterates the
-    /// whole folder listing only when that doesn't apply (StartupTarget.FromSelection, Core). Opens a slideshow
-    /// that reports back to this browser: it follows folder jumps (<see cref="OnSlideshowFolderJumped"/>), and
-    /// selects the last image shown once it closes (matching Windows' MainWindow.ShowSlideshow).</summary>
-    private void StartSlideshow()
+    /// whole folder listing only when that doesn't apply (StartupTarget.FromSelection, Core).</summary>
+    private void StartSlideshow() => StartSlideshowFrom(SlideshowTarget());
+
+    /// <summary>Opens a slideshow for an arbitrary target - shared by <see cref="StartSlideshow"/> (the grid, as
+    /// it stands now) and <see cref="OpenStartupPaths"/> ("Open With"/command-line files, matching Windows'
+    /// MainWindow.ShowSlideshow). Reports back to this browser: it follows folder jumps
+    /// (<see cref="OnSlideshowFolderJumped"/>), and selects the last image shown once it closes.</summary>
+    private void StartSlideshowFrom(StartupTarget target)
     {
-        if (_grid.Items.Count == 0 || _slideshow != null) return;
-        var target = SlideshowTarget();
+        if (target.Files.Count == 0 || _slideshow != null) return;
 
         var show = new SlideshowWindowController(_settings, target.Files, target.StartIndex, _settings.SlideshowRandom,
             _scanner, _listing.Order, _settings.IncludeSubfolders, target.Folder, _preloadCache);

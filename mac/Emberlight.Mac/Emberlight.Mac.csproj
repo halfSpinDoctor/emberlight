@@ -9,10 +9,32 @@
     <RootNamespace>Emberlight.Mac</RootNamespace>
     <AssemblyName>Emberlight</AssemblyName>
     <SupportedOSPlatformVersion>10.15</SupportedOSPlatformVersion>
+    <!-- A Release build otherwise runs the managed linker (even for `dotnet build`, not just `publish`), which
+         on this machine fails outright: "This version of Microsoft.macOS requires the macOS 15.0 SDK (shipped
+         with Xcode 16.0)" - two majors past the Xcode 14.2 this machine's OS ceiling allows (see mac/CLAUDE.md's
+         whole toolchain section). macOS projects require PublishTrimmed=true (the SDK's own build target enforces
+         this - setting it to false is rejected outright); LinkMode=None is the SDK's documented way to disable
+         trimming while keeping PublishTrimmed=true, same end result as the Windows app's PublishTrimmed=false. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <LinkMode>None</LinkMode>
+    <!-- LinkMode=None alone isn't enough: the SDK's "Setup" linker step still runs a static-registrar pass that
+         needs the macOS 15 SDK headers (error MM0179) no matter the link mode, because the static registrar reads
+         Xcode's headers to generate native glue. The dynamic registrar generates that glue at runtime via
+         reflection instead, so it never touches the missing headers - this is the "use the dynamic registrar"
+         option the MM0179 error text itself suggests. -->
+    <Registrar>dynamic</Registrar>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Emberlight.Core.Net8\Emberlight.Core.Net8.csproj" />
+  </ItemGroup>
+
+  <!-- Copied into Contents/Resources/ by the macOS workload's own bundling step (same convention used for
+       iOS/Mac Catalyst app icons); Info.plist's CFBundleIconFile ("app") expects it directly in Resources/, not
+       nested under Resources/Assets/ (which is where it lands without the Link override - confirmed by inspecting
+       the built .app), since CFBundleIconFile doesn't support a subpath. -->
+  <ItemGroup>
+    <BundleResource Include="Assets\app.icns" Link="app.icns" />
   </ItemGroup>
 
 </Project>

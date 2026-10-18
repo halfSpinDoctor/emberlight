@@ -16,6 +16,8 @@
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleIconFile</key>
+	<string>app</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>NSHumanReadableCopyright</key>
@@ -24,5 +26,27 @@
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Image</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<!-- public.image covers every format-specific UTI the system knows (JPEG, PNG, HEIC, RAW,
+				     WebP...) without hard-coding a list here - the same "ask the OS" approach as
+				     ImageFormatProbe, which drives the actual supported-extension list from CGImageSource at
+				     runtime, and the one mac/PLAN.md calls for ("Build the list from ImageIO... rather than
+				     hard-coding it"). LSHandlerRank is Alternate (not the default "Owner"), since this isn't
+				     meant to take over as the system's default image viewer - the user opts in per-file via
+				     "Open With", not by Emberlight claiming every image type outright. -->
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

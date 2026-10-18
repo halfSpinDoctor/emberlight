@@ -207,7 +207,35 @@ Each phase ends with the app running on the Mac and the user trying it.
      `/grctlext/Delay`), `GifCompositor`'s `Duration` summing correctly (0.95s), and `GifPlayer` actually ticking
      at the right cadence per frame - via temporary logging, the same methodology used for every other stubborn
      bug this session, removed once confirmed.
-8. **Finishing:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
+8. **Finishing - done 2026-10-17:** icon, Info.plist file associations, a `mac/build.sh` that makes `Emberlight.app`.
+   - **Icon**: `Assets/app.icns` generated from `src/Emberlight.App/Assets/app.ico`'s 256x256 frame (upscaled
+     through a full iconset with Pillow, assembled with `iconutil`). Needed `<BundleResource Include="Assets\app.icns"
+     Link="app.icns" />` in the csproj - without the `Link` override, `BundleResource` preserves the source's
+     `Assets/` subfolder inside `Contents/Resources/`, but `CFBundleIconFile` doesn't support a subpath.
+   - **File associations**: `CFBundleDocumentTypes` declares `public.image` (the abstract UTI, not a hardcoded
+     extension list - matches `ImageFormatProbe`'s "ask the OS" approach) with `LSHandlerRank = Alternate` (Emberlight
+     offers itself in Finder's Open With, without claiming to be the system default viewer). "Open with"/command-line
+     paths route through `AppDelegate.OpenUrls` -> `MainWindowController.OpenStartupPaths` (a Mac-side
+     reimplementation of Windows' `StartupArgs.Plan`, so it reuses the window's own `_scanner`/`_types` rather than
+     calling Core's `Plan` directly), buffered in `_pendingOpenPaths` if `OpenUrls` fires before `DidFinishLaunching`
+     builds the window (macOS doesn't guarantee the order, unlike Windows reading argv up front).
+   - **`mac/build.sh`**: `dotnet build -c Release`. Needed two csproj fixes past the Phase 0-7 build: the
+     macOS workload's build target outright rejects `PublishTrimmed=false` ("macOS projects must build with
+     PublishTrimmed=true"), and even with `PublishTrimmed=true` + `LinkMode=None`, the linker's "Setup" step still
+     runs a static-registrar pass that needs the (unavailable on this machine) macOS 15 SDK headers. Fixed with
+     `<Registrar>dynamic</Registrar>` (lowercase - the property is case-sensitive, rejects `Dynamic`) - the dynamic
+     registrar builds its native glue via reflection at runtime instead of reading SDK headers at build time, which
+     is exactly the workaround the linker's own MM0179 error text suggests ("use the dynamic registrar"). Verified:
+     `./build.sh` completes with 0 errors and the built `.app` launches and runs correctly when invoked directly
+     (`Contents/MacOS/Emberlight`).
+   - **Found during testing, not a bug**: launching the freshly-built `.app` via LaunchServices (`open -a`) in an
+     unattended background test appeared to hang indefinitely. Root cause: a macOS TCC permission dialog asking to
+     access the Documents folder (triggered by `SettingsStore.Load` reading `~/Documents/Library/Application
+     Support/Emberlight/settings.json`), which nobody was present to click - this is expected first-run behavior for
+     a newly-identified bundle touching a protected folder, confirmed via a `sample`-derived thread backtrace showing
+     the main thread blocked inside `open()`. Launching directly or via `dotnet run` (which inherits Terminal's
+     existing grant) doesn't hit this. The user needs to click through this dialog themselves the first time, once,
+     interactively - it isn't something the app or this build script can do anything about.
 
 ## Open questions for the user
 (none currently - Refresh as Cmd+Shift+R was the one open item, built into the View menu in Phase 2 and used
