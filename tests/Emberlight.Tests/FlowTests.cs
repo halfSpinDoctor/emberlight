@@ -237,6 +237,31 @@ internal static class FlowTests
             T.True(!FolderTreeRoots.IsShortcut("photos (\\\\nas)"));
         });
 
+        T.Run("tree chain: a folder in a shortcut is reached through the shortcut, not its drive", () =>
+        {
+            string root = Path.GetPathRoot(Path.GetTempPath())!;
+            string pics = Path.Combine(root, "phx-u", "Pictures"), docs = Path.Combine(root, "phx-u", "Documents");
+            string[] shortcuts = [docs, pics];
+            var (chain, star) = FolderTreeRoots.TreeChain(Path.Combine(pics, "2020", "June"), shortcuts);
+            T.SeqEq(new[] { pics, Path.Combine(pics, "2020"), Path.Combine(pics, "2020", "June") }, chain);
+            T.True(star, "starts at the shortcut");
+            var (self, selfStar) = FolderTreeRoots.TreeChain(pics.ToUpperInvariant() + Path.DirectorySeparatorChar, shortcuts);
+            T.Eq(1, self.Count, "the shortcut itself, any case or trailing separator");
+            T.True(selfStar);
+        });
+
+        T.Run("tree chain: outside every shortcut it goes through the drive; the closest shortcut wins", () =>
+        {
+            string root = Path.GetPathRoot(Path.GetTempPath())!;
+            string pics = Path.Combine(root, "phx-u", "Pictures"), inner = Path.Combine(pics, "Trips");
+            var (other, otherStar) = FolderTreeRoots.TreeChain(Path.Combine(root, "phx-u", "Pictures2", "x"), [pics]);
+            T.SeqEq(PathUtil.AncestorChain(Path.Combine(root, "phx-u", "Pictures2", "x")), other, "Pictures2 is not inside Pictures");
+            T.True(!otherStar);
+            T.True(!FolderTreeRoots.TreeChain(Path.Combine(root, "phx-u"), [pics]).StartsAtShortcut, "a parent of a shortcut");
+            T.Eq(inner, FolderTreeRoots.TreeChain(Path.Combine(inner, "a"), [pics, inner]).Chain[0], "nested shortcuts");
+            T.Eq(0, FolderTreeRoots.TreeChain("bad\0path", [pics]).Chain.Count);
+        });
+
         T.Run("drives slot in letter order, before any network shares, as each one answers", () =>
         {
             var roots = new List<string>();               // the tree's entries after the shortcuts

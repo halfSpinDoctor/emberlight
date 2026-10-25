@@ -177,6 +177,10 @@ are timing based and could be flaky on a loaded CI machine.
   not-yet-ready letters get a readiness check (so mapped drives appear when a VPN connects), vanished letters are
   removed. A drive whose letter stays but whose connection drops stays in the tree, as in Explorer. File > Open
   and drag-and-drop still check that the folder exists on the UI thread (the user chose to leave those).
+- **Starred shortcuts first:** a folder opened at startup, with File > Open, "Open with", drag and drop, a pin or a
+  slideshow follow that is a starred shortcut's folder (Pictures, Desktop, Documents, Downloads) or inside one is shown
+  under that shortcut, not under its drive (`FolderTreeRoots.TreeChain`, used by `SelectPathInTreeAsync`); the closest
+  shortcut wins. Folders outside them still go through the drive. Not yet run on Windows.
 - **Folder tree:** clicking a folder's name expands it (`OnTreePreviewMouseDown`), and clicking another folder collapses
   the folders earlier clicks opened, except the new folder's parents (`ClickExpandTracker`). Folders opened with the
   arrow or keyboard are never auto-collapsed (using a folder's arrow stops tracking it). Folders the app opens itself

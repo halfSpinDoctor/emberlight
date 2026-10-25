@@ -344,14 +344,17 @@ public partial class MainWindow : Window
     private async Task SelectPathInTreeAsync(string path)
     {
         int version = ++_treeSelectVersion;
-        var chain = PathUtil.AncestorChain(path);     // the drive or share, then each folder down to the path
+        await _treeRootsListed;                       // the shortcuts are in the tree once the roots are listed
+        if (version != _treeSelectVersion) return;
+        // A folder in Pictures, Desktop, Documents or Downloads is shown under its starred shortcut, otherwise the
+        // chain is the drive or share, then each folder down to the path.
+        var (chain, viaShortcut) = FolderTreeRoots.TreeChain(path,
+            TopItems.Where(i => FolderTreeRoots.IsShortcut(i.Header.ToString()!)).Select(i => (string)i.Tag));
         if (chain.Count == 0) return;
 
         string root = chain[0];
         TreeViewItem? FindRoot() => FolderTree.Items.OfType<TreeViewItem>().FirstOrDefault(i =>
-            i.Tag is string t && PathUtil.SamePath(t, root) && !FolderTreeRoots.IsShortcut(i.Header.ToString()!));
-        await _treeRootsListed;
-        if (version != _treeSelectVersion) return;
+            i.Tag is string t && PathUtil.SamePath(t, root) && FolderTreeRoots.IsShortcut(i.Header.ToString()!) == viaShortcut);
         var current = FindRoot();
         if (current == null && _driveChecks.TryGetValue(PathUtil.TrimSeparators(root), out var driveCheck))
         {

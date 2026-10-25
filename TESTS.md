@@ -906,6 +906,10 @@ How the app starts from the command line (`StartupArgs.Plan`).
 - **shortcuts: Pictures, Desktop, Documents, Downloads, starred, for the folders that exist**: Missing folders are left
   out.
 - **a starred label marks a shortcut, not a drive**.
+- **tree chain: a folder in a shortcut is reached through the shortcut, not its drive**: `FolderTreeRoots.TreeChain`;
+  the shortcut itself matches in any case, with a trailing separator.
+- **tree chain: outside every shortcut it goes through the drive; the closest shortcut wins**: `Pictures2` isn't
+  inside `Pictures`, a shortcut's parent uses the drive, nested shortcuts pick the inner one, bad paths give nothing.
 - **drives slot in letter order, before any network shares, as each one answers**: Drives answering in any order
   end up in letter order, and shares opened meanwhile stay last.
 - **drive checks: new letters are checked, vanished ones removed, checks in progress left alone**.
