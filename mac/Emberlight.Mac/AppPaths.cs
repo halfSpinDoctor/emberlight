@@ -1,10 +1,12 @@
 namespace Emberlight.Mac;
 
 /// <summary>Mac-only file locations; .NET's <see cref="Environment.SpecialFolder.ApplicationData"/> maps to
-/// ~/.config on macOS, not ~/Library/Application Support, so the settings path is built by hand here.</summary>
+/// ~/.config on macOS, not ~/Library/Application Support, so the settings path is built by hand here. The home
+/// folder is <see cref="Environment.SpecialFolder.UserProfile"/>: <c>Personal</c> is the home folder on
+/// net8.0-macos but ~/Documents on net10.0-macos, which silently moved the settings file (found 2026-11-25).</summary>
 internal static class AppPaths
 {
     public static string SettingsPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.Personal),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "Emberlight", "settings.json");
 }
