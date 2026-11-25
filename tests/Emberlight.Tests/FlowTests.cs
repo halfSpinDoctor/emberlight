@@ -96,6 +96,16 @@ internal static class FlowTests
             T.Eq(null, f.TakeFolderToOpen(a, Exists), "and forgotten");
         });
 
+        T.Run("TakePending leaves the existence check to the caller", () =>
+        {
+            var f = new SlideshowFollow();
+            f.Jumped(b);
+            T.Eq(b, f.TakePending(a));
+            T.Eq(null, f.TakePending(a), "taken once");
+            f.Jumped(a);
+            T.Eq(null, f.TakePending(a.ToUpperInvariant()), "same folder, any case");
+        });
+
         T.Run("nothing jumped: nothing to open", () =>
             T.Eq(null, new SlideshowFollow().TakeFolderToOpen(a, Exists)));
 
@@ -122,6 +132,8 @@ internal static class FlowTests
             T.Eq($"Sorting {1500:N0} images\u2026", DisplayText.Sorting(1500, new SortOrder(SortField.DateModified, true)));
             T.Eq($"Preparing {1500:N0} images\u2026", DisplayText.Sorting(1500, SortOrder.Default), "name order opens no files");
             T.Eq($"Loading {20:N0} images\u2026", DisplayText.Loading(20));
+            T.Eq("Opening \"C:\\a\"\u2026", DisplayText.OpeningPath("C:\\a"));
+            T.Eq("Can't find \"C:\\a\". It may be on a drive or network share that isn't connected.", DisplayText.PathNotFound("C:\\a"));
             T.Eq("Sorting\u2026", DisplayText.Resorting);
         });
 
@@ -223,6 +235,31 @@ internal static class FlowTests
             T.True(FolderTreeRoots.IsShortcut("\u2605 Pictures"));
             T.True(!FolderTreeRoots.IsShortcut("C:\\"));
             T.True(!FolderTreeRoots.IsShortcut("photos (\\\\nas)"));
+        });
+
+        T.Run("tree chain: a folder in a shortcut is reached through the shortcut, not its drive", () =>
+        {
+            string root = Path.GetPathRoot(Path.GetTempPath())!;
+            string pics = Path.Combine(root, "phx-u", "Pictures"), docs = Path.Combine(root, "phx-u", "Documents");
+            string[] shortcuts = [docs, pics];
+            var (chain, star) = FolderTreeRoots.TreeChain(Path.Combine(pics, "2020", "June"), shortcuts);
+            T.SeqEq(new[] { pics, Path.Combine(pics, "2020"), Path.Combine(pics, "2020", "June") }, chain);
+            T.True(star, "starts at the shortcut");
+            var (self, selfStar) = FolderTreeRoots.TreeChain(pics.ToUpperInvariant() + Path.DirectorySeparatorChar, shortcuts);
+            T.Eq(1, self.Count, "the shortcut itself, any case or trailing separator");
+            T.True(selfStar);
+        });
+
+        T.Run("tree chain: outside every shortcut it goes through the drive; the closest shortcut wins", () =>
+        {
+            string root = Path.GetPathRoot(Path.GetTempPath())!;
+            string pics = Path.Combine(root, "phx-u", "Pictures"), inner = Path.Combine(pics, "Trips");
+            var (other, otherStar) = FolderTreeRoots.TreeChain(Path.Combine(root, "phx-u", "Pictures2", "x"), [pics]);
+            T.SeqEq(PathUtil.AncestorChain(Path.Combine(root, "phx-u", "Pictures2", "x")), other, "Pictures2 is not inside Pictures");
+            T.True(!otherStar);
+            T.True(!FolderTreeRoots.TreeChain(Path.Combine(root, "phx-u"), [pics]).StartsAtShortcut, "a parent of a shortcut");
+            T.Eq(inner, FolderTreeRoots.TreeChain(Path.Combine(inner, "a"), [pics, inner]).Chain[0], "nested shortcuts");
+            T.Eq(0, FolderTreeRoots.TreeChain("bad\0path", [pics]).Chain.Count);
         });
 
         T.Run("drives slot in letter order, before any network shares, as each one answers", () =>

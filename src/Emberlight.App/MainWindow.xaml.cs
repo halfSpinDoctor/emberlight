@@ -40,6 +40,8 @@ public partial class MainWindow : Window
     private string? _pendingSelectPath;
     private readonly DispatcherTimer _followTimer = new() { Interval = SlideshowFollow.Delay };
     private readonly SlideshowFollow _follow = new();   // the browser follows a slideshow's folder jumps after a short pause
+    private int _openVersion;              // bumped per File > Open / drop; only the latest one goes ahead
+    private int _infoPanelVersion;         // bumped per info-panel update; stale background results are dropped
     private bool _isLoading;               // a folder navigation is in progress
     private int _keepFirst, _keepEnd;     // items in [_keepFirst, _keepEnd) may hold a decoded thumbnail
     private CancellationTokenSource? _scanCts;
@@ -90,11 +92,11 @@ public partial class MainWindow : Window
         SyncMenuState();
         RebuildPins();
 
-        _followTimer.Tick += (_, _) => FlushFolderFollow();
+        _followTimer.Tick += async (_, _) => await FlushFolderFollowAsync();
         _drivePoll.Tick += OnDrivePoll;
         Loaded += OnLoaded;
         Closing += OnClosing;
-        Closed += (_, _) => { _drivePoll.Stop(); _watcher.Dispose(); _loader.Dispose(); };
+        Closed += (_, _) => { _drivePoll.Stop(); RunOnWatcherQueue(_watcher.Dispose); _loader.Dispose(); };
     }
 
     // ===============================================================================================
@@ -342,14 +344,17 @@ public partial class MainWindow : Window
     private async Task SelectPathInTreeAsync(string path)
     {
         int version = ++_treeSelectVersion;
-        var chain = PathUtil.AncestorChain(path);     // the drive or share, then each folder down to the path
+        await _treeRootsListed;                       // the shortcuts are in the tree once the roots are listed
+        if (version != _treeSelectVersion) return;
+        // A folder in Pictures, Desktop, Documents or Downloads is shown under its starred shortcut, otherwise the
+        // chain is the drive or share, then each folder down to the path.
+        var (chain, viaShortcut) = FolderTreeRoots.TreeChain(path,
+            TopItems.Where(i => FolderTreeRoots.IsShortcut(i.Header.ToString()!)).Select(i => (string)i.Tag));
         if (chain.Count == 0) return;
 
         string root = chain[0];
         TreeViewItem? FindRoot() => FolderTree.Items.OfType<TreeViewItem>().FirstOrDefault(i =>
-            i.Tag is string t && PathUtil.SamePath(t, root) && !FolderTreeRoots.IsShortcut(i.Header.ToString()!));
-        await _treeRootsListed;
-        if (version != _treeSelectVersion) return;
+            i.Tag is string t && PathUtil.SamePath(t, root) && FolderTreeRoots.IsShortcut(i.Header.ToString()!) == viaShortcut);
         var current = FindRoot();
         if (current == null && _driveChecks.TryGetValue(PathUtil.TrimSeparators(root), out var driveCheck))
         {
@@ -457,6 +462,15 @@ public partial class MainWindow : Window
     // Navigation and scanning
     // ===============================================================================================
 
+    private Task _watcherQueue = Task.CompletedTask;
+
+    /// <summary>
+    /// Runs a watcher call (Stop, Watch, Dispose) on a worker thread, one at a time and in order. Closing or opening a
+    /// directory handle on a share whose connection has dropped can block for tens of seconds, which must not freeze the UI.
+    /// </summary>
+    private void RunOnWatcherQueue(Action action)
+        => _watcherQueue = _watcherQueue.ContinueWith(_ => { try { action(); } catch { } }, TaskScheduler.Default);
+
     /// <param name="inPlace">Rescanning the folder on screen: keep the grid as it is while scanning, then update it in
     /// place (<see cref="ApplyRescan"/>), so nothing flickers. Opening a folder (or F5) starts from an empty grid.</param>
     private async void NavigateTo(string path, bool inPlace = false)
@@ -476,7 +490,7 @@ public partial class MainWindow : Window
         _isLoading = true;
         _currentFolder = path;
         HighlightCurrentPin();
-        _watcher.Stop();
+        RunOnWatcherQueue(_watcher.Stop);
         _listing.ResetMetadata();
         if (inPlace)
         {
@@ -494,7 +508,7 @@ public partial class MainWindow : Window
             BeginBusy(DisplayText.ScanStarted);
         }
 
-        var comparer = _listing.Comparer;
+        var sortFiles = _listing.CaptureSorter();
         bool recurse = _settings.IncludeSubfolders;
         // Progress<T> captures the UI context, so this callback runs on the UI thread.
         var scanProgress = new Progress<int>(n =>
@@ -510,7 +524,7 @@ public partial class MainWindow : Window
 
             // Sorting by a file-system or EXIF date has to open every file, which can take a while.
             if (IsBusyShown) BeginBusy(DisplayText.Sorting(files.Count, _listing.Order));
-            await Task.Run(() => files.Sort(comparer), ct);
+            await Task.Run(() => sortFiles(files, ct), ct);
         }
         catch (OperationCanceledException) { return; }      // a newer navigation owns the status bar now
         catch (Exception ex)
@@ -530,7 +544,7 @@ public partial class MainWindow : Window
             Populate(files);
         }
 
-        _watcher.Watch(path, recurse);
+        RunOnWatcherQueue(() => _watcher.Watch(path, recurse));
         if (_pendingSelectPath != null && _listing.TryGet(_pendingSelectPath, out var wanted))
         {
             ThumbList.SelectedItem = wanted;
@@ -749,20 +763,33 @@ public partial class MainWindow : Window
         StatusText.Text = DisplayText.BrowserStatus(_items.Count, sel.Count, one?.FileName, one?.Info);
     }
 
+    /// <summary>Reading the image's size and EXIF is disk I/O (slow on a network share), so it runs on a worker
+    /// thread; a result that arrives after the selection has changed again is dropped.</summary>
     private void UpdateInfoPanel()
     {
         if (InfoPanel.Visibility != Visibility.Visible) return;
+        int version = ++_infoPanelVersion;
         var sel = SelectedItems();
-        InfoHeader.Text = DisplayText.InfoPanelHeader(sel.Count, sel.Count == 1 ? sel[0].FileName : null);
+        string header = DisplayText.InfoPanelHeader(sel.Count, sel.Count == 1 ? sel[0].FileName : null);
         if (sel.Count != 1)
         {
+            InfoHeader.Text = header;
             InfoBody.Text = "";
             return;
         }
 
         string path = sel[0].Path;
-        (int, int)? pixelSize = ImageService.TryReadSize(path, out int w, out int h) ? (w, h) : null;
-        InfoBody.Text = DisplayText.InfoPanelBody(path, pixelSize, _settings.InfoPanelMoreExif);
+        bool moreExif = _settings.InfoPanelMoreExif;
+        _ = Task.Run(() =>
+        {
+            (int, int)? pixelSize = ImageService.TryReadSize(path, out int w, out int h) ? (w, h) : null;
+            return DisplayText.InfoPanelBody(path, pixelSize, moreExif);
+        }).ContinueWith(t =>
+        {
+            if (version != _infoPanelVersion) return;
+            InfoHeader.Text = header;
+            InfoBody.Text = t.IsCompletedSuccessfully ? t.Result : "";
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private void SetInfoPanelVisible(bool visible)
@@ -835,7 +862,7 @@ public partial class MainWindow : Window
 
         var selected = SelectedItems();
         StatusText.Text = DisplayText.Resorting;
-        await _listing.SortAsync();
+        if (!await _listing.SortAsync()) return;     // superseded by a newer sort or folder: that one finishes the job
 
         // Indices just moved, so any item might now be far from the viewport: treat everything as possibly
         // loaded and let the next update release whatever falls outside the window.
@@ -868,9 +895,9 @@ public partial class MainWindow : Window
     {
         var show = new SlideshowWindow(_settings, files, start, _listing.Order, _scanner, includeSubfolders, startFolder, fullScreen);
         show.FolderJumped += OnSlideshowFolderJumped;
-        show.Closed += (_, _) =>
+        show.Closed += async (_, _) =>
         {
-            FlushFolderFollow();       // if the browser hasn't caught up with the last jump yet, do it now
+            await FlushFolderFollowAsync();    // if the browser hasn't caught up with the last jump yet, do it now
             string? last = show.LastShownPath;
             ThumbnailItem? item = null;
             switch (SlideshowFollow.AfterClose(last, last != null && _listing.TryGet(last, out item), _isLoading))
@@ -899,15 +926,19 @@ public partial class MainWindow : Window
         _followTimer.Start();
     }
 
-    private void FlushFolderFollow()
+    /// <summary>Whether the folder still exists is asked on a worker thread (it may be on a share that has dropped).
+    /// Awaited when the slideshow closes, so the folder is loading before the last slide is looked for.</summary>
+    private async Task FlushFolderFollowAsync()
     {
         _followTimer.Stop();
-        if (_follow.TakeFolderToOpen(_currentFolder, Directory.Exists) is not { } path) return;
+        if (_follow.TakePending(_currentFolder) is not { } path) return;
+        if (!await Task.Run(() => Directory.Exists(path))) return;
 
         // The slideshow just showed this folder (with its subfolders if that option is on), so the browser
         // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
         _subfolders.FollowedSlideshowTo(path);
-        OpenFolder(path);
+        SelectPathInTree(path);
+        NavigateTo(path);
     }
 
     private void OnStartSlideshow(object sender, RoutedEventArgs e) => StartSlideshow(_settings.SlideshowDefaultFullScreen);
@@ -1226,18 +1257,36 @@ public partial class MainWindow : Window
     // Menu: file operations
     // ===============================================================================================
 
-    private void OnOpenFolder(object sender, RoutedEventArgs e)
+    private async void OnOpenFolder(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFolderDialog { Title = "Choose a folder of images" };
         if (_currentFolder != null) dlg.InitialDirectory = _currentFolder;
-        if (dlg.ShowDialog(this) == true) OpenFolder(dlg.FolderName);
+        if (dlg.ShowDialog(this) == true) await OpenPathAsync(dlg.FolderName, allowFile: false);
     }
 
-    private void OpenFolder(string path)
+    /// <summary>
+    /// Opens a folder (or, with <paramref name="allowFile"/>, a file's folder with the file selected) if it exists.
+    /// Whether it exists is asked on a worker thread: the path may be on a share that isn't connected, which can take
+    /// as long as Windows takes to give up. The status bar says what is being waited for, and says so if nothing is
+    /// found. Only the latest open goes ahead.
+    /// </summary>
+    private async Task OpenPathAsync(string path, bool allowFile)
     {
-        if (!Directory.Exists(path)) return;
-        SelectPathInTree(path);
-        NavigateTo(path);
+        int version = ++_openVersion;
+        bool ownsBusy = !_isLoading;            // a folder load in progress already has the busy indicator
+        if (ownsBusy) BeginBusy(DisplayText.OpeningPath(path));
+        int kind = await Task.Run(() => Directory.Exists(path) ? 1 : allowFile && File.Exists(path) ? 2 : 0);
+        if (version != _openVersion) return;    // a newer open took over
+        if (kind == 0)
+        {
+            if (ownsBusy && !_isLoading) EndBusy();
+            StatusText.Text = DisplayText.PathNotFound(path);
+            return;
+        }
+        string folder = kind == 1 ? path : Path.GetDirectoryName(path)!;
+        if (kind == 2) _pendingSelectPath = path;
+        SelectPathInTree(folder);
+        NavigateTo(folder);
     }
 
     private void OnExit(object sender, RoutedEventArgs e) => Close();
@@ -1424,16 +1473,11 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnDrop(object sender, DragEventArgs e)
+    private async void OnDrop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] dropped || dropped.Length == 0) return;
         string first = dropped[0];
-        if (Directory.Exists(first)) { OpenFolder(first); return; }
-        if (File.Exists(first) && Path.GetDirectoryName(first) is { } dir)
-        {
-            _pendingSelectPath = first;
-            OpenFolder(dir);
-        }
+        await OpenPathAsync(first, allowFile: true);    // a folder opens as is; a file opens its folder, selected
     }
 
     // ===============================================================================================
@@ -1448,10 +1492,14 @@ public partial class MainWindow : Window
         UpdateVisibleThumbnails();
     }
 
-    private void OnWatcherRootChanged()
+    private async void OnWatcherRootChanged()
     {
-        // The folder we were showing is gone (deleted or renamed): fall back to its nearest existing parent.
-        if (PathUtil.NearestExistingFolder(_currentFolder) is { } p) OpenFolder(p);
+        // The folder we were showing is gone (deleted or renamed, or its share dropped): fall back to its nearest
+        // existing parent. The search asks the disk several times, so it runs on a worker thread.
+        string? folder = _currentFolder;
+        if (await Task.Run(() => PathUtil.NearestExistingFolder(folder)) is not { } p) return;
+        SelectPathInTree(p);
+        NavigateTo(p);
     }
 
     private void RemoveItem(string path)

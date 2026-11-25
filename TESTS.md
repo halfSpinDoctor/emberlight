@@ -164,6 +164,11 @@ Emberlight's own TIFF/EXIF parser, including the lossless orientation rewrite us
   modified dates suggest a different order.
 - **metadata cache: sorting uses cached values until invalidated**: Sorting uses cached sizes and dates until a
   file's cache entry is cleared, then picks up the new value.
+- **metadata cache: Prefetch reads every file up front, in parallel, for the sorts that need it**: After `Prefetch`
+  for Size, Date Modified, Date Added or EXIF Date, sorting gives the same order as without it even when the files
+  are deleted before the sort starts, proving the values came from the cache.
+- **FileListing.CaptureSorter sorts paths in the order it was captured with**: A sorter taken from a listing keeps
+  sorting by the order that was current when it was captured, even if the order changes afterwards.
 - **missing files never throw; they fall back to name order**: For every sort field, files that don't exist compare
   by name instead of throwing.
 - **comparers are consistent (antisymmetric) for a mixed folder**: For every sort field, comparing A to B always
@@ -172,6 +177,9 @@ Emberlight's own TIFF/EXIF parser, including the lossless orientation rewrite us
 ### DirectoryScanner
 - **finds supported files, skips others and macOS companion files**: Finds image files, skips other files and macOS
   `._` companion files, and looks in subfolders only when asked.
+- **skips dot files and dot folders on macOS/Linux**: Files and folders whose name starts with `.` are left out
+  (the Unix scan treats them as hidden without checking attributes, which is slow on network shares); skipped on
+  Windows, which uses the Hidden attribute.
 - **honours disabled types and returns sorted results**: Leaves out disabled file types, and `ScanSorted` returns
   the files in the requested order.
 - **missing directory yields an empty list; cancellation is honoured**: A missing folder gives an empty list, and a
@@ -507,6 +515,9 @@ list of stand-in items where the app uses the grid's observable collection.
   removing twice or an unknown file does nothing.
 - **set order swaps the comparer; sort re-orders the same item objects**: Changing the order alone moves nothing;
   sorting then re-orders the existing items.
+- **overlapping sorts: the latest request decides the order; replacing the list drops a pending sort**: Two sorts
+  started back to back end in the order the second asked for, and `SortAsync` reports false (not applied) when the
+  list is replaced by another folder before it finishes.
 - **a file that arrives while sorting is kept, at its sorted place**: A file added between taking the snapshot and
   applying the sorted order isn't lost (the old browser code dropped it from the grid).
 - **a file removed while sorting stays removed**: Applying a sorted order made before a removal doesn't bring the file
@@ -651,6 +662,9 @@ deliveries that would go to the UI thread are collected and run by the test).
 - **a cached thumbnail that no longer matches its file is decoded again**: When the file check fails, the cell is
   queued instead of shown from the cache.
 - **loaded or already queued items aren't queued twice**: Asking twice queues once, and a loaded cell isn't queued.
+- **Prioritize puts the listed waiting cells in front, in order; the rest keep their place behind**: After eight
+  cells are requested one at a time (so the last is served first), `Prioritize` of cells 2, 3, 4 makes them decode in
+  that order before the rest, which keep their newest-first order; repeats, loaded cells and an empty queue are fine.
 - **newest requests are served first; a range is decoded top to bottom**: A visible range is decoded first cell first,
   and later requests jump ahead of earlier ones.
 - **requests for cells scrolled away are dropped without decoding and can be requested again**: Scrolling on before
@@ -892,6 +906,10 @@ How the app starts from the command line (`StartupArgs.Plan`).
 - **shortcuts: Pictures, Desktop, Documents, Downloads, starred, for the folders that exist**: Missing folders are left
   out.
 - **a starred label marks a shortcut, not a drive**.
+- **tree chain: a folder in a shortcut is reached through the shortcut, not its drive**: `FolderTreeRoots.TreeChain`;
+  the shortcut itself matches in any case, with a trailing separator.
+- **tree chain: outside every shortcut it goes through the drive; the closest shortcut wins**: `Pictures2` isn't
+  inside `Pictures`, a shortcut's parent uses the drive, nested shortcuts pick the inner one, bad paths give nothing.
 - **drives slot in letter order, before any network shares, as each one answers**: Drives answering in any order
   end up in letter order, and shares opened meanwhile stay last.
 - **drive checks: new letters are checked, vanished ones removed, checks in progress left alone**.

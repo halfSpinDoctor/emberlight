@@ -30,6 +30,32 @@ public static class FolderTreeRoots
     }
 
     /// <summary>
+    /// The tree entries to walk down to reach <paramref name="path"/>: a starred shortcut and then each folder below
+    /// it when the path is a shortcut's folder or inside one (the closest shortcut wins), otherwise the drive or share
+    /// and each folder below it (<see cref="PathUtil.AncestorChain"/>). So Pictures shows as "★ Pictures" rather than
+    /// C:\Users\name\Pictures under the C: drive. Empty for an invalid path.
+    /// </summary>
+    /// <param name="shortcutPaths">The folders of the shortcuts in the tree.</param>
+    /// <returns>The chain, and whether it starts at a shortcut rather than a drive or share.</returns>
+    public static (IReadOnlyList<string> Chain, bool StartsAtShortcut) TreeChain(string path, IEnumerable<string> shortcutPaths)
+    {
+        var full = PathUtil.AncestorChain(path);
+        string? best = null;
+        int bestIndex = -1;
+        foreach (string shortcut in shortcutPaths)
+        {
+            int at = -1;
+            for (int i = 0; i < full.Count; i++)
+                if (PathUtil.SamePath(full[i], shortcut)) { at = i; break; }
+            if (at > bestIndex) { best = shortcut; bestIndex = at; }
+        }
+        if (best == null) return (full, false);
+        var chain = new List<string> { best };
+        chain.AddRange(full.Skip(bestIndex + 1));
+        return (chain, true);
+    }
+
+    /// <summary>
     /// How often the tree looks for drives that appeared or went away (a network drive reconnecting with a VPN, a USB
     /// stick). Listing the letters is cheap; only new or not-yet-ready letters get the slower readiness check.
     /// </summary>
