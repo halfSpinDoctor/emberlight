@@ -15,7 +15,7 @@ internal sealed class SlidePreloadCache
     /// <summary>How many slides ahead/behind to preload - shared by the browser's anticipatory preload and the
     /// slideshow's own, so the browser warms up exactly what the slideshow will want once started. Widened from
     /// Windows' 2/1 default (<see cref="SlidePreload.Candidates{T}"/>'s own default) once preloading was
-    /// confirmed to help on this (slower, 2018 Intel) Mac.</summary>
+    /// confirmed to help on the original (slower, 2018) dev Mac.</summary>
     public const int Ahead = 4, Behind = 1;
 
     /// <summary>Candidates (Ahead+Behind) plus the slide on screen - the minimum capacity to hold every slide
