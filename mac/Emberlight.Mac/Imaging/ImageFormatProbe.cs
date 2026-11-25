@@ -17,8 +17,9 @@ internal static class ImageFormatProbe
 {
     public static void RegisterSupportedExtensions(ImageFileTypes types)
     {
-        foreach (string uti in CGImageSource.TypeIdentifiers)
+        foreach (string? uti in CGImageSource.TypeIdentifiers ?? [])
         {
+            if (uti == null) continue;
             using var type = UTType.CreateFromIdentifier(uti);
             if (!string.IsNullOrEmpty(type?.PreferredFilenameExtension)) types.Register(type.PreferredFilenameExtension);
         }

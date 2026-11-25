@@ -304,7 +304,7 @@ internal static class PreferencesWindow
             Bordered = false,
             Editable = false,
             DrawsBackground = false,
-            Font = NSFont.SystemFontOfSize(12),
+            Font = NSFont.SystemFontOfSize(12)!,
             LineBreakMode = NSLineBreakMode.ByWordWrapping,
         };
 
@@ -381,7 +381,7 @@ internal static class PreferencesWindow
                 Bordered = false,
                 Editable = false,
                 DrawsBackground = false,
-                Font = NSFont.BoldSystemFontOfSize(12),
+                Font = NSFont.BoldSystemFontOfSize(12)!,
             };
             _view.AddSubview(label);
             _y += 22;

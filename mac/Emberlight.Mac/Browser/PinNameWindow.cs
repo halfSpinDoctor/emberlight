@@ -29,7 +29,7 @@ internal static class PinNameWindow
             Bordered = false,
             Editable = false,
             DrawsBackground = false,
-            Font = NSFont.SystemFontOfSize(11),
+            Font = NSFont.SystemFontOfSize(11)!,
             TextColor = NSColor.SecondaryLabel,
             LineBreakMode = NSLineBreakMode.TruncatingMiddle,
         };
@@ -39,7 +39,7 @@ internal static class PinNameWindow
             Bordered = false,
             Editable = false,
             DrawsBackground = false,
-            Font = NSFont.SystemFontOfSize(11),
+            Font = NSFont.SystemFontOfSize(11)!,
             TextColor = NSColor.SecondaryLabel,
             LineBreakMode = NSLineBreakMode.ByWordWrapping,
         };

@@ -15,7 +15,7 @@ internal sealed class ThumbnailCollectionItem : NSCollectionViewItem
         Editable = false,
         DrawsBackground = false,
         Alignment = NSTextAlignment.Center,
-        Font = NSFont.SystemFontOfSize(11),
+        Font = NSFont.SystemFontOfSize(11)!,
         LineBreakMode = NSLineBreakMode.TruncatingMiddle,
     };
 

@@ -333,7 +333,7 @@ internal sealed class FolderTreeController
         private readonly FolderTreeController _owner;
         public Delegate(FolderTreeController owner) => _owner = owner;
 
-        public override NSView GetView(NSOutlineView outlineView, NSTableColumn tableColumn, NSObject item)
+        public override NSView GetView(NSOutlineView outlineView, NSTableColumn? tableColumn, NSObject item)
         {
             const string identifier = "FolderCell";
             var node = (FolderNode)item;
@@ -347,7 +347,7 @@ internal sealed class FolderTreeController
                     Editable = false,
                     DrawsBackground = false,
                     LineBreakMode = NSLineBreakMode.TruncatingTail,
-                    Font = NSFont.SystemFontOfSize(12),
+                    Font = NSFont.SystemFontOfSize(12)!,
                 };
             }
             field.StringValue = node.Label;

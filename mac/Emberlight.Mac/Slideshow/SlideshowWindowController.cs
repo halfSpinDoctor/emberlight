@@ -136,20 +136,20 @@ internal sealed class SlideshowWindowController : NSWindowController
         _infoPanel = new OverlayPanel(
             anchor: OverlayPanel.Anchor.TopLeft, maxWidth: 720, padding: 10, margin: 14,
             background: NSColor.FromRgba((byte)0, (byte)0, (byte)0, (byte)0xB3), cornerRadius: 6,
-            alignment: NSTextAlignment.Left, primaryFont: NSFont.SystemFontOfSize(14), primaryColor: NSColor.White,
+            alignment: NSTextAlignment.Left, primaryFont: NSFont.SystemFontOfSize(14)!, primaryColor: NSColor.White,
             secondaryFont: NSFont.SystemFontOfSize(12), secondaryColor: NSColor.FromRgba((byte)0xDD, (byte)0xDD, (byte)0xDD, (byte)0xFF));
         _helpPanel = new OverlayPanel(
             anchor: OverlayPanel.Anchor.Center, maxWidth: 2000, padding: 18, margin: 0,
             background: NSColor.FromRgba((byte)0x10, (byte)0x10, (byte)0x10, (byte)0xE6), cornerRadius: 8,
-            alignment: NSTextAlignment.Left, primaryFont: NSFont.UserFixedPitchFontOfSize(13), primaryColor: NSColor.White);
+            alignment: NSTextAlignment.Left, primaryFont: NSFont.UserFixedPitchFontOfSize(13)!, primaryColor: NSColor.White);
         _messagePanel = new OverlayPanel(
             anchor: OverlayPanel.Anchor.Center, maxWidth: 800, padding: 0, margin: 0,
             background: null, cornerRadius: 0,
-            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(22), primaryColor: NSColor.FromRgba((byte)0xBB, (byte)0xBB, (byte)0xBB, (byte)0xFF));
+            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(22)!, primaryColor: NSColor.FromRgba((byte)0xBB, (byte)0xBB, (byte)0xBB, (byte)0xFF));
         _toastPanel = new OverlayPanel(
             anchor: OverlayPanel.Anchor.BottomCenter, maxWidth: 600, padding: 14, margin: 48,
             background: NSColor.FromRgba((byte)0, (byte)0, (byte)0, (byte)0xCC), cornerRadius: 8,
-            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(18), primaryColor: NSColor.White);
+            alignment: NSTextAlignment.Center, primaryFont: NSFont.SystemFontOfSize(18)!, primaryColor: NSColor.White);
         window.ContentView!.AddSubview(_infoPanel);
         window.ContentView!.AddSubview(_messagePanel);
         window.ContentView!.AddSubview(_toastPanel);

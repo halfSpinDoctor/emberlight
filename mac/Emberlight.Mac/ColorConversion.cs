@@ -19,7 +19,7 @@ internal static class ColorConversion
 
     public static uint ToArgb(NSColor color)
     {
-        var rgb = color.UsingColorSpace(NSColorSpace.DeviceRGB) ?? color;
+        var rgb = color.UsingColorSpace(NSColorSpace.DeviceRGBColorSpace) ?? color;
         byte Byte(nfloat f) => (byte)Math.Round(Math.Clamp((double)f, 0, 1) * 255);
         return ColorText.Join(Byte(rgb.AlphaComponent), Byte(rgb.RedComponent), Byte(rgb.GreenComponent), Byte(rgb.BlueComponent));
     }

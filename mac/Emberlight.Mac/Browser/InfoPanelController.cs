@@ -24,7 +24,7 @@ internal sealed class InfoPanelController
             Bordered = false,
             Editable = false,
             DrawsBackground = false,
-            Font = NSFont.BoldSystemFontOfSize(12),
+            Font = NSFont.BoldSystemFontOfSize(12)!,
             LineBreakMode = NSLineBreakMode.TruncatingTail,
             AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.MinYMargin,
         };
@@ -35,7 +35,7 @@ internal sealed class InfoPanelController
             Editable = false,
             Selectable = true,
             DrawsBackground = false,
-            Font = NSFont.SystemFontOfSize(11),
+            Font = NSFont.SystemFontOfSize(11)!,
             // Wrap to the scroll view's width rather than growing sideways; only grow vertically.
             HorizontallyResizable = false,
             VerticallyResizable = true,

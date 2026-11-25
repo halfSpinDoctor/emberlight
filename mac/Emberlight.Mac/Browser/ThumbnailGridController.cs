@@ -164,7 +164,11 @@ internal sealed class ThumbnailGridController
         private readonly ThumbnailGridController _owner;
         public DataSource(ThumbnailGridController owner) => _owner = owner;
 
+        // The SDK's replacement, GetNumberOfItems, is not virtual, so overriding the obsolete (same selector) one is the
+        // only way to supply the count.
+#pragma warning disable CS0672
         public override nint GetNumberofItems(NSCollectionView collectionView, nint section) => _owner.Items.Count;
+#pragma warning restore CS0672
 
         public override NSCollectionViewItem GetItem(NSCollectionView collectionView, NSIndexPath indexPath)
         {

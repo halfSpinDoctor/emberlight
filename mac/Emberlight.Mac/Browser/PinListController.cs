@@ -158,7 +158,7 @@ internal sealed class PinListController
                     Editable = false,
                     DrawsBackground = false,
                     LineBreakMode = NSLineBreakMode.TruncatingTail,
-                    Font = NSFont.SystemFontOfSize(12),
+                    Font = NSFont.SystemFontOfSize(12)!,
                     AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
                 };
                 // A template image (the default for an SF Symbol) is tinted automatically for the row's own
