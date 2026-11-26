@@ -30,7 +30,7 @@ internal sealed class StatusBarController
 
     public StatusBarController(CGRect barFrame, AppSettings settings)
     {
-        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 85, slideshowWidth = 80, groupGap = 10;
+        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 85, slideshowWidth = 94, groupGap = 10;
 
         double sliderX = barFrame.Width - Margin - sliderWidth;
         double sizeLabelX = sliderX - Gap - sizeLabelWidth;
