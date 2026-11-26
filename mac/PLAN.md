@@ -5,7 +5,7 @@ Windows version (folder tree on the left, thumbnail grid, info panel on the righ
 look and Mac conventions. Not publicly distributed.
 
 ## Ground rules (decided with the user, 2026-10-16)
-- **Branch:** all Mac work lives on the `mac` branch, which is never pushed to GitHub; it stays local. `main` is merged into `mac` from time to time so new Windows
+- **Branch:** all Mac work lives on the `mac` branch, which is pushed to GitHub only as a backup copy: it is never merged into `main` and never released from. `main` is merged into `mac` from time to time so new Windows
   features and Core fixes come across.
 - **Everything Mac-specific stays under `mac/`.** No Mac-specific code in `src/Emberlight.Core`. Generic Core
   changes are fine (e.g. a parameter instead of a hard-coded Windows word), as long as Windows behaviour is
