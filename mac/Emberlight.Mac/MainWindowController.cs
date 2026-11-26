@@ -128,6 +128,7 @@ internal sealed class MainWindowController : NSWindowController
         _watcher = new FolderWatcher(_scanner.ShouldShowFile);
 
         WindowFrameAutosaveName = AutosaveName;
+        ApplyColumnWidths();
 
         _tree.OnFolderSelected(path => _ = NavigateAsync(path));
         _tree.OnTogglePin(TogglePin);
@@ -831,6 +832,30 @@ internal sealed class MainWindowController : NSWindowController
         if (_currentFolder != null) _settings.LastFolderPath = _currentFolder;
         if (_pinScrollView?.Superview is { } treeColumn) _settings.FolderTreeWidth = treeColumn.Frame.Width;
         if (_settings.InfoPanelVisible && _infoPanel.View.Frame.Width > 0) _settings.InfoPanelWidth = _infoPanel.View.Frame.Width;
+    }
+
+    private ColumnSplitDelegate? _splitDelegate;
+
+    /// <summary>Restoring the autosaved window frame (just above) resizes the split view after BuildContent laid it
+    /// out, and NSSplitView spreads that change over every column proportionally - so the tree column no longer had
+    /// FolderTreeWidth when the window appeared. Re-apply the saved widths now, and from then on let only the grid
+    /// absorb window resizes (as Windows' star-sized grid column does).</summary>
+    private void ApplyColumnWidths()
+    {
+        if (_infoPanel.View.Superview is not NSSplitView split) return;
+        _splitDelegate = new ColumnSplitDelegate(_infoPanel.View, _pinScrollView?.Superview);
+        split.Delegate = _splitDelegate;
+        split.SetPositionOfDivider((nfloat)_settings.FolderTreeWidth, 0);
+        if (_settings.InfoPanelVisible)
+            split.SetPositionOfDivider((nfloat)(split.Frame.Width - _settings.InfoPanelWidth - split.DividerThickness), 1);
+    }
+
+    private sealed class ColumnSplitDelegate : NSSplitViewDelegate
+    {
+        private readonly NSView _info;
+        private readonly NSView? _tree;
+        public ColumnSplitDelegate(NSView info, NSView? tree) { _info = info; _tree = tree; }
+        public override bool ShouldAdjustSize(NSSplitView splitView, NSView view) => view != _info && view != _tree;
     }
 
     /// <summary>Called by AppDelegate.WillTerminate just before it saves - without this, LastFolderPath/
