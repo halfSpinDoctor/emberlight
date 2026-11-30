@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Emberlight.Mac;
 
@@ -64,13 +65,11 @@ public sealed class MacSettings
             BeatReleaseConfidence = Math.Min(0.05, BeatLockConfidence);
     }
 
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
-
     public static MacSettings Load(string path)
     {
         try
         {
-            if (File.Exists(path) && JsonSerializer.Deserialize<MacSettings>(File.ReadAllText(path), Options) is { } s)
+            if (File.Exists(path) && JsonSerializer.Deserialize(File.ReadAllText(path), MacSettingsJsonContext.Default.MacSettings) is { } s)
             {
                 s.Sanitize();
                 return s;
@@ -90,7 +89,7 @@ public sealed class MacSettings
             string? dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Options));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, MacSettingsJsonContext.Default.MacSettings));
             File.Move(tmp, path, overwrite: true);
             return true;
         }
@@ -99,4 +98,12 @@ public sealed class MacSettings
             return false;
         }
     }
+}
+
+/// <summary>Source-generated JSON for <see cref="MacSettings"/> (no reflection, so no trimming warnings). The output is
+/// the same indented JSON as before.</summary>
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(MacSettings))]
+internal sealed partial class MacSettingsJsonContext : JsonSerializerContext
+{
 }
