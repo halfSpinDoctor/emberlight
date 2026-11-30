@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Emberlight.Mac\MacSettings.cs" Link="MacSettings.cs" />
     <ProjectReference Include="..\..\src\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>
 

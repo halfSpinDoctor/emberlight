@@ -225,6 +225,20 @@ internal static class PreferencesWindow
         var fullScreen = layout.Checkbox("Full screen (otherwise in a window)");
         fullScreen.State = settings.SlideshowDefaultFullScreen ? NSCellStateValue.On : NSCellStateValue.Off;
 
+        var mac = AppDelegate.MacSettings;
+        var ownSpace = layout.Checkbox("Full screen in its own desktop Space (like other Mac apps)", indent: true);
+        ownSpace.State = mac.SlideshowInOwnSpace ? NSCellStateValue.On : NSCellStateValue.Off;
+        var stackingPopup = layout.LabeledPopUp("Stacking:", new[]
+        {
+            "Above everything (even always-on-top windows)",
+            "Normal (always-on-top windows stay above)",
+        }, indent: true);
+        stackingPopup.SelectItem((nint)(int)mac.SlideshowStacking);
+        // In its own Space macOS manages the stacking, so the choice only applies to the plain full-screen window.
+        void SyncStacking() => stackingPopup.Enabled = ownSpace.State != NSCellStateValue.On;
+        ownSpace.Activated += (_, _) => SyncStacking();
+        SyncStacking();
+
         var autoAdvance = layout.CheckboxWithTrailingField("Advance automatically every", "seconds", out NSTextField seconds);
         autoAdvance.State = settings.SlideshowAutoAdvance ? NSCellStateValue.On : NSCellStateValue.Off;
         seconds.StringValue = PreferencesInput.FormatSeconds(settings.SlideshowAutoAdvanceSeconds, System.Globalization.CultureInfo.CurrentCulture);
@@ -269,6 +283,9 @@ internal static class PreferencesWindow
             return (null, () =>
             {
                 s.SlideshowDefaultFullScreen = fullScreen.State == NSCellStateValue.On;
+                mac.SlideshowInOwnSpace = ownSpace.State == NSCellStateValue.On;
+                mac.SlideshowStacking = (SlideshowStacking)(int)stackingPopup.IndexOfSelectedItem;
+                mac.Sanitize();
                 s.SlideshowAutoAdvance = autoAdvance.State == NSCellStateValue.On;
                 s.SlideshowAutoAdvanceSeconds = parsedSeconds;
                 s.SlideshowLoop = loop.State == NSCellStateValue.On;
@@ -420,6 +437,26 @@ internal static class PreferencesWindow
             _view.AddSubview(browse);
             _y += RowHeight;
             return field;
+        }
+
+        /// <summary>A popup with a caption to its left, on its own row.</summary>
+        public NSPopUpButton LabeledPopUp(string label, IReadOnlyList<string> items, bool indent = false)
+        {
+            double x = Margin + (indent ? IndentWidth : 0);
+            const double labelWidth = 62, gap = 6;
+            var caption = new NSTextField(new CGRect(x + 4, _y + 2, labelWidth, 18))
+            {
+                StringValue = label,
+                Bordered = false,
+                Editable = false,
+                DrawsBackground = false,
+            };
+            var popup = new NSPopUpButton(new CGRect(x + labelWidth + gap, _y, _width - x - labelWidth - gap - Margin, 22), false);
+            popup.AddItems(items.ToArray());
+            _view.AddSubview(caption);
+            _view.AddSubview(popup);
+            _y += RowHeight + 2;
+            return popup;
         }
 
         public NSPopUpButton PopUpWithCheckbox(IReadOnlyList<string> items, string checkboxTitle, out NSButton checkbox)

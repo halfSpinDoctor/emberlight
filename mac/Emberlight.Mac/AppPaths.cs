@@ -9,4 +9,8 @@ internal static class AppPaths
     public static string SettingsPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "Emberlight", "settings.json");
+
+    public static string MacSettingsPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Library", "Application Support", "Emberlight", "mac-settings.json");
 }

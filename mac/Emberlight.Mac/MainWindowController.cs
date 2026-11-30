@@ -815,6 +815,7 @@ internal sealed class MainWindowController : NSWindowController
         CaptureSessionState();
         if (!SettingsStore.Save(_settings, AppPaths.SettingsPath))
             _statusBar.SetStatusText(DisplayText.PreferencesNotSaved(AppPaths.SettingsPath));
+        MacSettings.Save(AppDelegate.MacSettings, AppPaths.MacSettingsPath);
 
         // A changed file-type list or subfolders setting actually changes which files are in the grid - a real
         // rescan, not just a re-sort of what's already there (matches Windows' OnPreferences).

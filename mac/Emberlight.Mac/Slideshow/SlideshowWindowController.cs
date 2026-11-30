@@ -68,6 +68,14 @@ internal sealed class SlideshowWindowController : NSWindowController
     private readonly FolderJumper _jumper;
     private readonly SlidePreloadCache _preloadCache;
     private NSApplicationPresentationOptions _previousPresentationOptions;
+    private bool _ownSpace;
+    private bool _closeAfterExit;
+    private NSObject? _occlusionObserver;
+    /// <summary>True while the window is hidden from view (another Space or app in front). Holds auto-advance
+    /// without touching <see cref="SlideshowState.Paused"/>, so a slideshow the user had already paused stays
+    /// paused when they come back, and a running one resumes.</summary>
+    private bool _awayHold;
+    private bool _presentationOptionsSet;
     private NSTimer? _timer;
     private NSTimer? _toastTimer;
     private int _displayVersion;
@@ -95,7 +103,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// rather than starting fresh, so a slide the browser already warmed up doesn't get decoded twice.</param>
     public SlideshowWindowController(AppSettings settings, IReadOnlyList<string> files, int startIndex, bool random,
         DirectoryScanner scanner, SortOrder sortOrder, bool includeSubfolders, string? startFolder, SlidePreloadCache preloadCache)
-        : this(settings, CreateWindow(), scanner, sortOrder, includeSubfolders, startFolder, preloadCache)
+        : this(settings, CreateWindow(AppDelegate.MacSettings), scanner, sortOrder, includeSubfolders, startFolder, preloadCache)
     {
         _state.Load(files, startIndex, random);
     }
@@ -163,10 +171,27 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     public void Show()
     {
-        _previousPresentationOptions = NSApplication.SharedApplication.PresentationOptions;
-        NSApplication.SharedApplication.PresentationOptions =
-            NSApplicationPresentationOptions.HideDock | NSApplicationPresentationOptions.HideMenuBar;
-        _window.MakeKeyAndOrderFront(null);
+        _ownSpace = AppDelegate.MacSettings.SlideshowInOwnSpace;
+        _occlusionObserver = NSNotificationCenter.DefaultCenter.AddObserver(
+            new NSString("NSWindowDidChangeOcclusionStateNotification"), _ => OnOcclusionChanged(), _window);
+        if (_ownSpace)
+        {
+            // Standard macOS full screen: the system hides the menu bar and Dock itself and gives the window its
+            // own Space. Leaving full screen (green button, Ctrl+Cmd+F) keeps the slideshow running in a normal
+            // window that can be taken back into full screen; Esc/Q quit (CloseSlideshow).
+            _window.DidExitFullScreen += (_, _) => OnExitedFullScreen();
+            _window.DidEnterFullScreen += (_, _) => _window.TitleVisibility = NSWindowTitleVisibility.Hidden;
+            _window.MakeKeyAndOrderFront(null);
+            _window.ToggleFullScreen(null);
+        }
+        else
+        {
+            _previousPresentationOptions = NSApplication.SharedApplication.PresentationOptions;
+            _presentationOptionsSet = true;
+            NSApplication.SharedApplication.PresentationOptions =
+                NSApplicationPresentationOptions.HideDock | NSApplicationPresentationOptions.HideMenuBar;
+            _window.MakeKeyAndOrderFront(null);
+        }
         _ = DisplayCurrentAsync();
     }
 
@@ -293,7 +318,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _timer?.Invalidate();
         _timer = null;
-        if (!_state.IsTimerActive) return;
+        if (!_state.IsTimerActive || _awayHold) return;
         // SlideshowGifsFinish: a short auto-advance time shouldn't keep restarting an animated GIF from its first
         // frame - wait for at least one full play-through instead, matching Windows' RestartTimer.
         TimeSpan? playThrough = _settings.SlideshowGifsFinish ? _current?.Info.Animation?.Duration : null;
@@ -303,7 +328,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     private void OnTimerTick(NSTimer timer)
     {
         _timer = null;
-        if (!_state.IsTimerActive) return;
+        if (!_state.IsTimerActive || _awayHold) return;
         if (!_state.ContinueAutoAdvance())
         {
             UpdateInfo();   // reached the end: the timer is off now
@@ -469,25 +494,61 @@ internal sealed class SlideshowWindowController : NSWindowController
         _imageView.SwapBitmap(full.Bitmap);
     }
 
-    private void CloseSlideshow() => _window.Close();
+    private void CloseSlideshow()
+    {
+        // Leave the Space first (the exit handler then closes the window) so the desktop slides back cleanly.
+        if (_ownSpace && (_window.StyleMask & NSWindowStyle.FullScreenWindow) != 0)
+        {
+            _closeAfterExit = true;
+            _window.ToggleFullScreen(null);
+        }
+        else _window.Close();
+    }
+
+    private void OnExitedFullScreen()
+    {
+        if (_closed) return;
+        if (_closeAfterExit) { _window.Close(); return; }
+        // Back to an ordinary window: AppKit restores the old full-screen-sized frame, so shrink it to something
+        // usable and bring the title back.
+        _window.TitleVisibility = NSWindowTitleVisibility.Visible;
+        var screen = (_window.Screen ?? NSScreen.MainScreen)?.VisibleFrame ?? new CGRect(0, 0, 1024, 768);
+        double w = screen.Width * 0.7, h = screen.Height * 0.7;
+        _window.SetFrame(new CGRect(screen.X + (screen.Width - w) / 2, screen.Y + (screen.Height - h) / 2, w, h), true);
+    }
+
+    /// <summary>Auto-advance holds while the slideshow's window can't be seen (another Space or app in front) and
+    /// picks up again when it can; <see cref="RestartTimer"/> does nothing for a slideshow the user paused.</summary>
+    private void OnOcclusionChanged()
+    {
+        if (_closed) return;
+        bool visible = (_window.OcclusionState & NSWindowOcclusionState.Visible) != 0;
+        if (visible != _awayHold) return;
+        _awayHold = !visible;
+        if (_awayHold) { _timer?.Invalidate(); _timer = null; }
+        else RestartTimer();
+    }
 
     private void OnWillClose()
     {
         _closed = true;
+        if (_occlusionObserver != null) NSNotificationCenter.DefaultCenter.RemoveObserver(_occlusionObserver);
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
         StopGif();
-        NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;
+        if (_presentationOptionsSet) NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;
         Closed?.Invoke();
     }
 
-    private static FullScreenWindow CreateWindow()
+    private static FullScreenWindow CreateWindow(MacSettings mac)
     {
         var frame = NSScreen.MainScreen?.Frame ?? new CGRect(0, 0, 1024, 768);
-        return new FullScreenWindow(frame)
+        return new FullScreenWindow(frame, mac.SlideshowInOwnSpace)
         {
             BackgroundColor = NSColor.Black,
-            Level = NSWindowLevel.ScreenSaver,
+            // In its own Space the window stays at the normal level; otherwise the user's stacking choice applies.
+            Level = !mac.SlideshowInOwnSpace && mac.SlideshowStacking == SlideshowStacking.AboveEverything
+                ? NSWindowLevel.ScreenSaver : NSWindowLevel.Normal,
         };
     }
 }

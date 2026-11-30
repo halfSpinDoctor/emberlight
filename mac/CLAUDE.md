@@ -48,3 +48,14 @@ The net8-era `PublishTrimmed=true` + `LinkMode=None` pair was dropped for net10 
     cd mac && dotnet run --project Emberlight.Mac -p:ValidateXcodeVersion=false
     dotnet run --project tests/Emberlight.Tests          # Core tests (net10.0)
     cd mac && dotnet run --project Emberlight.Mac.Tests  # Mac-only pure logic, once any exists (net10.0)
+
+## Mac-only settings
+`MacSettings` (`Emberlight.Mac/MacSettings.cs`, saved as `mac-settings.json` beside `settings.json`, linked into
+`Emberlight.Mac.Tests`) holds settings that exist only on macOS, so Core's `AppSettings` stays untouched. Added
+2026-11-30: slideshow stacking (above everything, the old screen-saver level, or normal, so other apps' always-on-top
+windows such as Picture in Picture stay visible) and "full screen in its own desktop Space" (native `ToggleFullScreen`
+on a titled, resizable window with a hidden title bar; leaving full screen via the green button or Ctrl+Cmd+F leaves the
+slideshow running in a normal window, Esc/Q quit). Auto-advance holds while the window is occluded (another Space or
+app in front) and resumes on return, without touching the user's own pause (`_awayHold` in the controller). Both are in
+Preferences > Slideshow. Built and unit tested, **not yet run by hand** - try the Space mode (Esc, Ctrl+Cmd+F, swipe
+away) before relying on it.

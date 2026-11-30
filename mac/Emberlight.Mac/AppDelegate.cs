@@ -6,6 +6,9 @@ namespace Emberlight.Mac;
 public sealed class AppDelegate : NSApplicationDelegate
 {
     private AppSettings _settings = new();
+
+    /// <summary>The Mac-only settings (<see cref="MacSettings"/>); shared by the preferences window and slideshow.</summary>
+    internal static MacSettings MacSettings { get; private set; } = new();
     private MainWindowController? _mainWindow;
 
     /// <summary>Files/folders from "Open With" or a double-click, if <see cref="OpenUrls"/> fires before
@@ -20,6 +23,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         NSWindow.AllowsAutomaticWindowTabbing = false;
 
         _settings = SettingsStore.Load(AppPaths.SettingsPath);
+        MacSettings = MacSettings.Load(AppPaths.MacSettingsPath);
 
         _mainWindow = new MainWindowController(_settings);
 
@@ -36,6 +40,7 @@ public sealed class AppDelegate : NSApplicationDelegate
     {
         _mainWindow?.PrepareForQuit();
         SettingsStore.Save(_settings, AppPaths.SettingsPath);
+        MacSettings.Save(MacSettings, AppPaths.MacSettingsPath);
     }
 
     /// <summary>"Open With", a double-click, or dragging files onto the Dock icon - the Mac equivalent of Windows'
