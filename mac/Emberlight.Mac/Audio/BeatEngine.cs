@@ -47,6 +47,8 @@ internal sealed class BeatEngine : IDisposable
 
     public BeatSnapshot Snapshot() => _analyzer.Snapshot();
 
+    public BeatDiagnostics Diagnostics() => _analyzer.Diagnostics();
+
     public void Dispose()
     {
         _tap.Dispose();

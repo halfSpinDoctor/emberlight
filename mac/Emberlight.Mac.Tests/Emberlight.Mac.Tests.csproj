@@ -17,6 +17,7 @@
     <Compile Include="..\Emberlight.Mac\Audio\OnsetEnvelope.cs" Link="Audio\OnsetEnvelope.cs" />
     <Compile Include="..\Emberlight.Mac\Audio\BeatTracker.cs" Link="Audio\BeatTracker.cs" />
     <Compile Include="..\Emberlight.Mac\Audio\BeatAnalyzer.cs" Link="Audio\BeatAnalyzer.cs" />
+    <Compile Include="..\Emberlight.Mac\Audio\BeatDiagnostics.cs" Link="Audio\BeatDiagnostics.cs" />
     <ProjectReference Include="..\..\src\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>
 

@@ -127,6 +127,100 @@ internal static class BeatTests
         });
         T.Run("non power of two is rejected", () => T.Throws<ArgumentException>(() => new Fft(100)));
 
+        T.Group("Visualiser maths");
+        T.Run("frequency axis is logarithmic from 20 Hz to 20 kHz", () =>
+        {
+            T.Eq(0.0, VizMath.FreqToFraction(20));
+            T.Eq(1.0, VizMath.FreqToFraction(20000));
+            T.True(Math.Abs(VizMath.FreqToFraction(Math.Sqrt(20 * 20000.0)) - 0.5) < 1e-9, "the geometric mean sits in the middle");
+            T.Eq(0.0, VizMath.FreqToFraction(1));
+            T.Eq(1.0, VizMath.FreqToFraction(96000));
+        });
+        T.Run("tempo, dB and time axes", () =>
+        {
+            T.Eq(0.0, VizMath.BpmToFraction(60, 60, 190));
+            T.Eq(1.0, VizMath.BpmToFraction(190, 60, 190));
+            T.True(Math.Abs(VizMath.BpmToFraction(125, 60, 190) - 0.5) < 1e-9);
+            T.True(Math.Abs(VizMath.MagnitudeDb(0.1f) - -20) < 0.01, "0.1 is -20 dB");
+            T.Eq(-100.0, VizMath.MagnitudeDb(0));
+            T.Eq(0.0, VizMath.DbToFraction(-100));
+            T.Eq(1.0, VizMath.DbToFraction(0));
+            T.True(Math.Abs(VizMath.TimeToFraction(10, 10) - 5.5 / 6.0) < 1e-9, "newest frame is where the past ends");
+            T.Eq(0.0, VizMath.TimeToFraction(4.5, 10));
+        });
+        T.Run("NiceMax picks a steady 1-2-5 ceiling", () =>
+        {
+            T.Eq(0.5, VizMath.NiceMax(0.3));
+            T.Eq(1.0, VizMath.NiceMax(1.0));
+            T.Eq(2.0, VizMath.NiceMax(1.01));
+            T.Eq(5.0, VizMath.NiceMax(4.2));
+            T.Eq(10.0, VizMath.NiceMax(7));
+            T.Eq(1.0, VizMath.NiceMax(0));
+        });
+        T.Run("the tempo graph's axis grows at once and shrinks only when the scores fall well below it", () =>
+        {
+            T.Eq(1.0, VizMath.AutoScaleMax(0, 0.9));
+            T.Eq(0.5, VizMath.AutoScaleMax(0, 0.4));
+            T.Eq(0.1, VizMath.AutoScaleMax(0, 0.08));
+            T.Eq(0.05, VizMath.AutoScaleMax(0, 0));
+            T.Eq(1.0, VizMath.AutoScaleMax(0.5, 0.6), "a score past the top raises it immediately");
+            T.Eq(1.0, VizMath.AutoScaleMax(1.0, 0.45), "a drop to 45% of the top keeps the scale (no flicker)");
+            T.Eq(0.5, VizMath.AutoScaleMax(1.0, 0.35), "below 40% of the top it shrinks");
+            T.Eq(0.5, VizMath.AutoScaleMax(0.5, 0.47), "a score with its 5% headroom still under the top keeps it");
+            T.Eq(1.0, VizMath.AutoScaleMax(0.5, 0.49), "0.49 plus headroom no longer fits under 0.5");
+            T.Eq(1.0, VizMath.AutoScaleMax(1.0, 0.49), "and it then stays up until the scores fall below 40% of the top");
+        });
+        T.Run("grid beats are listed with the ones that advance a slide flagged", () =>
+        {
+            var beats = VizMath.GridBeats(0.3, 0.5, 0, 2, 0, 2.1).ToList();
+            T.SeqEq(new[] { 0.3, 0.8, 1.3, 1.8 }, beats.Select(b => Math.Round(b.Time, 6)));
+            T.SeqEq(new[] { true, false, true, false }, beats.Select(b => b.Advances));
+            T.SeqEq(new[] { false, true, false, true }, VizMath.GridBeats(0.3, 0.5, 1, 2, 0, 2.1).Select(b => b.Advances));
+            T.SeqEq(new[] { true, true, true, true }, VizMath.GridBeats(0.3, 0.5, 0, 1, 0, 2.1).Select(b => b.Advances));
+            T.Eq(0, VizMath.GridBeats(0.3, 0, 0, 1, 0, 2).Count());
+        });
+
+        T.Group("Beat detection: diagnostics");
+        T.Run("the spectrum of a kick has its energy at low frequencies", () =>
+        {
+            var (a, _) = Run(KickTrack(100, 0.42), new BeatOptions());
+            var d = a.Diagnostics();
+            T.Eq(OnsetEnvelope.FrameSize / 2 + 1, d.Magnitudes.Length);
+            int peak = Array.IndexOf(d.Magnitudes, d.Magnitudes.Max());
+            T.True(peak * (double)d.SampleRate / d.FrameSize < 200, $"peak at bin {peak}");
+            T.Eq(OnsetEnvelope.EdgesHz.Length - 1, d.BandFlux.Length);
+            T.Eq(d.BandFlux.Length, d.BandLevels.Length);
+        });
+        T.Run("a locked track reports its tempo curve, grid, thresholds and a scrolling envelope", () =>
+        {
+            var (a, _) = Run(KickTrack(100, 24), new BeatOptions(120, 15, 0, 0.12, 0.06));
+            var d = a.Diagnostics();
+            var s = a.Snapshot();
+            T.True(d.Locked && d.HasGrid, "locked with a grid");
+            T.True(d.CurveBpm.Length > 100 && d.CurveBpm.Length == d.CurveScore.Length && d.CurveScore.Length == d.CurveWeighted.Length, "curve arrays");
+            T.True(Math.Abs(d.Candidates[0].Bpm - 100) < 3, $"top candidate {d.Candidates[0].Bpm}");
+            T.True(Math.Abs(d.GridPeriod - 0.6) < 0.02, $"grid period {d.GridPeriod}");
+            T.Eq(s.Confidence, d.Confidence);
+            T.Eq(0.12, d.LockConfidence);
+            T.Eq(0.06, d.ReleaseConfidence);
+            T.Eq(1, d.GridM);
+            T.True(d.Envelope.Length > 400 && d.Envelope.Length <= 600, $"envelope frames {d.Envelope.Length}");
+            T.True(d.NewestTime > 23.5, $"newest {d.NewestTime}");
+            T.True(d.WindowMax > BeatTracker.ActivityFloor && !d.Silent);
+        });
+        T.Run("a halved tempo reports a grid that advances on every second beat", () =>
+        {
+            var (a, _) = Run(KickTrack(140, 24), new BeatOptions(120, 15));
+            T.Eq(2, a.Diagnostics().GridM);
+        });
+        T.Run("silence is reported as silent with no grid", () =>
+        {
+            var (a, _) = Run(Silence(8), new BeatOptions());
+            var d = a.Diagnostics();
+            T.True(!d.Locked && !d.HasGrid);
+            T.Eq(0, d.Candidates.Count);
+        });
+
         T.Group("Beat detection: lock hysteresis");
         T.Run("locks at the lock value, holds down to the release value, releases below it", () =>
         {

@@ -20,7 +20,7 @@ rules.
   brings it up again themselves.
 
 ## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
-Slides change to the music playing on the Mac. Unit tested (25 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
+Slides change to the music playing on the Mac. Unit tested (34 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
 music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
 - **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
@@ -49,6 +49,16 @@ music** (the user listens on wired speakers, mostly electronic music with the be
 - **Debug lines** (BPM, halving, lock, confidence, onsets, input level) are appended to the slideshow info overlay (`I`) by
   `BeatDebugText`. A level of about -99 dB means silence - usually the permission was denied (macOS then delivers
   silence instead of failing).
+- **Debug visualiser** (`N` in the slideshow, needs beat sync on; `Slideshow/BeatVisualizerWindow.cs`): a borderless,
+  non-key `NSPanel` added as a child of the slideshow window (so it stays above it, at its level and in its Space), draggable
+  by its background, redrawn at 30 Hz from `BeatAnalyzer.Diagnostics()` (a locked snapshot: latest FFT magnitudes, band
+  levels/flux, the last 5.5 s of the onset curve, the tempo score curve, candidates, grid, thresholds). Three graphs:
+  spectrum (log frequency, dB, band boundaries and per-band flux), onset strength (activity-floor and 30%-of-peak silence
+  thresholds, beat grid with the advancing beats in green, 0.5 s of predicted beats), tempo score (y axis auto-scales to the best
+  score, `VizMath.AutoScaleMax`; lock/release
+  confidence lines, halving limit, candidates, tracked tempo). The axis maths is `VizMath` (tested); the drawing is
+  CoreGraphics in code and was checked by rendering to a PNG from synthetic audio, not yet seen in a live slideshow
+  (child window over a full-screen/own-Space slideshow is untested).
 - **Settings** (`MacSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
   `BeatFallbackSeconds` 0.5, `BeatLeadMs` 0 (positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the

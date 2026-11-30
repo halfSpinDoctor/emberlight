@@ -13,7 +13,8 @@ internal sealed class OnsetEnvelope
     public const int FrameSize = 1024;
     public const int Hop = 512;
     private const double Gamma = 1000;      // log(1 + Gamma * magnitude)
-    private static readonly double[] EdgesHz = { 30, 120, 300, 800, 2000, 5000, 12000 };
+    /// <summary>The band edges in Hz: band b covers EdgesHz[b] to EdgesHz[b + 1].</summary>
+    public static readonly double[] EdgesHz = { 30, 120, 300, 800, 2000, 5000, 12000 };
 
     private readonly int _sampleRate;
     private readonly Fft _fft = new(FrameSize);
@@ -21,6 +22,8 @@ internal sealed class OnsetEnvelope
     private readonly float[] _re = new float[FrameSize], _im = new float[FrameSize];
     private readonly int[] _lo, _hi;
     private readonly float[] _prev;
+    private readonly float[] _magnitudes = new float[FrameSize / 2 + 1];
+    private readonly float[] _bandFlux;
     private readonly List<float> _pending = new();
     private long _consumed;
     private int _pos;
@@ -36,7 +39,7 @@ internal sealed class OnsetEnvelope
         _sampleRate = sampleRate;
         for (int i = 0; i < FrameSize; i++) _window[i] = (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (FrameSize - 1)));
         int bands = EdgesHz.Length - 1;
-        _lo = new int[bands]; _hi = new int[bands]; _prev = new float[bands];
+        _lo = new int[bands]; _hi = new int[bands]; _prev = new float[bands]; _bandFlux = new float[bands];
         double binHz = (double)sampleRate / FrameSize;
         for (int b = 0; b < bands; b++)
         {
@@ -46,6 +49,15 @@ internal sealed class OnsetEnvelope
     }
 
     public double HopSeconds => (double)Hop / _sampleRate;
+    public int SampleRate => _sampleRate;
+
+    /// <summary>Copy of the latest frame's magnitude spectrum, bins 0 to FrameSize/2, each divided by FrameSize (the
+    /// units the band levels are computed in). For the debug visualiser.</summary>
+    public float[] CopyMagnitudes() => (float[])_magnitudes.Clone();
+    /// <summary>The latest frame's log level for each band.</summary>
+    public float[] CopyBandLevels() => (float[])_prev.Clone();
+    /// <summary>How much each band's level grew in the latest frame (what adds up to the onset strength).</summary>
+    public float[] CopyBandFlux() => (float[])_bandFlux.Clone();
 
     public void Process(ReadOnlySpan<float> mono)
     {
@@ -68,13 +80,18 @@ internal sealed class OnsetEnvelope
         for (int i = 0; i < FrameSize; i++) { _re[i] = _pending[_pos + i] * _window[i]; _im[i] = 0; }
         _fft.Transform(_re, _im);
 
+        for (int bin = 0; bin <= FrameSize / 2; bin++)
+            _magnitudes[bin] = MathF.Sqrt(_re[bin] * _re[bin] + _im[bin] * _im[bin]) / FrameSize;
+
         float flux = 0;
         for (int b = 0; b < _lo.Length; b++)
         {
             double sum = 0;
-            for (int bin = _lo[b]; bin <= _hi[b]; bin++) sum += Math.Sqrt(_re[bin] * _re[bin] + _im[bin] * _im[bin]);
-            float level = (float)Math.Log(1 + Gamma * sum / FrameSize);
-            if (_frames > 0 && level > _prev[b]) flux += level - _prev[b];
+            for (int bin = _lo[b]; bin <= _hi[b]; bin++) sum += _magnitudes[bin];
+            float level = (float)Math.Log(1 + Gamma * sum);
+            float grew = _frames > 0 && level > _prev[b] ? level - _prev[b] : 0;
+            _bandFlux[b] = grew;
+            flux += grew;
             _prev[b] = level;
         }
         _frames++;

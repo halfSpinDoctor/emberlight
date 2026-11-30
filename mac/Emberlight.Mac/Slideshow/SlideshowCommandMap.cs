@@ -26,11 +26,16 @@ internal static class SlideshowCommandMap
     /// <summary>B (no modifiers): switch between the timer and beat-synced advance. Not a Core
     /// <see cref="SlideshowCommand"/> - beat sync is Mac-only - so the controller checks this before <see cref="Map"/>.
     /// (It was going to be 9, but 1-9 are the auto-advance seconds.)</summary>
-    public static bool IsBeatToggle(NSEvent evt)
+    public static bool IsBeatToggle(NSEvent evt) => IsPlainKey(evt, "b");
+
+    /// <summary>N (no modifiers): show or hide the beat debug visualiser (next to B, which turns beat sync on).</summary>
+    public static bool IsVisualizerToggle(NSEvent evt) => IsPlainKey(evt, "n");
+
+    private static bool IsPlainKey(NSEvent evt, string letter)
     {
-        var mods = evt.ModifierFlags;
         const NSEventModifierMask blocked = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.AlternateKeyMask;
-        return (mods & blocked) == 0 && evt.CharactersIgnoringModifiers is "b" or "B";
+        return (evt.ModifierFlags & blocked) == 0
+            && string.Equals(evt.CharactersIgnoringModifiers, letter, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <param name="canPan"><see cref="Emberlight.Core.ImageViewport.CanPan"/> for the slide on screen - a numpad

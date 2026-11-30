@@ -27,7 +27,10 @@ internal sealed class BeatTracker
     public const double MinBpm = 60, MaxBpm = 190;
     private const double MinSeconds = 4;            // history needed before the first estimate
     private const double UpdateSeconds = 0.5;
-    private const double ActivityFloor = 0.5;       // window peak below this is silence or near enough
+    /// <summary>A window whose loudest onset is below this counts as silence.</summary>
+    public const float ActivityFloor = 0.5f;
+    /// <summary>Silence also means the last 2.5 s peaked below this fraction of the window's peak.</summary>
+    public const float SilenceFraction = 0.3f;
     private const double LagStep = 0.25;            // frames
     private const double PriorBpm = 120, PriorSigmaOctaves = 0.8;
     private const double GridPull = 0.35;
@@ -63,6 +66,34 @@ internal sealed class BeatTracker
     public double PhaseConfidence { get; private set; }
     public IReadOnlyList<TempoCandidate> Candidates { get; private set; } = Array.Empty<TempoCandidate>();
 
+    // ---- for the debug visualiser ----
+    /// <summary>The tempo score curve from the latest update: BPM, score, and score times the 120 BPM preference.</summary>
+    public double[] CurveBpm { get; private set; } = Array.Empty<double>();
+    public double[] CurveScore { get; private set; } = Array.Empty<double>();
+    public double[] CurveWeighted { get; private set; } = Array.Empty<double>();
+    /// <summary>Loudest onset strength in the whole window, and in its last 2.5 s (what the silence test compares).</summary>
+    public float WindowMax { get; private set; }
+    public float RecentMax { get; private set; }
+    public bool Silent => _silent;
+    public bool HasGrid => _hasGrid;
+    public double GridAnchor => _anchor;
+    public double GridPeriod => Bpm > 0 ? 60 / Bpm : 0;
+    public long FireOffset => _fireOffset;
+    /// <summary>1 when every beat advances a slide, 2 when every second one does (tempo above the halving limit).</summary>
+    public int GridM => _gridM;
+    public double HopSeconds => _hop;
+    /// <summary>Centre time of the newest envelope frame.</summary>
+    public double NewestTime => _lastTime;
+
+    /// <summary>The last <paramref name="frames"/> onset-strength values, oldest first.</summary>
+    public float[] RecentEnvelope(int frames)
+    {
+        int n = Math.Min(frames, _env.Count);
+        var copy = new float[n];
+        _env.CopyTo(_env.Count - n, copy, 0, n);
+        return copy;
+    }
+
     public bool Halved => Bpm > _options.HalveAboveBpm;
     public double EffectiveBpm => Halved ? Bpm / 2 : Bpm;
     public bool Locked => _hasTempo && _hasGrid && !_silent && _confident;
@@ -96,7 +127,8 @@ internal sealed class BeatTracker
             if (i >= n - recentFrames) recentMax = Math.Max(recentMax, _env[i]);
         }
         mean /= n;
-        _silent = windowMax < ActivityFloor || recentMax < 0.3 * windowMax;
+        WindowMax = windowMax; RecentMax = recentMax;
+        _silent = windowMax < ActivityFloor || recentMax < SilenceFraction * windowMax;
 
         var x = new double[n];
         double r0 = 0;
@@ -137,15 +169,18 @@ internal sealed class BeatTracker
         }
 
         int steps = (int)((maxLag - minLag) / LagStep) + 1;
-        var lags = new double[steps]; var scores = new double[steps]; var weighted = new double[steps];
+        var lags = new double[steps]; var scores = new double[steps]; var weighted = new double[steps]; var bpms = new double[steps];
         for (int i = 0; i < steps; i++)
         {
             lags[i] = minLag + i * LagStep;
             double bpm = 60 / (lags[i] * _hop);
+            bpms[i] = bpm;
             scores[i] = Score(lags[i]);
             double octaves = Math.Log2(bpm / PriorBpm) / PriorSigmaOctaves;
             weighted[i] = scores[i] * Math.Exp(-0.5 * octaves * octaves);
         }
+
+        CurveBpm = bpms; CurveScore = scores; CurveWeighted = weighted;
 
         var peaks = new List<int>();
         for (int i = 1; i < steps - 1; i++)

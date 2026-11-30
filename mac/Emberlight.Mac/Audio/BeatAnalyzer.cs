@@ -78,6 +78,26 @@ internal sealed class BeatAnalyzer
         if (_tracker.Tick(endTime) is { } advance) _due.Add(advance);
     }
 
+    /// <summary>A consistent copy of everything the debug visualiser draws (about 6 s of onset curve, the latest
+    /// spectrum, the tempo curve and the beat grid).</summary>
+    public BeatDiagnostics Diagnostics()
+    {
+        lock (_lock)
+        {
+            int frames = (int)Math.Ceiling(VizMath.PastSeconds / _tracker.HopSeconds) + 1;
+            bool fresh = Clock() - _lastBlockTicks < StaleAudioMillis;
+            return new BeatDiagnostics(
+                _envelope.SampleRate, OnsetEnvelope.FrameSize, _envelope.CopyMagnitudes(), OnsetEnvelope.EdgesHz,
+                _envelope.CopyBandLevels(), _envelope.CopyBandFlux(),
+                _tracker.HopSeconds, _tracker.RecentEnvelope(frames), _tracker.NewestTime,
+                BeatTracker.ActivityFloor, BeatTracker.SilenceFraction, _tracker.WindowMax, _tracker.RecentMax, _tracker.Silent,
+                _tracker.HasGrid, _tracker.GridAnchor, _tracker.GridPeriod, _tracker.FireOffset, _tracker.GridM,
+                _tracker.CurveBpm, _tracker.CurveScore, _tracker.CurveWeighted, _tracker.Candidates,
+                _tracker.Bpm, _options.HalveAboveBpm, _tracker.Confidence, _tracker.PhaseConfidence,
+                _options.LockConfidence, _options.ReleaseConfidence, fresh && _tracker.Locked, _options.LeadSeconds, _levelDb);
+        }
+    }
+
     public BeatSnapshot Snapshot()
     {
         lock (_lock)

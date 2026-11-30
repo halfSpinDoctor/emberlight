@@ -52,7 +52,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     };
 
     private const string BeatHelp =
-        "Beat sync: B = change slides to the music playing on this Mac (B again, or a timer key, turns it off)";
+        "Beat sync: B = change slides to the music playing on this Mac (B again, or a timer key, turns it off)\n" +
+        "           N = show or hide the beat debug graphs (while beat sync is on)";
 
     private const string MouseHelp =
         "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
@@ -169,6 +170,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         window.HandleKeyDown = evt =>
         {
             if (SlideshowCommandMap.IsBeatToggle(evt)) ToggleBeatMode();
+            else if (SlideshowCommandMap.IsVisualizerToggle(evt)) ToggleVisualizer();
             else Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
         };
         window.WillClose += (_, _) => OnWillClose();
@@ -397,6 +399,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     private void StopBeatMode(bool restoreInterval)
     {
         if (_beat == null) return;
+        CloseVisualizer();
         _beat.Dispose();
         _beat = null;
         _beatInfoTimer?.Invalidate();
@@ -404,6 +407,25 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeBeat);
         RestartTimer();
         UpdateInfo();
+    }
+
+    private BeatVisualizerWindow? _visualizer;
+
+    /// <summary>N: a floating window of graphs over the slideshow (spectrum, onset strength, tempo scores and the
+    /// thresholds), for tuning. Needs beat sync on, since that is what produces the data.</summary>
+    private void ToggleVisualizer()
+    {
+        if (_visualizer != null) { CloseVisualizer(); return; }
+        if (_beat == null) { ShowToast("Turn beat sync on first (B)"); return; }
+        var beat = _beat;
+        _visualizer = new BeatVisualizerWindow(_window, () => beat.Diagnostics());
+        _visualizer.Start();
+    }
+
+    private void CloseVisualizer()
+    {
+        _visualizer?.Stop();
+        _visualizer = null;
     }
 
     /// <summary>A beat advance is due (on the main thread). Ignored while paused, away, or past the end.</summary>
@@ -631,6 +653,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_occlusionObserver != null) NSNotificationCenter.DefaultCenter.RemoveObserver(_occlusionObserver);
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
+        CloseVisualizer();
         _beat?.Dispose();
         _beat = null;
         _beatInfoTimer?.Invalidate();
