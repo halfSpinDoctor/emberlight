@@ -26,9 +26,23 @@ public sealed class MacSettings
     /// with the usual swipe/Mission Control behaviour.</summary>
     public bool SlideshowInOwnSpace { get; set; }
 
+    /// <summary>Beat-synced slideshow (B key): a detected tempo above this is halved, so slides change on every
+    /// second beat instead of every one (a slide per beat at 140 BPM is frantic).</summary>
+    public double BeatHalveAboveBpm { get; set; } = 120;
+
+    /// <summary>Beat-synced slideshow: how many seconds of music the tempo estimate averages over.</summary>
+    public double BeatWindowSeconds { get; set; } = 15;
+
+    /// <summary>Beat-synced slideshow: while no beat is being tracked (silence, speech, not enough music heard
+    /// yet), slides advance on this timer instead.</summary>
+    public double BeatFallbackSeconds { get; set; } = 0.5;
+
     public void Sanitize()
     {
         if (!Enum.IsDefined(SlideshowStacking)) SlideshowStacking = SlideshowStacking.AboveEverything;
+        if (!(BeatHalveAboveBpm is >= 60 and <= 300)) BeatHalveAboveBpm = 120;
+        if (!(BeatWindowSeconds is >= 5 and <= 30)) BeatWindowSeconds = 15;
+        if (!(BeatFallbackSeconds is >= 0.1 and <= 30)) BeatFallbackSeconds = 0.5;
     }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };

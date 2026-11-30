@@ -263,6 +263,16 @@ internal static class PreferencesWindow
         gifsFinish.State = settings.SlideshowGifsFinish ? NSCellStateValue.On : NSCellStateValue.Off;
         layout.Gap(8);
 
+        layout.GroupHeader("Beat sync (press B in a slideshow)");
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var halveBox = layout.NumberRow("Halve tempos above:", "BPM", out _);
+        halveBox.StringValue = mac.BeatHalveAboveBpm.ToString("0.##", culture);
+        var windowBox = layout.NumberRow("Average the tempo over:", "seconds", out _);
+        windowBox.StringValue = mac.BeatWindowSeconds.ToString("0.##", culture);
+        var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
+        fallbackBox.StringValue = mac.BeatFallbackSeconds.ToString("0.##", culture);
+        layout.Gap(8);
+
         var backgroundBox = layout.ColorRow("Background colour:", out NSColorWell backgroundWell);
         backgroundBox.StringValue = settings.SlideshowBackgroundColor;
         SyncWellFromText(backgroundWell, backgroundBox.StringValue);
@@ -279,9 +289,18 @@ internal static class PreferencesWindow
                 return (PreferencesInput.SecondsError, () => { });
             if (!PreferencesInput.ColorsValid(backgroundBox.StringValue, transparentBox.StringValue))
                 return (PreferencesInput.ColorError, () => { });
+            if (!TryBeatNumber(halveBox.StringValue, 60, 300, out double halveAbove))
+                return ("The beat sync tempo limit must be a number from 60 to 300 BPM.", () => { });
+            if (!TryBeatNumber(windowBox.StringValue, 5, 30, out double beatWindow))
+                return ("The beat sync averaging time must be from 5 to 30 seconds.", () => { });
+            if (!TryBeatNumber(fallbackBox.StringValue, 0.1, 30, out double beatFallback))
+                return ("The beat sync fallback time must be from 0.1 to 30 seconds.", () => { });
 
             return (null, () =>
             {
+                mac.BeatHalveAboveBpm = halveAbove;
+                mac.BeatWindowSeconds = beatWindow;
+                mac.BeatFallbackSeconds = beatFallback;
                 s.SlideshowDefaultFullScreen = fullScreen.State == NSCellStateValue.On;
                 mac.SlideshowInOwnSpace = ownSpace.State == NSCellStateValue.On;
                 mac.SlideshowStacking = (SlideshowStacking)(int)stackingPopup.IndexOfSelectedItem;
@@ -303,6 +322,10 @@ internal static class PreferencesWindow
         };
         return layout.Finish();
     }
+
+    private static bool TryBeatNumber(string? text, double min, double max, out double value)
+        => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out value)
+           && value >= min && value <= max;
 
     private static void SyncWellFromText(NSColorWell well, string text)
     {
@@ -492,6 +515,26 @@ internal static class PreferencesWindow
             _view.AddSubview(suffixLabel);
             _y += RowHeight;
             return checkbox;
+        }
+
+        /// <summary>A label, a narrow number field and a unit ("Halve tempos above  [120]  BPM").</summary>
+        public NSTextField NumberRow(string labelText, string unit, out NSTextField unitLabel)
+        {
+            const double labelWidth = 230;
+            var label = new NSTextField(new CGRect(Margin, _y, labelWidth, RowHeight))
+            {
+                StringValue = labelText, Bordered = false, Editable = false, DrawsBackground = false,
+            };
+            var field = new NSTextField(new CGRect(Margin + labelWidth + 4, _y + 1, 60, 22)) { Alignment = NSTextAlignment.Right };
+            unitLabel = new NSTextField(new CGRect(Margin + labelWidth + 4 + 68, _y, 80, RowHeight))
+            {
+                StringValue = unit, Bordered = false, Editable = false, DrawsBackground = false,
+            };
+            _view.AddSubview(label);
+            _view.AddSubview(field);
+            _view.AddSubview(unitLabel);
+            _y += RowHeight;
+            return field;
         }
 
         public NSTextField ColorRow(string labelText, out NSColorWell well)

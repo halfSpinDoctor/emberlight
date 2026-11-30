@@ -24,6 +24,8 @@
 	<string>Emberlight is a Windows and macOS port of Phoenix Slides by Dominic Yu (CC BY-NC-SA 2.0)</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Emberlight listens to the music playing on your Mac to change slides to the beat (press B during a slideshow).</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>CFBundleDocumentTypes</key>

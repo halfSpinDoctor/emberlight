@@ -19,6 +19,28 @@ rules.
   version. Do not propose or start them as a "what's next" suggestion - only pick this phase up if the user
   brings it up again themselves.
 
+## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
+Slides change to the music playing on the Mac. Built and unit tested (17 Mac tests), **not yet run by hand**: the Core
+Audio tap, the "Audio Recording" permission prompt and how detection feels on real music are untested.
+- **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
+  it merges back into `mac`, never `main`. Core is untouched.
+- **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
+  CoreAudio + `objc_msgSend` for `CATapDescription` - the .NET bindings don't cover it; needs `AllowUnsafeBlocks`),
+  `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetDetector` (low-band spectral flux),
+  `TempoEstimator` (pairwise interval votes folded into 90-180 BPM, over a 5-30 s window), `BeatAnalyzer` (gate: an onset
+  advances when 75% of the effective beat period has passed; tempo above the limit is halved). Those four are linked
+  into `Emberlight.Mac.Tests` (`BeatTests`).
+- **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
+  because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
+  seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer
+  key (1-9, 0, `!`, `@`) leaves beat mode; B again restores the previous interval.
+- **Debug lines** (BPM, halving, lock, confidence, onsets, input level) are appended to the slideshow info overlay (`I`) by
+  `BeatDebugText`. A level of about -99 dB means silence - usually the permission was denied (macOS then delivers
+  silence instead of failing).
+- **Settings** (`MacSettings`, Preferences > Slideshow): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
+  `BeatFallbackSeconds` 0.5. Deliberately left out: "advance every N beats".
+- Info.plist has `NSAudioCaptureUsageDescription`. A rebuilt ad-hoc-signed app may be asked for the permission again.
+
 ## Toolchain: `net10.0-macos`, minimum macOS 15 - changed 2026-11-25
 At the user's request the Mac app moved from `net8.0-macos` (macOS 10.15+, kept for macOS 12 support on the old
 2018 Mac mini) to **`net10.0-macos` with `SupportedOSPlatformVersion` 15.0**, matching the laptop it is built on

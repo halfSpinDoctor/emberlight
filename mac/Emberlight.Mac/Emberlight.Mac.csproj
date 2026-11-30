@@ -18,6 +18,8 @@
          (Xcode 27); with Xcode 26.3 the static registrar fails (MT0179) in Release. The dynamic registrar
          generates that glue at runtime instead. -->
     <Registrar>dynamic</Registrar>
+    <!-- Beat detection's Core Audio tap (Audio/SystemAudioTap.cs) uses function pointers and raw buffers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

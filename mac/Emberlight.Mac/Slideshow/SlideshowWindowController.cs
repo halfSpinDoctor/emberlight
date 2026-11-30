@@ -51,6 +51,9 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
 
+    private const string BeatHelp =
+        "Beat sync: B = change slides to the music playing on this Mac (B again, or a timer key, turns it off)";
+
     private const string MouseHelp =
         "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
         "       Ctrl+wheel or pinch = zoom, drag or wheel = pan when zoomed";
@@ -125,7 +128,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _state = new SlideshowState { Loop = settings.SlideshowLoop, RerandomizeOnLoop = settings.RerandomizeOnLoop };
         if (settings.SlideshowAutoAdvance) _state.SetAutoAdvance(settings.SlideshowAutoAdvanceSeconds);
         _overlay = new SlideshowOverlay(settings);
-        _helpText = SlideshowHelp.Build(HelpKeys, MouseHelp, trashName: "Trash");
+        _helpText = SlideshowHelp.Build(HelpKeys, BeatHelp + "\n" + MouseHelp, trashName: "Trash");
         _jumper = new FolderJumper(startFolder, scanner, sortOrder, includeSubfolders);
         _preloadCache = preloadCache;
 
@@ -163,7 +166,11 @@ internal sealed class SlideshowWindowController : NSWindowController
         window.ContentView!.AddSubview(_toastPanel);
         window.ContentView!.AddSubview(_helpPanel);
 
-        window.HandleKeyDown = evt => Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
+        window.HandleKeyDown = evt =>
+        {
+            if (SlideshowCommandMap.IsBeatToggle(evt)) ToggleBeatMode();
+            else Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
+        };
         window.WillClose += (_, _) => OnWillClose();
 
         _state.CurrentChanged += () => _ = DisplayCurrentAsync();
@@ -214,6 +221,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.Quit: CloseSlideshow(); break;
             case SlideshowCommand.ToggleRandom: ToggleRandom(); break;
             case SlideshowCommand.StartAutoAdvance:
+                StopBeatMode(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
                 RestartTimer();
                 UpdateInfo();
@@ -329,6 +337,14 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _timer = null;
         if (!_state.IsTimerActive || _awayHold) return;
+        // Beat sync: while a beat is being tracked the music drives the slides, so the timer (which is then only the
+        // fallback, running at BeatFallbackSeconds) just waits another round.
+        if (_beat != null && _beat.Snapshot().Locked) { RestartTimer(); return; }
+        AutoAdvanceStep();
+    }
+
+    private void AutoAdvanceStep()
+    {
         if (!_state.ContinueAutoAdvance())
         {
             UpdateInfo();   // reached the end: the timer is off now
@@ -337,8 +353,84 @@ internal sealed class SlideshowWindowController : NSWindowController
         Navigate(() => _state.Jump(1));
     }
 
+    // ============================================================================================
+    // Beat sync (B): slides change to the music playing on the Mac. Mac-only, so it lives here and not in Core.
+    // The Core timer state stays "active" with the fallback interval as its seconds - that keeps Space-to-pause,
+    // stopping at the end and the info line working unchanged, and makes the NSTimer the no-beat fallback.
+    // ============================================================================================
+
+    private BeatEngine? _beat;
+    private NSTimer? _beatInfoTimer;
+    private double _intervalBeforeBeat;
+
+    private void ToggleBeatMode()
+    {
+        if (_beat != null)
+        {
+            StopBeatMode(restoreInterval: true);
+            ShowToast("Beat sync off");
+            return;
+        }
+        if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
+
+        var mac = AppDelegate.MacSettings;
+        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds), out string? error);
+        if (engine == null)
+        {
+            ShowToast("Beat sync unavailable: " + error, 6);
+            return;
+        }
+        _beat = engine;
+        _beat.AdvanceDue += () => BeginInvokeOnMainThread(OnBeat);
+        _intervalBeforeBeat = _state.AutoAdvanceSeconds;
+        _state.SetAutoAdvance(mac.BeatFallbackSeconds);
+        // The debug lines in the info overlay (I) change many times a second.
+        _beatInfoTimer = NSTimer.CreateScheduledTimer(0.25, true, _ => { if (_overlay.ShowsInfo) UpdateInfo(); });
+        ShowToast("Beat sync on (I shows the details)");
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <param name="restoreInterval">Go back to the interval that was running before beat sync (B again). False when a
+    /// timer key is replacing it anyway.</param>
+    private void StopBeatMode(bool restoreInterval)
+    {
+        if (_beat == null) return;
+        _beat.Dispose();
+        _beat = null;
+        _beatInfoTimer?.Invalidate();
+        _beatInfoTimer = null;
+        if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeBeat);
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <summary>A beat advance is due (on the main thread). Ignored while paused, away, or past the end.</summary>
+    private void OnBeat()
+    {
+        if (_closed || _beat == null || _awayHold || !_state.IsTimerActive || _state.IsPastEnd) return;
+        AutoAdvanceStep();
+    }
+
+    /// <summary>The beat lines appended to the info overlay while beat sync is on. More variables are added here as
+    /// the tuning needs them.</summary>
+    private string BeatDebugText()
+    {
+        if (_beat == null) return "";
+        var s = _beat.Snapshot();
+        var mac = AppDelegate.MacSettings;
+        string tempo = s.RawBpm <= 0
+            ? "listening..."
+            : s.Halved
+                ? $"{s.EffectiveBpm:0.#} BPM (halved from {s.RawBpm:0.#}, limit {mac.BeatHalveAboveBpm:0.#})"
+                : $"{s.EffectiveBpm:0.#} BPM";
+        string state = s.Locked ? "locked" : $"no beat: timer {mac.BeatFallbackSeconds:0.##}s";
+        return $"\nbeat: {tempo}   {state}\nconfidence {s.Confidence:0.00}   onsets {s.Onsets}   level {s.LevelDb:0} dB";
+    }
+
     private void SetAutoAdvance(double seconds)
     {
+        StopBeatMode(restoreInterval: false);
         _state.SetAutoAdvance(seconds);
         RestartTimer();
         UpdateInfo();
@@ -376,7 +468,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (!_overlay.ShowsInfo) { _infoPanel.Hidden = true; return; }
 
         string info = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info,
-            _imageView.Viewport.Scale, _imageView.Orientation);
+            _imageView.Viewport.Scale, _imageView.Orientation) + BeatDebugText();
         _infoPanel.Show(info, ExifOverlayText(), _window.ContentView!.Bounds);
     }
 
@@ -535,6 +627,9 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_occlusionObserver != null) NSNotificationCenter.DefaultCenter.RemoveObserver(_occlusionObserver);
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
+        _beat?.Dispose();
+        _beat = null;
+        _beatInfoTimer?.Invalidate();
         StopGif();
         if (_presentationOptionsSet) NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;
         Closed?.Invoke();

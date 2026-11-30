@@ -29,6 +29,23 @@ internal static class MacSettingsTests
                 File.WriteAllText(path, "{ \"SlideshowStacking\": 42 }");
                 T.Eq(SlideshowStacking.AboveEverything, MacSettings.Load(path).SlideshowStacking);
             });
+            T.Run("beat settings default, round trip, and clamp out-of-range values", () =>
+            {
+                var d = new MacSettings();
+                T.Eq(120.0, d.BeatHalveAboveBpm);
+                T.Eq(15.0, d.BeatWindowSeconds);
+                T.Eq(0.5, d.BeatFallbackSeconds);
+                T.True(MacSettings.Save(new MacSettings { BeatHalveAboveBpm = 140, BeatWindowSeconds = 20, BeatFallbackSeconds = 1 }, path));
+                var r = MacSettings.Load(path);
+                T.Eq(140.0, r.BeatHalveAboveBpm);
+                T.Eq(20.0, r.BeatWindowSeconds);
+                T.Eq(1.0, r.BeatFallbackSeconds);
+                File.WriteAllText(path, "{ \"BeatHalveAboveBpm\": 5, \"BeatWindowSeconds\": 999, \"BeatFallbackSeconds\": 0 }");
+                var bad = MacSettings.Load(path);
+                T.Eq(120.0, bad.BeatHalveAboveBpm);
+                T.Eq(15.0, bad.BeatWindowSeconds);
+                T.Eq(0.5, bad.BeatFallbackSeconds);
+            });
             T.Run("corrupt file gives defaults", () =>
             {
                 File.WriteAllText(path, "not json");

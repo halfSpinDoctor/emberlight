@@ -23,6 +23,16 @@ internal static class SlideshowCommandMap
     private const ushort KeyPad0 = 82, KeyPad1 = 83, KeyPad2 = 84, KeyPad3 = 85, KeyPad4 = 86,
         KeyPad5 = 87, KeyPad6 = 88, KeyPad7 = 89, KeyPad8 = 91, KeyPad9 = 92;
 
+    /// <summary>B (no modifiers): switch between the timer and beat-synced advance. Not a Core
+    /// <see cref="SlideshowCommand"/> - beat sync is Mac-only - so the controller checks this before <see cref="Map"/>.
+    /// (It was going to be 9, but 1-9 are the auto-advance seconds.)</summary>
+    public static bool IsBeatToggle(NSEvent evt)
+    {
+        var mods = evt.ModifierFlags;
+        const NSEventModifierMask blocked = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.AlternateKeyMask;
+        return (mods & blocked) == 0 && evt.CharactersIgnoringModifiers is "b" or "B";
+    }
+
     /// <param name="canPan"><see cref="Emberlight.Core.ImageViewport.CanPan"/> for the slide on screen - a numpad
     /// digit pans only while zoomed in (matching Windows' SlideshowWindow.MapKey); otherwise it falls through to
     /// the same auto-advance-timer handling as a top-row digit.</param>
