@@ -37,6 +37,10 @@ public sealed class MacSettings
     /// yet), slides advance on this timer instead.</summary>
     public double BeatFallbackSeconds { get; set; } = 0.5;
 
+    /// <summary>Beat-synced slideshow: change slides this many milliseconds before the beat (negative: after it).
+    /// Makes up for the time the next slide takes to appear, and for speakers that delay the sound (Bluetooth).</summary>
+    public double BeatLeadMs { get; set; } = 0;
+
     /// <summary>Beat-synced slideshow: show the beat lines (BPM, lock, confidence, level...) in the info overlay (I).</summary>
     public bool BeatShowDebug { get; set; } = true;
 
@@ -46,6 +50,7 @@ public sealed class MacSettings
         if (!(BeatHalveAboveBpm is >= 60 and <= 300)) BeatHalveAboveBpm = 120;
         if (!(BeatWindowSeconds is >= 5 and <= 30)) BeatWindowSeconds = 15;
         if (!(BeatFallbackSeconds is >= 0.1 and <= 30)) BeatFallbackSeconds = 0.5;
+        if (!(BeatLeadMs is >= -500 and <= 500)) BeatLeadMs = 0;
     }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };

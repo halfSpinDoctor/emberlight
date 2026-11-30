@@ -1,0 +1,238 @@
+namespace Emberlight.Mac;
+
+/// <summary>A tempo the tracker considered, with how well the music repeats at that spacing (0-1).</summary>
+internal readonly record struct TempoCandidate(double Bpm, double Score);
+
+/// <summary>A slide advance: the beat it belongs to and the moment (both in seconds of audio heard) it was released.
+/// <c>FireTime - BeatTime</c> is minus the lead setting (the slide is released early by the lead).</summary>
+internal readonly record struct BeatAdvance(double BeatTime, double FireTime);
+
+/// <summary>
+/// Finds the tempo and the beat phase in an onset-strength curve (<see cref="OnsetEnvelope"/>) and predicts the
+/// beats, so slides change on the beat itself rather than on whichever sound happens to arrive.
+/// <list type="number">
+/// <item><b>Tempo:</b> every 0.5 s, autocorrelate the last 5-30 s of the curve. A tempo's score is how strongly the
+/// music repeats one, two and four beats apart (weights 1, 0.5, 0.25), times a gentle preference for tempos near
+/// 120 BPM. Counting the 2- and 4-beat repeats is what stops a syncopated pattern (hits 3/4 of a beat apart) from
+/// beating the real pulse. A new tempo replaces the current one only after it won three updates in a row.</item>
+/// <item><b>Phase:</b> a comb of the last 16 beats (older ones count less) is slid over the curve; the offset where it
+/// collects the most onset strength is where the beats fall. The beat grid moves toward each new estimate by 35%, so
+/// it doesn't jump.</item>
+/// <item><b>Advance:</b> <see cref="Tick"/> releases an advance when a beat on the grid is due (every second beat when
+/// the tempo is above the halving limit), earlier or later by the lead setting.</item>
+/// </list>
+/// </summary>
+internal sealed class BeatTracker
+{
+    public const double MinBpm = 60, MaxBpm = 190;
+    public const double MinConfidence = 0.2;
+    private const double MinSeconds = 4;            // history needed before the first estimate
+    private const double UpdateSeconds = 0.5;
+    private const double ActivityFloor = 0.5;       // window peak below this is silence or near enough
+    private const double LagStep = 0.25;            // frames
+    private const double PriorBpm = 120, PriorSigmaOctaves = 0.8;
+    private const double GridPull = 0.35;
+
+    private readonly double _hop;
+    private readonly BeatOptions _options;
+    private readonly int _capacity, _updateEvery;
+    private readonly List<float> _env = new();
+    private double _lastTime;
+    private int _frameCount;
+
+    private bool _hasTempo, _silent;
+    private int _disagree;
+
+    private bool _hasGrid;
+    private double _anchor, _lastFired = double.NegativeInfinity;
+    private long _fireOffset;
+    private int _gridM = 1;
+
+    public BeatTracker(double hopSeconds, BeatOptions options)
+    {
+        _hop = hopSeconds;
+        _options = options;
+        _capacity = (int)Math.Ceiling(options.WindowSeconds / hopSeconds);
+        _updateEvery = Math.Max(1, (int)Math.Round(UpdateSeconds / hopSeconds));
+    }
+
+    /// <summary>The tracked tempo in BPM (not octave-folded: what the music repeats at), 0 until there is one.</summary>
+    public double Bpm { get; private set; }
+    /// <summary>0-1: how strongly the music repeats at the tempo (the winning tempo's score, before the 120 BPM preference).</summary>
+    public double Confidence { get; private set; }
+    /// <summary>0-1: how clearly one beat position stands out from the others.</summary>
+    public double PhaseConfidence { get; private set; }
+    public IReadOnlyList<TempoCandidate> Candidates { get; private set; } = Array.Empty<TempoCandidate>();
+
+    public bool Halved => Bpm > _options.HalveAboveBpm;
+    public double EffectiveBpm => Halved ? Bpm / 2 : Bpm;
+    public bool Locked => _hasTempo && _hasGrid && !_silent && Confidence >= MinConfidence;
+
+    public void AddFrame(double centreTime, float value)
+    {
+        _env.Add(value);
+        _lastTime = centreTime;
+        if (_env.Count > _capacity + 256) _env.RemoveRange(0, _env.Count - _capacity);
+        if (++_frameCount % _updateEvery == 0) Update();
+    }
+
+    private void Update()
+    {
+        int n = _env.Count;
+        if (n < (int)(MinSeconds / _hop)) return;
+
+        double mean = 0;
+        float windowMax = 0, recentMax = 0;
+        int recentFrames = (int)(2.5 / _hop);
+        for (int i = 0; i < n; i++)
+        {
+            mean += _env[i];
+            windowMax = Math.Max(windowMax, _env[i]);
+            if (i >= n - recentFrames) recentMax = Math.Max(recentMax, _env[i]);
+        }
+        mean /= n;
+        _silent = windowMax < ActivityFloor || recentMax < 0.3 * windowMax;
+
+        var x = new double[n];
+        double r0 = 0;
+        for (int i = 0; i < n; i++) { x[i] = _env[i] - mean; r0 += x[i] * x[i]; }
+        if (r0 <= 1e-9) { _hasTempo = false; return; }
+
+        int minLag = (int)Math.Floor(60 / MaxBpm / _hop), maxLag = (int)Math.Ceiling(60 / MinBpm / _hop);
+        int maxR = Math.Min(n / 2, maxLag * 4 + 2);
+        if (maxR <= maxLag + 1) return;
+        var r = new double[maxR + 1];
+        double variance = r0 / n;
+        for (int l = 1; l <= maxR; l++)
+        {
+            double s = 0;
+            for (int i = l; i < n; i++) s += x[i] * x[i - l];
+            r[l] = s / (n - l) / variance;
+        }
+
+        double R(double lag)
+        {
+            int i = (int)lag;
+            if (i >= maxR) return r[maxR];
+            double f = lag - i;
+            return r[i] * (1 - f) + r[i + 1] * f;
+        }
+        double Score(double lag)
+        {
+            double sum = 0, weight = 0;
+            for (int k = 1, w4 = 4; k <= 4; k *= 2, w4 /= 2)
+            {
+                double l = k * lag;
+                if (l > maxR - 1) continue;
+                double w = w4 / 4.0;       // 1, 0.5, 0.25 for k = 1, 2, 4
+                sum += w * R(l);
+                weight += w;
+            }
+            return weight > 0 ? sum / weight : 0;
+        }
+
+        int steps = (int)((maxLag - minLag) / LagStep) + 1;
+        var lags = new double[steps]; var scores = new double[steps]; var weighted = new double[steps];
+        for (int i = 0; i < steps; i++)
+        {
+            lags[i] = minLag + i * LagStep;
+            double bpm = 60 / (lags[i] * _hop);
+            scores[i] = Score(lags[i]);
+            double octaves = Math.Log2(bpm / PriorBpm) / PriorSigmaOctaves;
+            weighted[i] = scores[i] * Math.Exp(-0.5 * octaves * octaves);
+        }
+
+        var peaks = new List<int>();
+        for (int i = 1; i < steps - 1; i++)
+            if (weighted[i] > weighted[i - 1] && weighted[i] >= weighted[i + 1]) peaks.Add(i);
+        if (peaks.Count == 0) return;
+        peaks.Sort((a, b) => weighted[b].CompareTo(weighted[a]));
+        var candidates = new List<TempoCandidate>();
+        foreach (int p in peaks)
+        {
+            double bpm = 60 / (lags[p] * _hop);
+            if (candidates.Any(c => Math.Abs(c.Bpm / bpm - 1) < 0.06)) continue;
+            candidates.Add(new TempoCandidate(bpm, scores[p]));
+            if (candidates.Count == 3) break;
+        }
+        Candidates = candidates;
+
+        double best = candidates[0].Bpm;
+        Confidence = candidates[0].Score;
+        bool adopted = false;
+        if (!_hasTempo) { Bpm = best; _hasTempo = true; adopted = true; _disagree = 0; }
+        else if (Math.Abs(best / Bpm - 1) <= 0.03) { Bpm = 0.7 * Bpm + 0.3 * best; _disagree = 0; }
+        else if (++_disagree >= 3) { Bpm = best; adopted = true; _disagree = 0; }
+        if (adopted) _hasGrid = false;
+
+        UpdatePhase(n, adopted);
+    }
+
+    private void UpdatePhase(int n, bool restart)
+    {
+        double pf = 60 / Bpm / _hop;                      // beat period in frames
+        int beats = Math.Min(16, (int)Math.Floor((n - 2) / pf));
+        if (beats < 3) return;
+
+        var smooth = new float[n];
+        for (int i = 0; i < n; i++)
+            smooth[i] = 0.25f * _env[Math.Max(0, i - 1)] + 0.5f * _env[i] + 0.25f * _env[Math.Min(n - 1, i + 1)];
+
+        double bestScore = double.NegativeInfinity, bestPhi = 0, sum = 0;
+        int count = 0;
+        for (double phi = 0; phi < pf; phi += 0.25)
+        {
+            double s = 0, w = 1;
+            for (int k = 0; k < beats; k++, w *= 0.93)
+            {
+                double p = (n - 1) - phi - k * pf;
+                if (p < 1) break;
+                int i = (int)p;
+                double f = p - i;
+                s += w * (smooth[i] * (1 - f) + smooth[Math.Min(n - 1, i + 1)] * f);
+            }
+            sum += s; count++;
+            if (s > bestScore) { bestScore = s; bestPhi = phi; }
+        }
+        PhaseConfidence = bestScore > 0 ? (bestScore - sum / count) / bestScore : 0;
+
+        double newAnchor = _lastTime - bestPhi * _hop;
+        double period = 60 / Bpm;
+        if (!_hasGrid || restart)
+        {
+            _anchor = newAnchor;
+            _fireOffset = 0;
+            _gridM = Halved ? 2 : 1;
+            _lastFired = double.NegativeInfinity;
+            _hasGrid = true;
+            return;
+        }
+        // Move the existing grid toward the new estimate, keeping which beats we advance on.
+        double k2 = Math.Round((newAnchor - _anchor) / period);
+        double projected = _anchor + k2 * period;
+        _anchor = projected + GridPull * (newAnchor - projected);
+        _fireOffset = Mod(_fireOffset - (long)k2, _gridM);
+    }
+
+    /// <summary>Call as audio time advances to <paramref name="now"/> (seconds of audio heard). Returns the advance if
+    /// one is due.</summary>
+    public BeatAdvance? Tick(double now)
+    {
+        if (!Locked) return null;
+        double period = 60 / Bpm;
+        int m = Halved ? 2 : 1;
+        if (m != _gridM) { _gridM = m; _fireOffset = 0; }
+        double step = m * period, lead = _options.LeadSeconds;
+
+        // The next grid beat that is not too close to the last advance and not already long past.
+        double minTime = Math.Max(_lastFired + 0.5 * step, now + lead - 0.1 * period);
+        long j = (long)Math.Ceiling((minTime - _anchor) / period);
+        while (Mod(j - _fireOffset, m) != 0) j++;
+        double t = _anchor + j * period;
+        if (now < t - lead) return null;
+        _lastFired = t;
+        return new BeatAdvance(t, now);
+    }
+
+    private static long Mod(long a, int m) => ((a % m) + m) % m;
+}

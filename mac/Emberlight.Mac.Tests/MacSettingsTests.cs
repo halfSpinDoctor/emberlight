@@ -36,6 +36,11 @@ internal static class MacSettingsTests
                 T.Eq(15.0, d.BeatWindowSeconds);
                 T.Eq(0.5, d.BeatFallbackSeconds);
                 T.True(d.BeatShowDebug);
+                T.Eq(0.0, d.BeatLeadMs);
+                T.True(MacSettings.Save(new MacSettings { BeatLeadMs = -80 }, path));
+                T.Eq(-80.0, MacSettings.Load(path).BeatLeadMs);
+                File.WriteAllText(path, "{ \"BeatLeadMs\": 9000 }");
+                T.Eq(0.0, MacSettings.Load(path).BeatLeadMs);
                 T.True(MacSettings.Save(new MacSettings { BeatHalveAboveBpm = 140, BeatWindowSeconds = 20, BeatFallbackSeconds = 1, BeatShowDebug = false }, path));
                 var r = MacSettings.Load(path);
                 T.True(!r.BeatShowDebug);

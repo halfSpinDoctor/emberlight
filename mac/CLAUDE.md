@@ -20,16 +20,25 @@ rules.
   brings it up again themselves.
 
 ## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
-Slides change to the music playing on the Mac. Built and unit tested (17 Mac tests), **not yet run by hand**: the Core
-Audio tap, the "Audio Recording" permission prompt and how detection feels on real music are untested.
+Slides change to the music playing on the Mac. Unit tested (22 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
+tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
+music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
 - **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
   it merges back into `mac`, never `main`. Core is untouched.
 - **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
   CoreAudio + `objc_msgSend` for `CATapDescription` - the .NET bindings don't cover it; needs `AllowUnsafeBlocks`),
-  `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetDetector` (low-band spectral flux),
-  `TempoEstimator` (pairwise interval votes folded into 90-180 BPM, over a 5-30 s window), `BeatAnalyzer` (gate: an onset
-  advances when 75% of the effective beat period has passed; tempo above the limit is halved). Those four are linked
-  into `Emberlight.Mac.Tests` (`BeatTests`).
+  `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetEnvelope`, `BeatTracker`, `BeatAnalyzer`
+  (linked into `Emberlight.Mac.Tests`, `BeatTests`).
+  - **Onset strength** (`OnsetEnvelope`): 1024-sample Hann frames, hop 512, six bands (30-120 ... 5000-12000 Hz),
+    log-compressed magnitude, summed positive change per band (log spectral flux). One value per ~10.7 ms.
+  - **Tempo** (`BeatTracker.Update`, every 0.5 s over the last 5-30 s): autocorrelation; a tempo scores by how
+    strongly the music repeats 1, 2 and 4 beats apart (weights 1/0.5/0.25) times a mild prior around 120 BPM
+    (sigma 0.8 octave); range 60-190; a new tempo must win 3 updates in a row. The prior is not covered by a test
+    (mutation check: removing it changes nothing in the synthetic tests).
+  - **Phase:** a 16-beat comb slid over the curve; the grid moves 35% toward each new estimate. Slides advance on
+    predicted grid beats (every second one above the halving limit), earlier/later by `BeatLeadMs`.
+  - Rewritten 2026-11-30 (v1 was onset peak-picking + interval histogram: read tempo 20-40 BPM high on syncopated
+    electronic music and advanced on arbitrary hits instead of the beat).
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer
@@ -38,7 +47,7 @@ Audio tap, the "Audio Recording" permission prompt and how detection feels on re
   `BeatDebugText`. A level of about -99 dB means silence - usually the permission was denied (macOS then delivers
   silence instead of failing).
 - **Settings** (`MacSettings`, Preferences > Slideshow): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
-  `BeatFallbackSeconds` 0.5. Deliberately left out: "advance every N beats".
+  `BeatFallbackSeconds` 0.5, `BeatLeadMs` 0 (positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
   merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio
   key, so macOS never asked for permission). After changing Info.plist, delete the `AppManifest.plist` files under

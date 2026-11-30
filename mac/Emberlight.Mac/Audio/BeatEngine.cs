@@ -19,7 +19,7 @@ internal sealed class BeatEngine : IDisposable
     {
         _tap = tap;
         _analyzer = new BeatAnalyzer(tap.SampleRate, options);
-        _analyzer.AdvanceDue += () => AdvanceDue?.Invoke();
+        _analyzer.AdvanceDue += _ => AdvanceDue?.Invoke();
         _tap.SamplesAvailable += block => _blocks.Writer.TryWrite(block);
         _ = Task.Run(async () =>
         {

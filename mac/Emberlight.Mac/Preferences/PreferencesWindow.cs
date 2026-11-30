@@ -271,6 +271,8 @@ internal static class PreferencesWindow
         windowBox.StringValue = mac.BeatWindowSeconds.ToString("0.##", culture);
         var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
         fallbackBox.StringValue = mac.BeatFallbackSeconds.ToString("0.##", culture);
+        var leadBox = layout.NumberRow("Change slides earlier by:", "ms (negative = later)", out _);
+        leadBox.StringValue = mac.BeatLeadMs.ToString("0.##", culture);
         var beatDebug = layout.Checkbox("Show beat details in the info overlay (I)");
         beatDebug.State = mac.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
         layout.Gap(8);
@@ -298,8 +300,12 @@ internal static class PreferencesWindow
             if (!TryBeatNumber(fallbackBox.StringValue, 0.1, 30, out double beatFallback))
                 return ("The beat sync fallback time must be from 0.1 to 30 seconds.", () => { });
 
+            if (!TryBeatNumber(leadBox.StringValue, -500, 500, out double beatLead))
+                return ("The beat sync timing offset must be from -500 to 500 ms.", () => { });
+
             return (null, () =>
             {
+                mac.BeatLeadMs = beatLead;
                 mac.BeatHalveAboveBpm = halveAbove;
                 mac.BeatWindowSeconds = beatWindow;
                 mac.BeatFallbackSeconds = beatFallback;
@@ -529,7 +535,7 @@ internal static class PreferencesWindow
                 StringValue = labelText, Bordered = false, Editable = false, DrawsBackground = false,
             };
             var field = new NSTextField(new CGRect(Margin + labelWidth + 4, _y + 1, 60, 22)) { Alignment = NSTextAlignment.Right };
-            unitLabel = new NSTextField(new CGRect(Margin + labelWidth + 4 + 68, _y, 80, RowHeight))
+            unitLabel = new NSTextField(new CGRect(Margin + labelWidth + 4 + 68, _y, _width - (Margin + labelWidth + 4 + 68) - Margin, RowHeight))
             {
                 StringValue = unit, Bordered = false, Editable = false, DrawsBackground = false,
             };

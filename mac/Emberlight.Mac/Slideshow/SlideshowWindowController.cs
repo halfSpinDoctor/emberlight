@@ -374,7 +374,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
 
         var mac = AppDelegate.MacSettings;
-        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds), out string? error);
+        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds, mac.BeatLeadMs / 1000), out string? error);
         if (engine == null)
         {
             ShowToast("Beat sync unavailable: " + error, 6);
@@ -425,7 +425,10 @@ internal sealed class SlideshowWindowController : NSWindowController
                 ? $"{s.EffectiveBpm:0.#} BPM (halved from {s.RawBpm:0.#}, limit {mac.BeatHalveAboveBpm:0.#})"
                 : $"{s.EffectiveBpm:0.#} BPM";
         string state = s.Locked ? "locked" : $"no beat: timer {mac.BeatFallbackSeconds:0.##}s";
-        return $"\nbeat: {tempo}   {state}\nconfidence {s.Confidence:0.00}   onsets {s.Onsets}   level {s.LevelDb:0} dB";
+        string candidates = string.Join("  ", s.Tempos.Select(c => $"{c.Bpm:0} ({c.Score:0.00})"));
+        return $"\nbeat: {tempo}   {state}" +
+               $"\nconfidence {s.Confidence:0.00}   phase {s.PhaseConfidence:0.00}   lead {mac.BeatLeadMs:0} ms   level {s.LevelDb:0} dB" +
+               (candidates.Length > 0 ? $"\ncandidates: {candidates}" : "");
     }
 
     private void SetAutoAdvance(double seconds)
