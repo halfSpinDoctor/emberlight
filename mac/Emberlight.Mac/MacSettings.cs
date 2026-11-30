@@ -37,6 +37,9 @@ public sealed class MacSettings
     /// yet), slides advance on this timer instead.</summary>
     public double BeatFallbackSeconds { get; set; } = 0.5;
 
+    /// <summary>Beat-synced slideshow: show the beat lines (BPM, lock, confidence, level...) in the info overlay (I).</summary>
+    public bool BeatShowDebug { get; set; } = true;
+
     public void Sanitize()
     {
         if (!Enum.IsDefined(SlideshowStacking)) SlideshowStacking = SlideshowStacking.AboveEverything;

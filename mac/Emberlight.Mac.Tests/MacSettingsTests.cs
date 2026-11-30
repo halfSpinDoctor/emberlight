@@ -35,8 +35,10 @@ internal static class MacSettingsTests
                 T.Eq(120.0, d.BeatHalveAboveBpm);
                 T.Eq(15.0, d.BeatWindowSeconds);
                 T.Eq(0.5, d.BeatFallbackSeconds);
-                T.True(MacSettings.Save(new MacSettings { BeatHalveAboveBpm = 140, BeatWindowSeconds = 20, BeatFallbackSeconds = 1 }, path));
+                T.True(d.BeatShowDebug);
+                T.True(MacSettings.Save(new MacSettings { BeatHalveAboveBpm = 140, BeatWindowSeconds = 20, BeatFallbackSeconds = 1, BeatShowDebug = false }, path));
                 var r = MacSettings.Load(path);
+                T.True(!r.BeatShowDebug);
                 T.Eq(140.0, r.BeatHalveAboveBpm);
                 T.Eq(20.0, r.BeatWindowSeconds);
                 T.Eq(1.0, r.BeatFallbackSeconds);

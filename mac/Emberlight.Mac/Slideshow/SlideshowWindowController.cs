@@ -416,9 +416,9 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// the tuning needs them.</summary>
     private string BeatDebugText()
     {
-        if (_beat == null) return "";
-        var s = _beat.Snapshot();
         var mac = AppDelegate.MacSettings;
+        if (_beat == null || !mac.BeatShowDebug) return "";
+        var s = _beat.Snapshot();
         string tempo = s.RawBpm <= 0
             ? "listening..."
             : s.Halved

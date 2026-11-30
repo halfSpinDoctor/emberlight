@@ -271,6 +271,8 @@ internal static class PreferencesWindow
         windowBox.StringValue = mac.BeatWindowSeconds.ToString("0.##", culture);
         var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
         fallbackBox.StringValue = mac.BeatFallbackSeconds.ToString("0.##", culture);
+        var beatDebug = layout.Checkbox("Show beat details in the info overlay (I)");
+        beatDebug.State = mac.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
         layout.Gap(8);
 
         var backgroundBox = layout.ColorRow("Background colour:", out NSColorWell backgroundWell);
@@ -301,6 +303,7 @@ internal static class PreferencesWindow
                 mac.BeatHalveAboveBpm = halveAbove;
                 mac.BeatWindowSeconds = beatWindow;
                 mac.BeatFallbackSeconds = beatFallback;
+                mac.BeatShowDebug = beatDebug.State == NSCellStateValue.On;
                 s.SlideshowDefaultFullScreen = fullScreen.State == NSCellStateValue.On;
                 mac.SlideshowInOwnSpace = ownSpace.State == NSCellStateValue.On;
                 mac.SlideshowStacking = (SlideshowStacking)(int)stackingPopup.IndexOfSelectedItem;
