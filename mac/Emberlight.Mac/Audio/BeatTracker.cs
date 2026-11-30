@@ -25,7 +25,9 @@ internal readonly record struct BeatAdvance(double BeatTime, double FireTime);
 internal sealed class BeatTracker
 {
     public const double MinBpm = 60, MaxBpm = 190;
-    public const double MinConfidence = 0.2;
+    /// <summary>Hysteresis on <see cref="Confidence"/>: the tracker locks at 0.10 and lets go below 0.05, so a score
+    /// hovering near one value doesn't flip between beat advances and the fallback timer every update.</summary>
+    public const double LockConfidence = 0.10, ReleaseConfidence = 0.05;
     private const double MinSeconds = 4;            // history needed before the first estimate
     private const double UpdateSeconds = 0.5;
     private const double ActivityFloor = 0.5;       // window peak below this is silence or near enough
@@ -40,7 +42,7 @@ internal sealed class BeatTracker
     private double _lastTime;
     private int _frameCount;
 
-    private bool _hasTempo, _silent;
+    private bool _hasTempo, _silent, _confident;
     private int _disagree;
 
     private bool _hasGrid;
@@ -66,7 +68,12 @@ internal sealed class BeatTracker
 
     public bool Halved => Bpm > _options.HalveAboveBpm;
     public double EffectiveBpm => Halved ? Bpm / 2 : Bpm;
-    public bool Locked => _hasTempo && _hasGrid && !_silent && Confidence >= MinConfidence;
+    public bool Locked => _hasTempo && _hasGrid && !_silent && _confident;
+
+    /// <summary>The next "confident" state: off to on at <see cref="LockConfidence"/> or more, on to off below
+    /// <see cref="ReleaseConfidence"/>, otherwise unchanged.</summary>
+    internal static bool NextConfident(bool was, double confidence)
+        => was ? confidence >= ReleaseConfidence : confidence >= LockConfidence;
 
     public void AddFrame(double centreTime, float value)
     {
@@ -96,7 +103,7 @@ internal sealed class BeatTracker
         var x = new double[n];
         double r0 = 0;
         for (int i = 0; i < n; i++) { x[i] = _env[i] - mean; r0 += x[i] * x[i]; }
-        if (r0 <= 1e-9) { _hasTempo = false; return; }
+        if (r0 <= 1e-9) { _hasTempo = false; _confident = false; return; }
 
         int minLag = (int)Math.Floor(60 / MaxBpm / _hop), maxLag = (int)Math.Ceiling(60 / MinBpm / _hop);
         int maxR = Math.Min(n / 2, maxLag * 4 + 2);
@@ -159,6 +166,7 @@ internal sealed class BeatTracker
 
         double best = candidates[0].Bpm;
         Confidence = candidates[0].Score;
+        _confident = NextConfident(_confident, Confidence);
         bool adopted = false;
         if (!_hasTempo) { Bpm = best; _hasTempo = true; adopted = true; _disagree = 0; }
         else if (Math.Abs(best / Bpm - 1) <= 0.03) { Bpm = 0.7 * Bpm + 0.3 * best; _disagree = 0; }

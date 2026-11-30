@@ -127,6 +127,17 @@ internal static class BeatTests
         });
         T.Run("non power of two is rejected", () => T.Throws<ArgumentException>(() => new Fft(100)));
 
+        T.Group("Beat detection: lock hysteresis");
+        T.Run("locks at 0.10, holds down to 0.05, releases below it", () =>
+        {
+            T.True(!BeatTracker.NextConfident(false, 0.09), "0.09 does not lock");
+            T.True(BeatTracker.NextConfident(false, 0.10), "0.10 locks");
+            T.True(!BeatTracker.NextConfident(false, 0.07), "0.07 does not lock from unlocked");
+            T.True(BeatTracker.NextConfident(true, 0.07), "0.07 stays locked");
+            T.True(BeatTracker.NextConfident(true, 0.05), "0.05 stays locked");
+            T.True(!BeatTracker.NextConfident(true, 0.049), "below 0.05 releases");
+        });
+
         T.Group("Beat detection: tempo");
         T.Run("100 BPM kicks: tempo found, not halved, advances on the beats", () =>
         {
