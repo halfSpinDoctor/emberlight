@@ -39,6 +39,10 @@ Audio tap, the "Audio Recording" permission prompt and how detection feels on re
   silence instead of failing).
 - **Settings** (`MacSettings`, Preferences > Slideshow): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
   `BeatFallbackSeconds` 0.5. Deliberately left out: "advance every N beats".
+- **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
+  merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio
+  key, so macOS never asked for permission). After changing Info.plist, delete the `AppManifest.plist` files under
+  `Emberlight.Mac/obj` and rebuild; check with `plutil -p <app>/Contents/Info.plist`.
 - Info.plist has `NSAudioCaptureUsageDescription`. A rebuilt ad-hoc-signed app may be asked for the permission again.
 
 ## Toolchain: `net10.0-macos`, minimum macOS 15 - changed 2026-11-25
