@@ -22,9 +22,10 @@ internal static class PreferencesWindow
         var generalTab = BuildGeneralTab(settings, out Func<AppSettings, (string? error, Action apply)> commitGeneral);
         var viewTab = BuildViewTab(settings, out Func<AppSettings, Action> commitView);
         var slideshowTab = BuildSlideshowTab(settings, out Func<AppSettings, (string? error, Action apply)> commitSlideshow);
+        var beatTab = BuildBeatTab(out Func<(string? error, Action apply)> commitBeat);
         var fileTypesTab = BuildFileTypesTab(types, out Func<bool> anyFileTypeChanged, out Action<ImageFileTypes> commitFileTypes);
 
-        double tabContentHeight = new[] { generalTab.Height, viewTab.Height, slideshowTab.Height, fileTypesTab.Height }.Max();
+        double tabContentHeight = new[] { generalTab.Height, viewTab.Height, slideshowTab.Height, beatTab.Height, fileTypesTab.Height }.Max();
         const double tabBarHeight = 44, buttonRowHeight = 44;
         double height = tabContentHeight + tabBarHeight + buttonRowHeight;
 
@@ -35,6 +36,7 @@ internal static class PreferencesWindow
         AddTab(tabView, "General", generalTab.View);
         AddTab(tabView, "View", viewTab.View);
         AddTab(tabView, "Slideshow", slideshowTab.View);
+        AddTab(tabView, "Beat", beatTab.View);
         AddTab(tabView, "File Types", fileTypesTab.View);
 
         var window = new NSWindow(new CGRect(0, 0, Width, height),
@@ -63,10 +65,13 @@ internal static class PreferencesWindow
             if (generalError != null) { ShowError(generalError); return; }
             var (slideshowError, applySlideshow) = commitSlideshow(settings);
             if (slideshowError != null) { ShowError(slideshowError); return; }
+            var (beatError, applyBeat) = commitBeat();
+            if (beatError != null) { ShowError(beatError); return; }
 
             applyGeneral();
             commitView(settings)();
             applySlideshow();
+            applyBeat();
             bool fileTypesChanged = anyFileTypeChanged();
             commitFileTypes(types);
 
@@ -263,20 +268,6 @@ internal static class PreferencesWindow
         gifsFinish.State = settings.SlideshowGifsFinish ? NSCellStateValue.On : NSCellStateValue.Off;
         layout.Gap(8);
 
-        layout.GroupHeader("Beat sync (press B in a slideshow)");
-        var culture = System.Globalization.CultureInfo.CurrentCulture;
-        var halveBox = layout.NumberRow("Halve tempos above:", "BPM", out _);
-        halveBox.StringValue = mac.BeatHalveAboveBpm.ToString("0.##", culture);
-        var windowBox = layout.NumberRow("Average the tempo over:", "seconds", out _);
-        windowBox.StringValue = mac.BeatWindowSeconds.ToString("0.##", culture);
-        var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
-        fallbackBox.StringValue = mac.BeatFallbackSeconds.ToString("0.##", culture);
-        var leadBox = layout.NumberRow("Change slides earlier by:", "ms (negative = later)", out _);
-        leadBox.StringValue = mac.BeatLeadMs.ToString("0.##", culture);
-        var beatDebug = layout.Checkbox("Show beat details in the info overlay (I)");
-        beatDebug.State = mac.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
-        layout.Gap(8);
-
         var backgroundBox = layout.ColorRow("Background colour:", out NSColorWell backgroundWell);
         backgroundBox.StringValue = settings.SlideshowBackgroundColor;
         SyncWellFromText(backgroundWell, backgroundBox.StringValue);
@@ -293,23 +284,9 @@ internal static class PreferencesWindow
                 return (PreferencesInput.SecondsError, () => { });
             if (!PreferencesInput.ColorsValid(backgroundBox.StringValue, transparentBox.StringValue))
                 return (PreferencesInput.ColorError, () => { });
-            if (!TryBeatNumber(halveBox.StringValue, 60, 300, out double halveAbove))
-                return ("The beat sync tempo limit must be a number from 60 to 300 BPM.", () => { });
-            if (!TryBeatNumber(windowBox.StringValue, 5, 30, out double beatWindow))
-                return ("The beat sync averaging time must be from 5 to 30 seconds.", () => { });
-            if (!TryBeatNumber(fallbackBox.StringValue, 0.1, 30, out double beatFallback))
-                return ("The beat sync fallback time must be from 0.1 to 30 seconds.", () => { });
-
-            if (!TryBeatNumber(leadBox.StringValue, -500, 500, out double beatLead))
-                return ("The beat sync timing offset must be from -500 to 500 ms.", () => { });
 
             return (null, () =>
             {
-                mac.BeatLeadMs = beatLead;
-                mac.BeatHalveAboveBpm = halveAbove;
-                mac.BeatWindowSeconds = beatWindow;
-                mac.BeatFallbackSeconds = beatFallback;
-                mac.BeatShowDebug = beatDebug.State == NSCellStateValue.On;
                 s.SlideshowDefaultFullScreen = fullScreen.State == NSCellStateValue.On;
                 mac.SlideshowInOwnSpace = ownSpace.State == NSCellStateValue.On;
                 mac.SlideshowStacking = (SlideshowStacking)(int)stackingPopup.IndexOfSelectedItem;
@@ -327,6 +304,78 @@ internal static class PreferencesWindow
                 s.SlideshowGifsFinish = gifsFinish.State == NSCellStateValue.On;
                 s.SlideshowBackgroundColor = backgroundBox.StringValue;
                 s.TransparentImageBackgroundColor = transparentBox.StringValue;
+            });
+        };
+        return layout.Finish();
+    }
+
+    // ---- Beat tab ------------------------------------------------------------------------------------
+
+    /// <summary>Everything about the beat-synced slideshow (B in a slideshow). Mac-only, so these live in
+    /// <see cref="MacSettings"/>, not in Core's AppSettings.</summary>
+    private static (NSView View, double Height) BuildBeatTab(out Func<(string? error, Action apply)> commit)
+    {
+        var layout = new TabLayout(Width);
+        var mac = AppDelegate.MacSettings;
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        string Show(double v) => v.ToString("0.##", culture);
+
+        layout.GroupHeader("Tempo");
+        var halveBox = layout.NumberRow("Halve tempos above:", "BPM", out _);
+        halveBox.StringValue = Show(mac.BeatHalveAboveBpm);
+        halveBox.ToolTip = "Above this tempo slides change on every second beat instead of every beat.";
+        var windowBox = layout.NumberRow("Average the tempo over:", "seconds", out _);
+        windowBox.StringValue = Show(mac.BeatWindowSeconds);
+        windowBox.ToolTip = "How much recent music the tempo estimate looks at (5 to 30 seconds).";
+        layout.Gap(8);
+
+        layout.GroupHeader("Timing");
+        var leadBox = layout.NumberRow("Change slides earlier by:", "ms (negative = later)", out _);
+        leadBox.StringValue = Show(mac.BeatLeadMs);
+        leadBox.ToolTip = "Makes up for the time the next slide takes to appear, and for speakers that delay the sound.";
+        var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
+        fallbackBox.StringValue = Show(mac.BeatFallbackSeconds);
+        fallbackBox.ToolTip = "The timer used while no beat is being tracked (silence, speech, the first few seconds).";
+        layout.Gap(8);
+
+        layout.GroupHeader("Locking onto the music");
+        var lockBox = layout.NumberRow("Lock when confidence reaches:", "(0 to 1)", out _);
+        lockBox.StringValue = Show(mac.BeatLockConfidence);
+        lockBox.ToolTip = "Slides follow the beat once the Confidence value in the info overlay (I) reaches this.";
+        var releaseBox = layout.NumberRow("Release when it drops below:", "(0 to 1)", out _);
+        releaseBox.StringValue = Show(mac.BeatReleaseConfidence);
+        releaseBox.ToolTip = "Slides go back to the timer when Confidence falls below this. Keep it at or below the lock value.";
+        layout.Gap(8);
+
+        layout.GroupHeader("Debugging");
+        var showDebug = layout.Checkbox("Show beat details in the info overlay (I)");
+        showDebug.State = mac.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
+
+        commit = () =>
+        {
+            if (!TryBeatNumber(halveBox.StringValue, 60, 300, out double halveAbove))
+                return ("The tempo limit must be a number from 60 to 300 BPM.", () => { });
+            if (!TryBeatNumber(windowBox.StringValue, 5, 30, out double window))
+                return ("The tempo averaging time must be from 5 to 30 seconds.", () => { });
+            if (!TryBeatNumber(leadBox.StringValue, -500, 500, out double lead))
+                return ("The slide timing offset must be from -500 to 500 ms.", () => { });
+            if (!TryBeatNumber(fallbackBox.StringValue, 0.1, 30, out double fallback))
+                return ("The fallback time must be from 0.1 to 30 seconds.", () => { });
+            if (!TryBeatNumber(lockBox.StringValue, 0.01, 1, out double lockAt))
+                return ("The lock confidence must be a number from 0.01 to 1.", () => { });
+            if (!TryBeatNumber(releaseBox.StringValue, 0.01, 1, out double releaseBelow) || releaseBelow > lockAt)
+                return ("The release confidence must be from 0.01 up to the lock confidence.", () => { });
+
+            return (null, () =>
+            {
+                mac.BeatHalveAboveBpm = halveAbove;
+                mac.BeatWindowSeconds = window;
+                mac.BeatLeadMs = lead;
+                mac.BeatFallbackSeconds = fallback;
+                mac.BeatLockConfidence = lockAt;
+                mac.BeatReleaseConfidence = releaseBelow;
+                mac.BeatShowDebug = showDebug.State == NSCellStateValue.On;
+                mac.Sanitize();
             });
         };
         return layout.Finish();

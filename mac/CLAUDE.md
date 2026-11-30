@@ -20,7 +20,7 @@ rules.
   brings it up again themselves.
 
 ## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
-Slides change to the music playing on the Mac. Unit tested (23 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
+Slides change to the music playing on the Mac. Unit tested (25 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
 music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
 - **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
@@ -35,8 +35,9 @@ music** (the user listens on wired speakers, mostly electronic music with the be
     strongly the music repeats 1, 2 and 4 beats apart (weights 1/0.5/0.25) times a mild prior around 120 BPM
     (sigma 0.8 octave); range 60-190; a new tempo must win 3 updates in a row. The prior is not covered by a test
     (mutation check: removing it changes nothing in the synthetic tests).
-  - **Lock:** the tracker locks when confidence reaches 0.10 and releases below 0.05 (`BeatTracker.LockConfidence`/
-    `ReleaseConfidence`, hysteresis); picked by hand, not tuned on real music. Unlocked = the fallback timer runs.
+  - **Lock:** hysteresis on the confidence value: locks at `BeatLockConfidence` (default 0.10), releases below
+    `BeatReleaseConfidence` (default 0.05, never above the lock value). Both are settings; the defaults were picked by
+    hand, not tuned on real music. Unlocked = the fallback timer runs.
   - **Phase:** a 16-beat comb slid over the curve; the grid moves 35% toward each new estimate. Slides advance on
     predicted grid beats (every second one above the halving limit), earlier/later by `BeatLeadMs`.
   - Rewritten 2026-11-30 (v1 was onset peak-picking + interval histogram: read tempo 20-40 BPM high on syncopated
@@ -48,7 +49,7 @@ music** (the user listens on wired speakers, mostly electronic music with the be
 - **Debug lines** (BPM, halving, lock, confidence, onsets, input level) are appended to the slideshow info overlay (`I`) by
   `BeatDebugText`. A level of about -99 dB means silence - usually the permission was denied (macOS then delivers
   silence instead of failing).
-- **Settings** (`MacSettings`, Preferences > Slideshow): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
+- **Settings** (`MacSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
   `BeatFallbackSeconds` 0.5, `BeatLeadMs` 0 (positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
   merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio

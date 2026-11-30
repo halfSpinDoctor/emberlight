@@ -374,7 +374,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
 
         var mac = AppDelegate.MacSettings;
-        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds, mac.BeatLeadMs / 1000), out string? error);
+        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds, mac.BeatLeadMs / 1000,
+            mac.BeatLockConfidence, mac.BeatReleaseConfidence), out string? error);
         if (engine == null)
         {
             ShowToast("Beat sync unavailable: " + error, 6);

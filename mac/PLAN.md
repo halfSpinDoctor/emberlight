@@ -237,10 +237,12 @@ Each phase ends with the app running on the Mac and the user trying it.
      existing grant) doesn't hit this. The user needs to click through this dialog themselves the first time, once,
      interactively - it isn't something the app or this build script can do anything about.
 
-9. **Beat sync - built 2026-11-30 on branch `beatdetect`, not yet run by hand:** `B` in the slideshow changes slides to the
-   music playing on the Mac (Core Audio process tap + basic FFT onset detection; see `mac/CLAUDE.md`). Mac-only, no Core
-   changes; three Mac settings (halve above BPM, averaging window, fallback interval) in Preferences > Slideshow; BPM and
-   other debug lines in the `I` overlay.
+9. **Beat sync - built 2026-11-30 on branch `beatdetect`:** `B` in the slideshow changes slides to the music playing on
+   the Mac (Core Audio process tap, multi-band onset detection, autocorrelation tempo, phase-locked beat grid; see
+   `mac/CLAUDE.md`). Mac-only, no Core changes; all its options (tempo limit, averaging window, timing offset, fallback
+   interval, lock/release confidence, debug lines) are on their own **Beat** tab in Preferences; BPM and other details
+   show in the `I` overlay. The tap and the first version were run by the user; the rewritten tracking is untested on
+   real music.
 
 ## Open questions for the user
 (none currently - Refresh as Cmd+Shift+R was the one open item, built into the View menu in Phase 2 and used

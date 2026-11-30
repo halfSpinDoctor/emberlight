@@ -37,6 +37,16 @@ internal static class MacSettingsTests
                 T.Eq(0.5, d.BeatFallbackSeconds);
                 T.True(d.BeatShowDebug);
                 T.Eq(0.0, d.BeatLeadMs);
+                T.Eq(0.10, d.BeatLockConfidence);
+                T.Eq(0.05, d.BeatReleaseConfidence);
+                T.True(MacSettings.Save(new MacSettings { BeatLockConfidence = 0.3, BeatReleaseConfidence = 0.2 }, path));
+                var conf = MacSettings.Load(path);
+                T.Eq(0.3, conf.BeatLockConfidence);
+                T.Eq(0.2, conf.BeatReleaseConfidence);
+                File.WriteAllText(path, "{ \"BeatLockConfidence\": 0.2, \"BeatReleaseConfidence\": 0.5 }");
+                T.Eq(0.05, MacSettings.Load(path).BeatReleaseConfidence);   // release above lock: back to the default
+                File.WriteAllText(path, "{ \"BeatLockConfidence\": 7 }");
+                T.Eq(0.10, MacSettings.Load(path).BeatLockConfidence);
                 T.True(MacSettings.Save(new MacSettings { BeatLeadMs = -80 }, path));
                 T.Eq(-80.0, MacSettings.Load(path).BeatLeadMs);
                 File.WriteAllText(path, "{ \"BeatLeadMs\": 9000 }");

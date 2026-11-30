@@ -37,6 +37,14 @@ public sealed class MacSettings
     /// yet), slides advance on this timer instead.</summary>
     public double BeatFallbackSeconds { get; set; } = 0.5;
 
+    /// <summary>Beat-synced slideshow: the tracker locks onto the music (slides change on beats instead of the fallback
+    /// timer) when its confidence (0-1, shown in the info overlay) reaches this...</summary>
+    public double BeatLockConfidence { get; set; } = 0.10;
+
+    /// <summary>...and lets go again only when the confidence drops below this (at most the lock value), so a score
+    /// hovering near one value doesn't flip back and forth.</summary>
+    public double BeatReleaseConfidence { get; set; } = 0.05;
+
     /// <summary>Beat-synced slideshow: change slides this many milliseconds before the beat (negative: after it).
     /// Makes up for the time the next slide takes to appear, and for speakers that delay the sound (Bluetooth).</summary>
     public double BeatLeadMs { get; set; } = 0;
@@ -51,6 +59,9 @@ public sealed class MacSettings
         if (!(BeatWindowSeconds is >= 5 and <= 30)) BeatWindowSeconds = 15;
         if (!(BeatFallbackSeconds is >= 0.1 and <= 30)) BeatFallbackSeconds = 0.5;
         if (!(BeatLeadMs is >= -500 and <= 500)) BeatLeadMs = 0;
+        if (!(BeatLockConfidence is > 0 and <= 1)) BeatLockConfidence = 0.10;
+        if (!(BeatReleaseConfidence > 0 && BeatReleaseConfidence <= BeatLockConfidence))
+            BeatReleaseConfidence = Math.Min(0.05, BeatLockConfidence);
     }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };

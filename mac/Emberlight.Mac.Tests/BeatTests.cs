@@ -128,14 +128,27 @@ internal static class BeatTests
         T.Run("non power of two is rejected", () => T.Throws<ArgumentException>(() => new Fft(100)));
 
         T.Group("Beat detection: lock hysteresis");
-        T.Run("locks at 0.10, holds down to 0.05, releases below it", () =>
+        T.Run("locks at the lock value, holds down to the release value, releases below it", () =>
         {
-            T.True(!BeatTracker.NextConfident(false, 0.09), "0.09 does not lock");
-            T.True(BeatTracker.NextConfident(false, 0.10), "0.10 locks");
-            T.True(!BeatTracker.NextConfident(false, 0.07), "0.07 does not lock from unlocked");
-            T.True(BeatTracker.NextConfident(true, 0.07), "0.07 stays locked");
-            T.True(BeatTracker.NextConfident(true, 0.05), "0.05 stays locked");
-            T.True(!BeatTracker.NextConfident(true, 0.049), "below 0.05 releases");
+            T.True(!BeatTracker.NextConfident(false, 0.09, 0.10, 0.05), "0.09 does not lock");
+            T.True(BeatTracker.NextConfident(false, 0.10, 0.10, 0.05), "0.10 locks");
+            T.True(!BeatTracker.NextConfident(false, 0.07, 0.10, 0.05), "0.07 does not lock from unlocked");
+            T.True(BeatTracker.NextConfident(true, 0.07, 0.10, 0.05), "0.07 stays locked");
+            T.True(BeatTracker.NextConfident(true, 0.05, 0.10, 0.05), "0.05 stays locked");
+            T.True(!BeatTracker.NextConfident(true, 0.049, 0.10, 0.05), "below 0.05 releases");
+            T.True(BeatTracker.NextConfident(false, 0.30, 0.30, 0.20), "the thresholds are not fixed values");
+            T.True(!BeatTracker.NextConfident(false, 0.29, 0.30, 0.20), "a higher lock value locks later");
+        });
+        T.Run("a lock value above any real confidence never locks", () =>
+        {
+            var (a, adv) = Run(KickTrack(100, 24), new BeatOptions(120, 15, 0, LockConfidence: 1.0, ReleaseConfidence: 0.5));
+            T.Eq(0, adv.Count);
+            T.True(!a.Snapshot().Locked);
+        });
+        T.Run("the default options lock onto a clear beat", () =>
+        {
+            var (_, adv) = Run(KickTrack(100, 24), new BeatOptions());
+            T.True(adv.Count > 15, $"advances {adv.Count}");
         });
 
         T.Group("Beat detection: tempo");

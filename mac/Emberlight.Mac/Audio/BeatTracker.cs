@@ -25,9 +25,6 @@ internal readonly record struct BeatAdvance(double BeatTime, double FireTime);
 internal sealed class BeatTracker
 {
     public const double MinBpm = 60, MaxBpm = 190;
-    /// <summary>Hysteresis on <see cref="Confidence"/>: the tracker locks at 0.10 and lets go below 0.05, so a score
-    /// hovering near one value doesn't flip between beat advances and the fallback timer every update.</summary>
-    public const double LockConfidence = 0.10, ReleaseConfidence = 0.05;
     private const double MinSeconds = 4;            // history needed before the first estimate
     private const double UpdateSeconds = 0.5;
     private const double ActivityFloor = 0.5;       // window peak below this is silence or near enough
@@ -70,10 +67,11 @@ internal sealed class BeatTracker
     public double EffectiveBpm => Halved ? Bpm / 2 : Bpm;
     public bool Locked => _hasTempo && _hasGrid && !_silent && _confident;
 
-    /// <summary>The next "confident" state: off to on at <see cref="LockConfidence"/> or more, on to off below
-    /// <see cref="ReleaseConfidence"/>, otherwise unchanged.</summary>
-    internal static bool NextConfident(bool was, double confidence)
-        => was ? confidence >= ReleaseConfidence : confidence >= LockConfidence;
+    /// <summary>The next "confident" state, with hysteresis: off to on at <paramref name="lockAt"/> or more, on to off
+    /// below <paramref name="releaseBelow"/>, otherwise unchanged. So a score hovering near one value doesn't flip
+    /// between beat advances and the fallback timer on every tempo update.</summary>
+    internal static bool NextConfident(bool was, double confidence, double lockAt, double releaseBelow)
+        => was ? confidence >= releaseBelow : confidence >= lockAt;
 
     public void AddFrame(double centreTime, float value)
     {
@@ -166,7 +164,7 @@ internal sealed class BeatTracker
 
         double best = candidates[0].Bpm;
         Confidence = candidates[0].Score;
-        _confident = NextConfident(_confident, Confidence);
+        _confident = NextConfident(_confident, Confidence, _options.LockConfidence, _options.ReleaseConfidence);
         bool adopted = false;
         if (!_hasTempo) { Bpm = best; _hasTempo = true; adopted = true; _disagree = 0; }
         else if (Math.Abs(best / Bpm - 1) <= 0.03) { Bpm = 0.7 * Bpm + 0.3 * best; _disagree = 0; }

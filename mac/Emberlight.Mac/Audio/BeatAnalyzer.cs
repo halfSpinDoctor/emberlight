@@ -4,10 +4,13 @@ namespace Emberlight.Mac;
 /// <param name="WindowSeconds">How much history the tempo estimate looks at.</param>
 /// <param name="LeadSeconds">Release each advance this much before its beat (negative: after it). Makes up for the time
 /// the next slide takes to appear and for output devices that delay the sound.</param>
-internal readonly record struct BeatOptions(double HalveAboveBpm, double WindowSeconds, double LeadSeconds = 0)
+/// <param name="LockConfidence">The tracker locks onto the music when its confidence (0-1) reaches this...</param>
+/// <param name="ReleaseConfidence">...and lets go when it drops below this (at most the lock value).</param>
+internal readonly record struct BeatOptions(double HalveAboveBpm, double WindowSeconds, double LeadSeconds = 0,
+    double LockConfidence = 0.10, double ReleaseConfidence = 0.05)
 {
     // Default parameter values don't apply to a struct's parameterless constructor (it would give all zeros).
-    public BeatOptions() : this(120, 15, 0) { }
+    public BeatOptions() : this(120, 15, 0, 0.10, 0.05) { }
 }
 
 /// <summary>What the beat tracker currently thinks, for the debug overlay and the fallback decision.</summary>
