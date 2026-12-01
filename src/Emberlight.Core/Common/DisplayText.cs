@@ -45,6 +45,9 @@ public static class DisplayText
     /// <summary>Ctrl+Up / Ctrl+Down in the browser with "Include subfolders" off.</summary>
     public const string SubfolderJumpNeedsSubfolders = "Turn on Include subfolders (Ctrl+F) to jump between subfolders";
 
+    /// <summary>D: "Random order: ON" if it had been off, else just that it was reshuffled.</summary>
+    public static string Reshuffled(bool turnedOn) => turnedOn ? RandomToggled(true) : "Random order: reshuffled";
+
     public static string RandomToggled(bool on)
         => on ? "Random order: ON  (reshuffled)" : "Random order: OFF  (continuing in sort order)";
 
@@ -157,9 +160,9 @@ public static class DisplayText
 }
 
 /// <summary>
-/// Which slideshow overlays are showing: <see cref="AppSettings.SlideshowInfoMode"/> (0 none, 1 file info, 2 file info
-/// and EXIF), <see cref="AppSettings.SlideshowShowPath"/>, and whether the EXIF view shows the extra tags (this
-/// slideshow only).
+/// Which slideshow overlays are showing, each on or off by itself: the file info (<see cref="AppSettings.SlideshowShowInfo"/>)
+/// and the EXIF data (<see cref="AppSettings.SlideshowShowExif"/>), plus <see cref="AppSettings.SlideshowShowPath"/>,
+/// and whether the EXIF overlay shows the extra tags (this slideshow only).
 /// </summary>
 public sealed class SlideshowOverlay
 {
@@ -168,23 +171,28 @@ public sealed class SlideshowOverlay
     public SlideshowOverlay(AppSettings settings) => _settings = settings;
 
     public bool MoreExif { get; private set; }
-    public bool ShowsInfo => _settings.SlideshowInfoMode > 0;
-    public bool ShowsExif => _settings.SlideshowInfoMode == 2;
+    public bool ShowsInfo => _settings.SlideshowShowInfo;
+    public bool ShowsExif => _settings.SlideshowShowExif;
+    /// <summary>Whether either overlay is showing (the panel they share is visible).</summary>
+    public bool ShowsAny => ShowsInfo || ShowsExif;
 
-    /// <summary>I: none -> file info -> file info + EXIF -> none.</summary>
-    public void Cycle() => _settings.SlideshowInfoMode = (_settings.SlideshowInfoMode + 1) % 3;
+    /// <summary>I: file info on / off. The EXIF overlay is not affected.</summary>
+    public void ToggleInfo() => _settings.SlideshowShowInfo = !_settings.SlideshowShowInfo;
 
-    /// <summary>Shift+I: opens the EXIF view with the extra tags, or toggles the extra tags if it is open.</summary>
+    /// <summary>E: EXIF data on / off. The file info is not affected.</summary>
+    public void ToggleExif() => _settings.SlideshowShowExif = !_settings.SlideshowShowExif;
+
+    /// <summary>Shift+I: shows the EXIF overlay with the extra tags, or toggles the extra tags if it is showing.</summary>
     public void ToggleMoreExif()
     {
-        if (_settings.SlideshowInfoMode != 2) { _settings.SlideshowInfoMode = 2; MoreExif = true; }
+        if (!_settings.SlideshowShowExif) { _settings.SlideshowShowExif = true; MoreExif = true; }
         else MoreExif = !MoreExif;
     }
 
-    /// <summary>P: file name or full path, showing the file info if nothing was showing.</summary>
+    /// <summary>P: file name or full path, showing the file info if it was off.</summary>
     public void TogglePath()
     {
         _settings.SlideshowShowPath = !_settings.SlideshowShowPath;
-        if (_settings.SlideshowInfoMode == 0) _settings.SlideshowInfoMode = 1;
+        _settings.SlideshowShowInfo = true;
     }
 }

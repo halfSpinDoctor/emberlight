@@ -114,6 +114,30 @@ internal static class SlideshowTests
             T.True(!s.RandomMode);
         });
 
+        T.Run("Reshuffle keeps the slide on screen first and the same files; it turns random on if it was off", () =>
+        {
+            var s = Make(30, seed: 3, start: 8, random: true);
+            s.Jump(5);
+            string current = s.CurrentFile!;
+            var before = s.Files.ToList();
+            T.True(!s.Reshuffle(), "was already on");
+            T.True(s.RandomMode);
+            T.Eq(current, s.CurrentFile!); T.Eq(0, s.CurrentIndex);
+            T.True(!before.SequenceEqual(s.Files), "a different order");
+            T.SeqEq(Names(30).OrderBy(f => f, StringComparer.Ordinal).ToList(), s.Files.OrderBy(f => f, StringComparer.Ordinal).ToList(), "same files");
+
+            s.SetRandom(false);
+            current = s.CurrentFile!;
+            T.True(s.Reshuffle(), "was off");
+            T.True(s.RandomMode);
+            T.Eq(current, s.CurrentFile!); T.Eq(0, s.CurrentIndex);
+            s.SetRandom(false);
+            T.SeqEq(Names(30), s.Files, "sort order is still remembered");
+
+            var empty = new SlideshowState();
+            T.True(empty.Reshuffle(), "nothing to shuffle is harmless");
+        });
+
         T.Run("random off continues in sort order from the slide on screen; random on again keeps it first and reshuffles", () =>
         {
             var s = Make(12, seed: 21, start: 3, random: true);
@@ -232,35 +256,37 @@ internal static class SlideshowTests
     {
         T.Group("Slideshow overlay");
 
-        T.Run("I cycles none -> file info -> file info + EXIF -> none", () =>
+        T.Run("I toggles the file info on and off, and E the EXIF data, each without touching the other", () =>
         {
-            var s = new AppSettings { SlideshowInfoMode = 0 };
+            var s = new AppSettings();
             var o = new SlideshowOverlay(s);
-            T.True(!o.ShowsInfo && !o.ShowsExif);
-            o.Cycle(); T.Eq(1, s.SlideshowInfoMode); T.True(o.ShowsInfo && !o.ShowsExif);
-            o.Cycle(); T.Eq(2, s.SlideshowInfoMode); T.True(o.ShowsInfo && o.ShowsExif);
-            o.Cycle(); T.Eq(0, s.SlideshowInfoMode); T.True(!o.ShowsInfo);
+            T.True(!o.ShowsInfo && !o.ShowsExif && !o.ShowsAny);
+            o.ToggleInfo(); T.True(o.ShowsInfo && !o.ShowsExif && o.ShowsAny);
+            o.ToggleExif(); T.True(o.ShowsInfo && o.ShowsExif);
+            o.ToggleInfo(); T.True(!o.ShowsInfo && o.ShowsExif && o.ShowsAny, "EXIF alone");
+            o.ToggleExif(); T.True(!o.ShowsAny);
         });
 
-        T.Run("Shift+I jumps to the EXIF view with more details, then toggles the details", () =>
+        T.Run("Shift+I shows the EXIF data with more details, then toggles the details", () =>
         {
-            var s = new AppSettings { SlideshowInfoMode = 0 };
+            var s = new AppSettings();
             var o = new SlideshowOverlay(s);
             T.True(!o.MoreExif);
-            o.ToggleMoreExif(); T.Eq(2, s.SlideshowInfoMode); T.True(o.MoreExif);
-            o.ToggleMoreExif(); T.Eq(2, s.SlideshowInfoMode); T.True(!o.MoreExif);
+            o.ToggleMoreExif(); T.True(s.SlideshowShowExif && o.MoreExif);
+            o.ToggleMoreExif(); T.True(s.SlideshowShowExif && !o.MoreExif);
             o.ToggleMoreExif(); T.True(o.MoreExif);
-            s.SlideshowInfoMode = 1;
-            o.ToggleMoreExif(); T.Eq(2, s.SlideshowInfoMode); T.True(o.MoreExif, "from file info: always more");
+            s.SlideshowShowExif = false;
+            o.ToggleMoreExif(); T.True(s.SlideshowShowExif && o.MoreExif, "from EXIF off: always more");
+            T.True(!s.SlideshowShowInfo, "the file info is left alone");
         });
 
         T.Run("P toggles the full path and shows the info if it was hidden", () =>
         {
-            var s = new AppSettings { SlideshowInfoMode = 0, SlideshowShowPath = false };
+            var s = new AppSettings { SlideshowShowPath = false };
             var o = new SlideshowOverlay(s);
-            o.TogglePath(); T.True(s.SlideshowShowPath); T.Eq(1, s.SlideshowInfoMode);
-            s.SlideshowInfoMode = 2;
-            o.TogglePath(); T.True(!s.SlideshowShowPath); T.Eq(2, s.SlideshowInfoMode, "an open view stays as it is");
+            o.TogglePath(); T.True(s.SlideshowShowPath); T.True(s.SlideshowShowInfo);
+            s.SlideshowShowExif = true;
+            o.TogglePath(); T.True(!s.SlideshowShowPath); T.True(s.SlideshowShowInfo && s.SlideshowShowExif, "overlays stay as they are");
         });
 
         string dir = Path.Combine(Path.GetTempPath(), "phx-show");

@@ -9,6 +9,13 @@ above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have
 
 - With "Include subfolders" on, Ctrl+Down / Ctrl+Up (View > Next / Previous Subfolder) select the first image of the
   next or previous folder, the top folder first. The slideshow has the same keys.
+- Slideshow: `D` reshuffles the random order without turning it off (and turns random on, shuffled, if it was off).
+
+**Changed**
+
+- Slideshow: `I` now just turns the file info on and off, and the new `E` key turns the EXIF data on and off
+  (it can show without the file info). Before, `I` cycled through off, file info, and file info plus EXIF.
+  `Shift+I` (more EXIF details) is unchanged.
 
 ## v0.2.2 - 2026-10-19
 

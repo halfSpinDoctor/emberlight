@@ -90,6 +90,19 @@ public sealed class SlideshowState
         }
     }
 
+    /// <summary>
+    /// D: shuffles again, keeping the current slide first, and turns random mode on if it was off. Returns whether
+    /// random mode was off (so it was turned on rather than just reshuffled).
+    /// </summary>
+    public bool Reshuffle()
+    {
+        bool wasOff = !RandomMode;
+        if (Files.Count == 0) return wasOff;
+        if (CurrentIndex < Files.Count) { Files.Randomize(CurrentIndex); CurrentIndex = 0; }
+        else Files.Randomize();
+        return wasOff;
+    }
+
     // ---- navigation (port of jump:, jump:ordered:, jumpTo:) -------------------------------
 
     /// <summary>Go forward n slides (negative = back), honouring loop mode.</summary>

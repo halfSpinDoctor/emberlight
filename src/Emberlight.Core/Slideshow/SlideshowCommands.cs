@@ -33,12 +33,15 @@ public enum SlideshowCommand
     RotateLeft,
     RotateRight,
     Flip,
-    CycleInfo,
+    ToggleInfo,
+    ToggleExif,
     MoreExif,
     TogglePath,
     Help,
     Delete,
     ToggleRandom,
+    /// <summary>D: shuffles again, turning random order on if it was off.</summary>
+    Reshuffle,
     Quit,
 }
 

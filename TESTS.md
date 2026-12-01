@@ -297,6 +297,8 @@ Slideshow navigation logic: current slide, looping, random order, auto-advance, 
   reshuffles the slides (unless that option is off) and keeps the same set of files.
 - **SetRandom toggling keeps the current slide**: Turning random on or off keeps the slide on screen, and turning it
   off restores sort order.
+- **Reshuffle keeps the slide on screen first and the same files; it turns random on if it was off**: Covers the `D`
+  key. Reports whether random was off, still remembers the sort order, and does nothing harmful on an empty show.
 - **random off continues in sort order from the slide on screen; random on again keeps it first and reshuffles**:
   Covers the `S` key. Turning random off continues in sort order from the slide on screen. Turning it back on makes
   that slide first in a new shuffle.
@@ -372,10 +374,11 @@ methods the commands use).
 ### Slideshow overlay
 The info and EXIF overlays: which are showing (`SlideshowOverlay`) and their text (`DisplayText`).
 
-- **I cycles none -> file info -> file info + EXIF -> none**: The I key steps through the three overlay modes.
-- **Shift+I jumps to the EXIF view with more details, then toggles the details**: From any other view it opens the
-  EXIF view with the extra tags; in that view it toggles them.
-- **P toggles the full path and shows the info if it was hidden**: An already open view stays as it is.
+- **I toggles the file info on and off, and E the EXIF data, each without touching the other**: Including the EXIF
+  data showing on its own.
+- **Shift+I shows the EXIF data with more details, then toggles the details**: With the EXIF data off it turns it on
+  with the extra tags; with it on it toggles them. The file info is left alone.
+- **P toggles the full path and shows the info if it was hidden**: Overlays already showing stay as they are.
 - **info line: position and name, then size, file size and zoom**: The full text, with the file name or the full path,
   and without the second line when the slide couldn't be opened.
 - **info line: rotation and flip the user applied**: "rotated 90°" and ", flipped" appear when the slide is turned.
