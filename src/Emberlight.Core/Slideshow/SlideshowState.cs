@@ -90,6 +90,28 @@ public sealed class SlideshowState
         }
     }
 
+    /// <summary>
+    /// D. With random mode on, shuffles again, keeping the current slide first (returns true). With it off, stays in
+    /// sort order but jumps to a random other slide and carries on from there (returns false); random mode is not
+    /// turned on. <paramref name="rng"/> is for tests.
+    /// </summary>
+    public bool Reshuffle(Random? rng = null)
+    {
+        if (!RandomMode)
+        {
+            int count = Files.Count;
+            if (count == 0) return false;
+            // Any slide but the one on screen (when there is another).
+            int pick = (rng ?? Random.Shared).Next(CurrentIndex < count && count > 1 ? count - 1 : count);
+            if (CurrentIndex < count && pick >= CurrentIndex && count > 1) pick++;
+            SetCurrent(pick);
+            return false;
+        }
+        if (CurrentIndex < Files.Count) { Files.Randomize(CurrentIndex); CurrentIndex = 0; }
+        else Files.Randomize();
+        return true;
+    }
+
     // ---- navigation (port of jump:, jump:ordered:, jumpTo:) -------------------------------
 
     /// <summary>Go forward n slides (negative = back), honouring loop mode.</summary>
@@ -147,6 +169,18 @@ public sealed class SlideshowState
         if (Files.Count == 0) return JumpResult.Blocked;
         SetCurrent(Math.Clamp(index, 0, Files.Count - 1));
         return JumpResult.Moved;
+    }
+
+    /// <summary>
+    /// Ctrl+Down / Ctrl+Up: goes to the first slide (in the original order, even in a shuffled show, which then carries
+    /// on shuffled from there) of the next or previous folder among the slides. Nothing moves unless the outcome is Jumped.
+    /// </summary>
+    public SubfolderJumpResult JumpSubfolder(int direction)
+    {
+        if (IsPastEnd) return new(SubfolderJumpOutcome.OnlyOneFolder, -1, "No subfolders");
+        var result = SubfolderJumper.Jump(Files.OrderedItems, Files.OrderedIndexFromIndex(CurrentIndex), direction);
+        if (result.Outcome == SubfolderJumpOutcome.Jumped) SetCurrent(Files.IndexFromOrderedIndex(result.Index));
+        return result;
     }
 
     /// <summary>Back to the first slide (a step back, so it pauses auto-advance). Blocked if already there.</summary>

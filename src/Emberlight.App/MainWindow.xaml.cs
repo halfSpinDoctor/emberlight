@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -836,6 +837,7 @@ public partial class MainWindow : Window
         MenuShowFilenames.IsChecked = _view.ShowFilenames;
         MenuSubfolders.IsChecked = _settings.IncludeSubfolders;
         SubfoldersCheck.IsChecked = _settings.IncludeSubfolders;
+        MenuNextSubfolder.IsEnabled = MenuPreviousSubfolder.IsEnabled = _settings.IncludeSubfolders;
         MenuInfoPanel.IsChecked = InfoPanel.Visibility == Visibility.Visible;
         MenuMoreExif.IsChecked = _settings.InfoPanelMoreExif;
         MenuLoop.IsChecked = _settings.SlideshowLoop;
@@ -1021,6 +1023,8 @@ public partial class MainWindow : Window
         if (key == Key.F5) return new(BrowserCommand.Rescan);
         if (key == Key.Enter && mods == ModifierKeys.None && EnterStartsSlideshow()) return new(BrowserCommand.StartSlideshow);
         if (!ctrl) return default;
+        if (mods == ModifierKeys.Control && key == Key.Down) return new(BrowserCommand.NextSubfolder);
+        if (mods == ModifierKeys.Control && key == Key.Up) return new(BrowserCommand.PreviousSubfolder);
         if (key is >= Key.D1 and <= Key.D9) return new(BrowserCommand.OpenPinned, Number: key - Key.D0);
         if (key is >= Key.NumPad1 and <= Key.NumPad9) return new(BrowserCommand.OpenPinned, Number: key - Key.NumPad0);
         return key switch
@@ -1063,7 +1067,28 @@ public partial class MainWindow : Window
                 if (_pins.ForShortcut(input.Number) is { } pin && !PathUtil.SamePath(pin, _currentFolder)) OpenPinned(pin);
                 break;
             case BrowserCommand.MoveSelection: MoveSelection(input.Move); break;
+            case BrowserCommand.NextSubfolder: JumpToSubfolder(+1); break;
+            case BrowserCommand.PreviousSubfolder: JumpToSubfolder(-1); break;
         }
+    }
+
+    private void OnNextSubfolder(object sender, RoutedEventArgs e) => JumpToSubfolder(+1);
+    private void OnPreviousSubfolder(object sender, RoutedEventArgs e) => JumpToSubfolder(-1);
+
+    /// <summary>Ctrl+Down / Ctrl+Up (View menu): selects the first image of the next or previous subfolder.
+    /// <see cref="SubfolderJumper"/> decides which, and what to say.</summary>
+    private void JumpToSubfolder(int direction)
+    {
+        if (!_settings.IncludeSubfolders)
+        {
+            SystemSounds.Beep.Play();
+            StatusText.Text = DisplayText.SubfolderJumpNeedsSubfolders;
+            return;
+        }
+        var result = SubfolderJumper.Jump(_items.Select(i => i.Path).ToList(), Math.Max(0, ThumbList.SelectedIndex), direction);
+        if (result.ShouldBeep) SystemSounds.Beep.Play();
+        else SelectOnly(result.Index);
+        StatusText.Text = result.Message;   // after the selection, which refreshes the status text
     }
 
     private void MoveSelection(GridMove move)

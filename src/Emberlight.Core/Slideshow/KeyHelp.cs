@@ -29,10 +29,10 @@ public static class KeyHelp
 /// <summary>The slideshow help screen's topics, in the order shown. Each platform supplies the key names.</summary>
 public enum SlideshowHelpTopic
 {
-    Next, Previous, InOrder, FirstLast, Folders, Pages,
+    Next, Previous, InOrder, FirstLast, Folders, Subfolders, Pages,
     Timer, StopTimer, QuickTimer, Pause,
     Zoom, ActualSize, ResetView, Rotate, Flip, Pan,
-    Info, MoreExif, Path, Delete, Random, Help, Quit,
+    Info, Exif, MoreExif, Path, Delete, Random, Reshuffle, Help, Quit,
 }
 
 /// <param name="Commands">The commands this line documents (so a test can check that every command is documented).</param>
@@ -58,6 +58,7 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.InOrder, "next / previous in original order (shuffled show)", SlideshowCommand.Next, SlideshowCommand.Previous),
             Entry(SlideshowHelpTopic.FirstLast, "first / last slide", SlideshowCommand.First, SlideshowCommand.Last),
             Entry(SlideshowHelpTopic.Folders, "next / previous folder (same level; skips empty folders)", SlideshowCommand.NextFolder, SlideshowCommand.PreviousFolder),
+            Entry(SlideshowHelpTopic.Subfolders, "first slide of next / previous subfolder (top folder first)", SlideshowCommand.NextSubfolder, SlideshowCommand.PreviousSubfolder),
             Entry(SlideshowHelpTopic.Pages, $"back / forward {SlideshowCommands.PageSize} slides", SlideshowCommand.BackPage, SlideshowCommand.ForwardPage),
         ],
         [
@@ -75,11 +76,13 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.Pan, "pan around when zoomed in", SlideshowCommand.KeypadPan),
         ],
         [
-            Entry(SlideshowHelpTopic.Info, "cycle file info / EXIF / none", SlideshowCommand.CycleInfo),
+            Entry(SlideshowHelpTopic.Info, "file info on / off", SlideshowCommand.ToggleInfo),
+            Entry(SlideshowHelpTopic.Exif, "EXIF data on / off", SlideshowCommand.ToggleExif),
             Entry(SlideshowHelpTopic.MoreExif, "more EXIF", SlideshowCommand.MoreExif),
             Entry(SlideshowHelpTopic.Path, "show full path", SlideshowCommand.TogglePath),
             Entry(SlideshowHelpTopic.Delete, $"move current file to the {trashName}", SlideshowCommand.Delete),
             Entry(SlideshowHelpTopic.Random, "random order on / off (reshuffles when turned on)", SlideshowCommand.ToggleRandom),
+            Entry(SlideshowHelpTopic.Reshuffle, "reshuffle (random order off: jump to a random image)", SlideshowCommand.Reshuffle),
             Entry(SlideshowHelpTopic.Help, "this help", SlideshowCommand.Help),
             Entry(SlideshowHelpTopic.Quit, "quit", SlideshowCommand.Quit),
         ],

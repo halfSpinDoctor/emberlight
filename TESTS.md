@@ -297,6 +297,11 @@ Slideshow navigation logic: current slide, looping, random order, auto-advance, 
   reshuffles the slides (unless that option is off) and keeps the same set of files.
 - **SetRandom toggling keeps the current slide**: Turning random on or off keeps the slide on screen, and turning it
   off restores sort order.
+- **Reshuffle in random mode keeps the slide on screen first and the same files**: Covers the `D` key with random on;
+  the order changes.
+- **Reshuffle with random off jumps to another random slide and carries on in sort order**: Never the slide on
+  screen, lands all over the deck, random stays off, sort order untouched, the next slide follows. A one-slide or
+  empty show is harmless.
 - **random off continues in sort order from the slide on screen; random on again keeps it first and reshuffles**:
   Covers the `S` key. Turning random off continues in sort order from the slide on screen. Turning it back on makes
   that slide first in a new shuffle.
@@ -372,10 +377,11 @@ methods the commands use).
 ### Slideshow overlay
 The info and EXIF overlays: which are showing (`SlideshowOverlay`) and their text (`DisplayText`).
 
-- **I cycles none -> file info -> file info + EXIF -> none**: The I key steps through the three overlay modes.
-- **Shift+I jumps to the EXIF view with more details, then toggles the details**: From any other view it opens the
-  EXIF view with the extra tags; in that view it toggles them.
-- **P toggles the full path and shows the info if it was hidden**: An already open view stays as it is.
+- **I toggles the file info on and off, and E the EXIF data, each without touching the other**: Including the EXIF
+  data showing on its own.
+- **Shift+I shows the EXIF data with more details, then toggles the details**: With the EXIF data off it turns it on
+  with the extra tags; with it on it toggles them. The file info is left alone.
+- **P toggles the full path and shows the info if it was hidden**: Overlays already showing stay as they are.
 - **info line: position and name, then size, file size and zoom**: The full text, with the file name or the full path,
   and without the second line when the slide couldn't be opened.
 - **info line: rotation and flip the user applied**: "rotated 90°" and ", flipped" appear when the slide is turned.
@@ -828,9 +834,23 @@ The state behind the Preferences colour picker.
 The browser's keys as commands (`BrowserCommand`); the Windows key bindings are in `MainWindow`.
 
 - **moving in the grid needs something in the grid; pin keys need the pin; everything else always runs**: Grid moves
-  on an empty grid are left to the list itself; every other command runs; None never does. (The pin keys are tested
+  and the subfolder jumps on an empty grid are left to the list itself; every other command runs; None never does. (The pin keys are tested
   under PinnedFolders.)
 - **an input carries its grid direction**: And the default input is None.
+
+### SubfolderJumper
+Ctrl+Down / Ctrl+Up between the folders of a mixed list (browser grid, slideshow playlist).
+
+- **Down goes to the first image, in list order, of the next folder; the top folder comes first**: In a name-sorted
+  list where folders are interleaved.
+- **Up goes to the previous folder's first image, even from the middle of a folder**
+- **a folder's subfolders follow it; the ends say so and don't wrap**: "No next subfolder" / "No previous subfolder",
+  with a beep.
+- **a single folder, or an empty list, has nowhere to jump**: Also no current image.
+- **folders go in natural order, case-insensitively, by folder rather than by whole path text**: `X2`, `X2\sub`,
+  `x2 b`, `x10`.
+- **slideshow: jumps in the original order, and a shuffled show carries on from there**
+- **slideshow: nothing moves when it can't jump**
 
 ### Key help
 The slideshow help screen (`KeyHelp`, `SlideshowHelp`); the Windows key names are in `SlideshowWindow.HelpKeys`.

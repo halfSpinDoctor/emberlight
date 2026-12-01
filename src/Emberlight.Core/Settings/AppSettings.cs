@@ -57,8 +57,10 @@ public sealed class AppSettings
     public bool StartupSlideshowSubfolders { get; set; }
 
     public bool SlideshowDefaultFullScreen { get; set; } = true;
-    /// <summary>0 = no overlay, 1 = file info, 2 = file info + EXIF (cycled with the "i" key).</summary>
-    public int SlideshowInfoMode { get; set; }
+    /// <summary>The slideshow's file info overlay (toggled with the "i" key).</summary>
+    public bool SlideshowShowInfo { get; set; }
+    /// <summary>The slideshow's EXIF overlay (toggled with the "e" key), independent of the file info.</summary>
+    public bool SlideshowShowExif { get; set; }
     public bool SlideshowShowPath { get; set; }
 
     public double MainWindowWidth { get; set; } = 1100;
@@ -99,7 +101,6 @@ public sealed class AppSettings
         if (!double.IsFinite(FolderTreeWidth)) FolderTreeWidth = 240;
         FolderTreeWidth = Math.Clamp(FolderTreeWidth, 120, 600);
         InfoPanelWidth = double.IsFinite(InfoPanelWidth) ? Math.Clamp(InfoPanelWidth, MinInfoPanelWidth, 800) : 280;
-        SlideshowInfoMode = Math.Clamp(SlideshowInfoMode, 0, 2);
         if (!Enum.IsDefined(IncludeSubfoldersMode)) IncludeSubfoldersMode = SubfolderMode.ResetOnNewTree;
         IgnoredFileTypes ??= new();
         IgnoredTreeRootPatterns ??= new();

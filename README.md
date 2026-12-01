@@ -54,7 +54,10 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
   the thumbnail-size slider. Random is the same setting as Slideshow > Random Order. Shortcuts: `Ctrl+F` toggles
   Subfolders, `Ctrl+S` toggles Random, and `Enter` starts a slideshow even when nothing is selected.
 * **Include subfolders** - by default it switches itself off when you open a folder outside the tree where you
-  switched it on (moving deeper keeps it on). Preferences > View can keep it on instead.
+  switched it on (moving deeper keeps it on). Preferences > View can keep it on instead. While it is on,
+  `Ctrl+Down` / `Ctrl+Up` (View > Next / Previous Subfolder) select the first image of the next or previous folder:
+  the top folder first, then each subfolder in natural name order (a subfolder's own subfolders right after it),
+  whatever the sort order. No wrap-around (a beep and a message at the ends).
 * **Folder tree** - clicking a folder's name expands it, and clicking elsewhere collapses what earlier clicks opened
   (folders opened with the arrow or the keyboard stay open). Folders are read in the background, so a slow disk or
   network share doesn't freeze the window, and a network share without a drive letter (`\\server\share`) gets its own
@@ -82,9 +85,14 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
 * **Random order on/off during a slideshow** - press `S`. Turning it off carries on in sort order from the slide on
   screen; turning it on keeps that slide and reshuffles the rest. A short on-screen message confirms the change. It
   affects only the running slideshow, not the saved setting.
+* **Reshuffle / random jump** - press `D`. With random order on, it shuffles again (the slide on screen stays first).
+  With random order off, it jumps to a random other slide and carries on from there in sort order.
 * **Quit a slideshow** with `Q`, `Esc` or `.`.
 * **Mouse wheel** - wheel up for the previous slide, down for the next (one slide per notch; touchpad scrolling adds
   up to a notch). `Ctrl`+wheel still zooms, and a zoomed-in picture still pans with the wheel.
+* **Next / previous subfolder** - `Ctrl+Down` / `Ctrl+Up` go to the first slide (in the original order) of the next
+  or previous folder among the slides on show, when the slideshow includes subfolders; the top folder is first. A
+  shuffled slideshow stays shuffled from there.
 * **Next / previous folder** - `Ctrl+Right` / `Ctrl+Left` jump to the next or previous folder at the same level of
   the tree (siblings, in the folder tree's natural name order). Folders without images are skipped, there is no
   wrap-around (a beep and a short message at the ends), and a shuffled slideshow stays shuffled. The folder is the

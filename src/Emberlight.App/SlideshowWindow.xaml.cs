@@ -30,6 +30,7 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.InOrder] = "Alt+Right  Alt+Left",
         [SlideshowHelpTopic.FirstLast] = "Home  End",
         [SlideshowHelpTopic.Folders] = "Ctrl+Right  Ctrl+Left",
+        [SlideshowHelpTopic.Subfolders] = "Ctrl+Down  Ctrl+Up",
         [SlideshowHelpTopic.Pages] = "PageUp  PageDown",
         [SlideshowHelpTopic.Timer] = "1-9",
         [SlideshowHelpTopic.StopTimer] = "0",
@@ -42,10 +43,12 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.Flip] = "F",
         [SlideshowHelpTopic.Pan] = "Keypad 1-9",
         [SlideshowHelpTopic.Info] = "I",
+        [SlideshowHelpTopic.Exif] = "E",
         [SlideshowHelpTopic.MoreExif] = "Shift+I",
         [SlideshowHelpTopic.Path] = "P",
         [SlideshowHelpTopic.Delete] = "Delete",
         [SlideshowHelpTopic.Random] = "S",
+        [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -396,9 +399,17 @@ public partial class SlideshowWindow : Window
         bool alt = (mods & ModifierKeys.Alt) != 0;
         bool ctrl = (mods & ModifierKeys.Control) != 0;
         if (ctrl)                                                // leave other Ctrl shortcuts alone
-            return !alt && !shift && key is (Key.Left or Key.Right)
-                ? new(key == Key.Right ? Cmd.NextFolder : Cmd.PreviousFolder)
-                : default;
+        {
+            if (alt || shift) return default;
+            return key switch
+            {
+                Key.Right => new(Cmd.NextFolder),
+                Key.Left => new(Cmd.PreviousFolder),
+                Key.Down => new(Cmd.NextSubfolder),
+                Key.Up => new(Cmd.PreviousSubfolder),
+                _ => default,
+            };
+        }
 
         // ---- digits: auto-advance timer / keypad panning ---------------------------------------
         int digit = key switch
@@ -423,6 +434,7 @@ public partial class SlideshowWindow : Window
         {
             Key.Escape or Key.Q or Key.OemPeriod or Key.Decimal => new(Cmd.Quit),   // '.' and keypad '.'
             Key.S => new(Cmd.ToggleRandom),
+            Key.D => new(Cmd.Reshuffle),
             Key.Space => shift ? new(Cmd.Previous) : new(Cmd.PauseOrNext, InOrder: alt),
             Key.Right or Key.Down => new(Cmd.Next, InOrder: alt),
             Key.Left or Key.Up => new(Cmd.Previous, InOrder: alt),
@@ -437,7 +449,8 @@ public partial class SlideshowWindow : Window
             Key.L => new(Cmd.RotateLeft),
             Key.R => new(Cmd.RotateRight),
             Key.F => new(Cmd.Flip),
-            Key.I => shift ? new(Cmd.MoreExif) : new(Cmd.CycleInfo),
+            Key.I => shift ? new(Cmd.MoreExif) : new(Cmd.ToggleInfo),
+            Key.E => new(Cmd.ToggleExif),
             Key.P => new(Cmd.TogglePath),
             Key.H or Key.OemQuestion => new(Cmd.Help),
             Key.Delete => new(Cmd.Delete),
@@ -451,6 +464,7 @@ public partial class SlideshowWindow : Window
         {
             case Cmd.Quit: Close(); break;
             case Cmd.ToggleRandom: ToggleRandom(); break;
+            case Cmd.Reshuffle: Reshuffle(); break;
 
             case Cmd.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
             case Cmd.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
@@ -463,6 +477,8 @@ public partial class SlideshowWindow : Window
             case Cmd.ForwardPage: Navigate(() => _state.Jump(SlideshowCommands.PageSize)); break;
             case Cmd.NextFolder: _ = JumpToSiblingFolderAsync(+1); break;
             case Cmd.PreviousFolder: _ = JumpToSiblingFolderAsync(-1); break;
+            case Cmd.NextSubfolder: JumpToSubfolder(+1); break;
+            case Cmd.PreviousSubfolder: JumpToSubfolder(-1); break;
 
             case Cmd.StartAutoAdvance:
                 Navigate(() => _state.StartAutoAdvance(input.Value));
@@ -480,7 +496,8 @@ public partial class SlideshowWindow : Window
             case Cmd.RotateRight: RotateCommand(+90); break;
             case Cmd.Flip: FlipCommand(); break;
 
-            case Cmd.CycleInfo: _overlay.Cycle(); UpdateInfo(); break;
+            case Cmd.ToggleInfo: _overlay.ToggleInfo(); UpdateInfo(); break;
+            case Cmd.ToggleExif: _overlay.ToggleExif(); UpdateInfo(); break;
             case Cmd.MoreExif: _overlay.ToggleMoreExif(); UpdateInfo(); break;
             case Cmd.TogglePath: _overlay.TogglePath(); UpdateInfo(); break;
             case Cmd.Help:
@@ -563,18 +580,23 @@ public partial class SlideshowWindow : Window
 
     private void UpdateInfo()
     {
-        InfoPanel.Visibility = _overlay.ShowsInfo ? Visibility.Visible : Visibility.Collapsed;
-        if (!_overlay.ShowsInfo) return;
+        // The file info and the EXIF data are separate switches that share one panel.
+        InfoPanel.Visibility = _overlay.ShowsAny ? Visibility.Visible : Visibility.Collapsed;
+        if (!_overlay.ShowsAny) return;
 
-        InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation);
+        InfoText.Visibility = _overlay.ShowsInfo ? Visibility.Visible : Visibility.Collapsed;
+        if (_overlay.ShowsInfo)
+            InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation);
         if (_overlay.ShowsExif && _state.CurrentFile is { } path)
         {
             ExifText.Text = DisplayText.ExifOverlay(path, _overlay.MoreExif);
+            ExifText.Margin = _overlay.ShowsInfo ? new Thickness(0, 8, 0, 0) : new Thickness(0);
             ExifText.Visibility = Visibility.Visible;
         }
         else
         {
             ExifText.Visibility = Visibility.Collapsed;
+            if (!_overlay.ShowsInfo) InfoPanel.Visibility = Visibility.Collapsed;   // EXIF on, but no slide to read it from
         }
     }
 
@@ -607,6 +629,15 @@ public partial class SlideshowWindow : Window
         if (result.Message is { } message) ShowToast(message);
     }
 
+    /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
+    /// (<see cref="SubfolderJumper"/> decides which, and what to say).</summary>
+    private void JumpToSubfolder(int direction)
+    {
+        var result = _state.JumpSubfolder(direction);   // raises CurrentChanged -> shows the slide
+        if (result.ShouldBeep) SystemSounds.Beep.Play();
+        ShowToast(result.Message);
+    }
+
     /// <summary>
     /// 'S': toggles random order for the running slideshow. The slide on screen never changes. Turning it off
     /// carries on in sort order from this slide; turning it on keeps this slide first and reshuffles the rest.
@@ -618,6 +649,15 @@ public partial class SlideshowWindow : Window
         bool on = !_state.RandomMode;
         _state.SetRandom(on);
         ShowToast(DisplayText.RandomToggled(on));
+        UpdateInfo();
+    }
+
+    /// <summary>'D': shuffles again (the slide on screen stays first) in random order; with random order off, jumps to
+    /// a random slide and carries on in sort order. Like 'S', it affects only this slideshow.</summary>
+    private void Reshuffle()
+    {
+        if (_state.Files.Count == 0) { SystemSounds.Beep.Play(); return; }
+        ShowToast(DisplayText.Reshuffled(_state.Reshuffle()));
         UpdateInfo();
     }
 

@@ -227,6 +227,12 @@ public sealed class RandomizableList<T> : IReadOnlyList<T>
     /// <summary>Index in the ordered sequence of the item at working index <paramref name="index"/>.</summary>
     public int OrderedIndexFromIndex(int index) => _randomized ? _randomToOrdered[index] : index;
 
+    /// <summary>The items in their original order (the working order itself when not randomized).</summary>
+    public IReadOnlyList<T> OrderedItems => Sequence;
+
+    /// <summary>Working index of the item at <paramref name="orderedIndex"/> in <see cref="OrderedItems"/>.</summary>
+    public int IndexFromOrderedIndex(int orderedIndex) => ToWorkingIndex(orderedIndex);
+
     /// <summary>Working index of the item that follows this one in the original order, or NotFound.</summary>
     public int IndexOfNextInOrder(int index)
     {

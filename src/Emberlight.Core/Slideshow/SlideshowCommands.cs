@@ -17,6 +17,9 @@ public enum SlideshowCommand
     ForwardPage,
     NextFolder,
     PreviousFolder,
+    /// <summary>Ctrl+Down / Ctrl+Up: first slide of the next / previous subfolder (see <see cref="SubfolderJumper"/>).</summary>
+    NextSubfolder,
+    PreviousSubfolder,
     /// <summary>Starts auto-advance every <see cref="SlideshowInput.Value"/> seconds, moving on once if it was off.</summary>
     StartAutoAdvance,
     /// <summary>Sets auto-advance to <see cref="SlideshowInput.Value"/> seconds (0 = off) without moving.</summary>
@@ -30,12 +33,15 @@ public enum SlideshowCommand
     RotateLeft,
     RotateRight,
     Flip,
-    CycleInfo,
+    ToggleInfo,
+    ToggleExif,
     MoreExif,
     TogglePath,
     Help,
     Delete,
     ToggleRandom,
+    /// <summary>D: shuffles again; with random order off, jumps to a random slide instead.</summary>
+    Reshuffle,
     Quit,
 }
 

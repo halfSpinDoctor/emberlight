@@ -49,7 +49,7 @@ first use. WPF can't be trimmed; don't enable PublishTrimmed.
 drop). When adding a feature, write the logic in Core with tests first and keep the WPF side to glue.
 Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (folders only, no sub-namespaces):
 - **Browser/** - `FileListing` (sorted grid items, `Reconcile`), `SubfolderScope`, `BrowserCommands` (keys as
-  commands), `PinnedFolders`, `FolderTreeRoots`/`TreeChildren`, `ClickExpandTracker`, `ThumbnailGridMath`, `ThumbnailScheduler`.
+  commands), `SubfolderJumper`, `PinnedFolders`, `FolderTreeRoots`/`TreeChildren`, `ClickExpandTracker`, `ThumbnailGridMath`, `ThumbnailScheduler`.
 - **Slideshow/** - `SlideshowState` (navigation), `SlideshowCommands`, `KeyHelp`/`SlideshowHelp`, `FolderJumper`
   (Ctrl+Right/Left), `SlideshowFollow`, `SlidePreload`, `WindowFit`, `WheelStepper`.
 - **Imaging/** - `ExifReader`/`ExifData`, `ImageOrientation`, `ImageInfo`, `DecodePolicy`, `GifAnimation`
@@ -194,8 +194,18 @@ are timing based and could be flaky on a loaded CI machine.
   keyboard navigation neither auto-expands nor auto-collapses. A folder's subfolders are re-read every time it is
   expanded, and live for the folder on screen (the watcher's `FoldersChanged`) and on F5; the update adds and removes
   entries in place (`TreeChildren.Compare`), so open folders stay open.
+- **Ctrl+Down / Ctrl+Up (subfolder jump)**, browser (View > Next/Previous Subfolder, greyed out unless Include
+  subfolders is on) and slideshow: select/show the first image of the next/previous folder among the listed images
+  (`SubfolderJumper` in `Browser/`: top folder first, then a depth-first walk in natural name order, so a folder is
+  followed by its own subfolders), whatever the sort order. "First" is by the grid's order (slideshow: the unshuffled
+  order; a shuffled show stays shuffled). Up always goes to the previous folder, not to the start of the current one.
+  No wrap-around (beep + message). In the browser this replaces the ListBox's Ctrl+Up/Down focus-without-selecting.
+  Not yet run on Windows.
 - **Slideshow `S`:** toggles random for the *running* slideshow only (does not change the saved setting). Off = continue in
   sort order from the current slide; on = current slide first, rest reshuffled. Shows a toast. Quit keys: `Q`, `Esc`, `.`.
+- **Slideshow `D`:** random on = reshuffle (current slide first); random off = jump to a random *other* slide and
+  carry on in sort order (random stays off; the user changed this from "turn random on" after trying it). Toast says
+  which. Running slideshow only, like `S`.
 - **Slideshow mouse wheel:** up = previous slide, down = next, one slide per notch (`WheelStepper` adds up touchpad
   steps). Ctrl+wheel zooms, and a zoomed-in picture pans with the wheel instead (the viewer handles those first).
 - **"Open with" / files on the command line:** start a slideshow (if the preference is on) with the browser opened
