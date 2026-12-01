@@ -48,10 +48,27 @@ public sealed class FileListing<TItem> where TItem : class
             foreach (var item in list) _items.Add(item);
         });
         Order = order;
-        Comparer = FileComparers.For(order, _meta);
+        Comparer = BuildComparer();
     }
 
     public SortOrder Order { get; private set; }
+
+    /// <summary>The folder whose subfolders' images are kept together (<see cref="FolderGroups"/>), or null for no grouping.</summary>
+    public string? GroupRoot { get; private set; }
+
+    /// <summary>Turns grouping by folder on (for the images under <paramref name="root"/>) or off (null). Doesn't move
+    /// anything: see <see cref="SortAsync"/>.</summary>
+    public void SetGrouping(string? root)
+    {
+        GroupRoot = root;
+        Comparer = BuildComparer();
+    }
+
+    private IComparer<string> BuildComparer()
+    {
+        var byOrder = FileComparers.For(Order, _meta);
+        return GroupRoot == null ? byOrder : FolderGroups.Comparer(byOrder, GroupRoot);
+    }
 
     /// <summary>Compares paths in <see cref="Order"/>. Safe to use on a worker thread (the metadata cache locks).</summary>
     public IComparer<string> Comparer { get; private set; }
@@ -68,7 +85,7 @@ public sealed class FileListing<TItem> where TItem : class
     {
         Order = order;
         _meta.Clear();
-        Comparer = FileComparers.For(order, _meta);
+        Comparer = BuildComparer();
     }
 
     /// <summary>Forgets cached dates and sizes, e.g. before listing another folder.</summary>

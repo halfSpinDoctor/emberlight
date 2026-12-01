@@ -852,6 +852,18 @@ Ctrl+Down / Ctrl+Up between the folders of a mixed list (browser grid, slideshow
 - **slideshow: jumps in the original order, and a shuffled show carries on from there**
 - **slideshow: nothing moves when it can't jump**
 
+### FolderGroups
+View > Group by Folder: keeping each subfolder's images together, and the marker on the first image of each.
+
+- **an image belongs to the folder itself or to the subfolder of it that it is inside, one level deep**: Deeper
+  folders belong to the top-level subfolder; a trailing separator on the root is fine; outside the root is no group.
+- **the marker label is the subfolder's name on the first image of its group only**: None for the folder's own
+  images or while the group continues; the name as it is on disk.
+- **grouped order: the folder's own images, then each subfolder in natural order, the sort order inside each**: Through
+  `FileListing.SetGrouping`; without grouping the folders mix by name.
+- **a descending sort reverses the order inside each group, not the groups**
+- **a new file is inserted into its group**: `Upsert` with grouping on.
+
 ### Key help
 The slideshow help screen (`KeyHelp`, `SlideshowHelp`); the Windows key names are in `SlideshowWindow.HelpKeys`.
 

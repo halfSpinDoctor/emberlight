@@ -30,6 +30,20 @@ public sealed class VirtualizingGridPanel : VirtualizingPanel, IScrollInfo
         new FrameworkPropertyMetadata(104.0, FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsArrange),
         value => value is double d && double.IsFinite(d) && d > 0);
 
+    /// <summary>Gives the label for the marker on the item at an index, or null (Group by Folder). It is looked up
+    /// for the visible cells each time they are arranged, and stored on their containers as <see cref="GroupLabel"/>.</summary>
+    public static readonly DependencyProperty GroupLabelerProperty = DependencyProperty.Register(
+        nameof(GroupLabeler), typeof(Func<int, string?>), typeof(VirtualizingGridPanel),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsArrange));
+
+    /// <summary>The marker label of a cell's container (set by the panel); the item template shows it.</summary>
+    public static readonly DependencyProperty GroupLabelProperty = DependencyProperty.RegisterAttached(
+        "GroupLabel", typeof(string), typeof(VirtualizingGridPanel), new PropertyMetadata(null));
+
+    public Func<int, string?>? GroupLabeler { get => (Func<int, string?>?)GetValue(GroupLabelerProperty); set => SetValue(GroupLabelerProperty, value); }
+    public static string? GetGroupLabel(DependencyObject o) => (string?)o.GetValue(GroupLabelProperty);
+    public static void SetGroupLabel(DependencyObject o, string? value) => o.SetValue(GroupLabelProperty, value);
+
     /// <summary>Width of one cell including its margin.</summary>
     public double ItemWidth { get => (double)GetValue(ItemWidthProperty); set => SetValue(ItemWidthProperty, value); }
     /// <summary>Height of one cell including its margin.</summary>
@@ -73,10 +87,12 @@ public sealed class VirtualizingGridPanel : VirtualizingPanel, IScrollInfo
     {
         if (_generator == null) return finalSize;
         var children = InternalChildren;
+        var labeler = GroupLabeler;
         for (int i = 0; i < children.Count; i++)
         {
             int index = _generator.IndexFromGeneratorPosition(new GeneratorPosition(i, 0));
             if (index < 0) continue;
+            SetGroupLabel(children[i], labeler?.Invoke(index));
             var (x, y) = ThumbnailGridMath.CellOrigin(index, _columns, ItemWidth, ItemHeight);
             children[i].Arrange(new Rect(x, y - _offset, ItemWidth, ItemHeight));
         }

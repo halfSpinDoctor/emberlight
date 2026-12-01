@@ -492,6 +492,7 @@ public partial class MainWindow : Window
         _currentFolder = path;
         HighlightCurrentPin();
         RunOnWatcherQueue(_watcher.Stop);
+        ApplyGrouping();                // before the sorter below is captured
         _listing.ResetMetadata();
         if (inPlace)
         {
@@ -837,7 +838,9 @@ public partial class MainWindow : Window
         MenuShowFilenames.IsChecked = _view.ShowFilenames;
         MenuSubfolders.IsChecked = _settings.IncludeSubfolders;
         SubfoldersCheck.IsChecked = _settings.IncludeSubfolders;
-        MenuNextSubfolder.IsEnabled = MenuPreviousSubfolder.IsEnabled = _settings.IncludeSubfolders;
+        MenuGroupByFolder.IsChecked = _settings.GroupByFolder;
+        MenuGroupByFolder.IsEnabled = _settings.IncludeSubfolders;
+        MenuNextSubfolder.IsEnabled =MenuPreviousSubfolder.IsEnabled = _settings.IncludeSubfolders;
         MenuInfoPanel.IsChecked = InfoPanel.Visibility == Visibility.Visible;
         MenuMoreExif.IsChecked = _settings.InfoPanelMoreExif;
         MenuLoop.IsChecked = _settings.SlideshowLoop;
@@ -1436,7 +1439,28 @@ public partial class MainWindow : Window
         SubfoldersCheck.IsChecked = on;
         Rescan();
     }
-    private void OnToggleInfoPanel(object sender, RoutedEventArgs e) => SetInfoPanelVisible(InfoPanel.Visibility != Visibility.Visible);
+
+    /// <summary>View &gt; Group by Folder: keeps each subfolder's images together and marks where each begins
+    /// (<see cref="FolderGroups"/>); only does anything while Include subfolders is on.</summary>
+    private async void OnToggleGroupByFolder(object sender, RoutedEventArgs e)
+    {
+        _settings.GroupByFolder = MenuGroupByFolder.IsChecked;
+        ApplyGrouping();
+        try { await ApplySortAsync(_listing.Order); }     // re-sorts what is on screen with or without the grouping
+        catch (Exception ex) { StatusText.Text = ex.Message; }
+    }
+
+    /// <summary>Points the listing's order and the grid's markers at the folder on screen, or switches grouping off.</summary>
+    private void ApplyGrouping()
+    {
+        string? root = _settings.GroupByFolder && _settings.IncludeSubfolders ? _currentFolder : null;
+        _listing.SetGrouping(root);
+        _view.GroupLabeler = root == null ? null : index => index >= 0 && index < _items.Count
+            ? FolderGroups.StartLabel(index > 0 ? _items[index - 1].Path : null, _items[index].Path, root)
+            : null;
+    }
+
+    private void OnToggleInfoPanel(object sender, RoutedEventArgs e) =>SetInfoPanelVisible(InfoPanel.Visibility != Visibility.Visible);
     private void OnToggleMoreExif(object sender, RoutedEventArgs e) { _settings.InfoPanelMoreExif = MenuMoreExif.IsChecked; UpdateInfoPanel(); }
     private void OnLarger(object sender, RoutedEventArgs e) => _view.CellWidth += ThumbnailGridMath.SizeStep;
     private void OnSmaller(object sender, RoutedEventArgs e) => _view.CellWidth -= ThumbnailGridMath.SizeStep;
