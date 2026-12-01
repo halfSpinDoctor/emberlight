@@ -53,6 +53,9 @@ music** (the user listens on wired speakers, mostly electronic music with the be
     predicted grid beats (every second one above the halving limit), earlier/later by `BeatLeadMs`.
   - Rewritten 2026-11-30 (v1 was onset peak-picking + interval histogram: read tempo 20-40 BPM high on syncopated
     electronic music and advanced on arbitrary hits instead of the beat).
+- **Tuning tool:** `mac/tools/beatlab` runs any audio file through the app's own beat-tracking source files and prints
+  tempo, confidence and lock over time (plus per-band autocorrelation with `--bands`); not in the solution. Use it, not
+  only the synthetic tests, when changing `BeatTracker`/`OnsetEnvelope`. See its README.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer
@@ -107,6 +110,7 @@ The net8-era `PublishTrimmed=true` + `LinkMode=None` pair was dropped for net10 
     cd mac && dotnet run --project Emberlight.Mac -p:ValidateXcodeVersion=false
     dotnet run --project tests/Emberlight.Tests          # Core tests (net10.0)
     cd mac && dotnet run --project Emberlight.Mac.Tests  # Mac-only pure logic, once any exists (net10.0)
+    cd mac && dotnet run --project tools/beatlab -c Release -- song.m4a --expect 128   # beat tracker on a real track (see tools/beatlab/README.md)
 
 ## Mac-only settings
 `MacSettings` (`Emberlight.Mac/MacSettings.cs`, saved as `mac-settings.json` beside `settings.json`, linked into

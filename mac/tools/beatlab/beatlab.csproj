@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Offline lab for the beat tracker: runs an audio file through the app's real beat-detection code and prints what
+       it makes of it. Plain net10.0 (no AppKit), not part of Emberlight.Mac.sln, and nothing in the app depends on it.
+       See README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>BeatLab</RootNamespace>
+  </PropertyGroup>
+
+  <!-- The same source files the app compiles (the pure ones: no AppKit, no Core Audio), so results are the app's. -->
+  <ItemGroup>
+    <Compile Include="..\..\Emberlight.Mac\Audio\Fft.cs" Link="Audio\Fft.cs" />
+    <Compile Include="..\..\Emberlight.Mac\Audio\OnsetEnvelope.cs" Link="Audio\OnsetEnvelope.cs" />
+    <Compile Include="..\..\Emberlight.Mac\Audio\BeatTracker.cs" Link="Audio\BeatTracker.cs" />
+    <Compile Include="..\..\Emberlight.Mac\Audio\BeatAnalyzer.cs" Link="Audio\BeatAnalyzer.cs" />
+    <Compile Include="..\..\Emberlight.Mac\Audio\BeatDiagnostics.cs" Link="Audio\BeatDiagnostics.cs" />
+  </ItemGroup>
+
+</Project>
