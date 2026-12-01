@@ -31,7 +31,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.InOrder] = "Option+Right  Option+Left",
         [SlideshowHelpTopic.FirstLast] = "Home  End",
         [SlideshowHelpTopic.Folders] = "Ctrl+Right  Ctrl+Left",
-        [SlideshowHelpTopic.Subfolders] = "Ctrl+Down  Ctrl+Up",
+        [SlideshowHelpTopic.Subfolders] = ".  ,",
         [SlideshowHelpTopic.Pages] = "Page Up  Page Down",
         [SlideshowHelpTopic.Timer] = "1-9",
         [SlideshowHelpTopic.StopTimer] = "0",
@@ -51,7 +51,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Random] = "S",
         [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.Help] = "H  ?",
-        [SlideshowHelpTopic.Quit] = "Q  Esc  .",
+        [SlideshowHelpTopic.Quit] = "Q  Esc  /",
     };
 
     private const string BeatHelp =
@@ -288,7 +288,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (result.Message is { } message) ShowToast(message);
     }
 
-    /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
+    /// <summary>. / , : the first slide of the next or previous subfolder among the slides on show
     /// (<see cref="SubfolderJumper"/> decides which, and what to say).</summary>
     private void JumpToSubfolder(int direction)
     {

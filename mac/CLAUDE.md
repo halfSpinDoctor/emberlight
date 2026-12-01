@@ -84,10 +84,11 @@ music** (the user listens on wired speakers, mostly electronic music with the be
 ## Synced with `main` on 2026-12-01 (merged into `beatdetect`)
 Brought across from the Windows changes: slideshow `I` = file info on/off and new `E` = EXIF on/off (separate switches;
 `OverlayPanel.Show` can now show the EXIF block alone), `D` = reshuffle (random off: jump to a random image),
-Ctrl+Down / Ctrl+Up = next/previous subfolder (slideshow, and View > Next/Previous Subfolder in the browser, enabled
-only while Include Subfolders is on). Core does the logic (`SubfolderJumper`, `SlideshowState.JumpSubfolder/Reshuffle`);
-the Mac side is key map, help keys and glue. Built and unit tested; **not yet run by hand** (Ctrl+Up/Down may be
-Mission Control shortcuts on some Macs; the user already confirmed Ctrl+Left/Right are free).
+`.` / `,` (the `>` `<` keys) = next/previous subfolder (slideshow, and View > Next/Previous Subfolder in the browser via the
+key monitor, enabled only while Include Subfolders is on). Ctrl+Down/Up are taken by macOS, so Mac differs from Windows
+here, and the slideshow quits with `/` (not `.`) on Mac; Core and Windows are unchanged. Core does the logic (`SubfolderJumper`, `SlideshowState.JumpSubfolder/Reshuffle`);
+the Mac side is key map, help keys and glue. Built and unit tested; **not yet run by hand** (Ctrl+Left/Right folder
+jumps are free on the user's Macs).
 
 ## Toolchain: `net10.0-macos`, minimum macOS 15 - changed 2026-11-25
 At the user's request the Mac app moved from `net8.0-macos` (macOS 10.15+, kept for macOS 12 support on the old

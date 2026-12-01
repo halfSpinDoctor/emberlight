@@ -176,9 +176,16 @@ internal sealed class MainWindowController : NSWindowController
             | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ShiftKeyMask;
         _returnKeyMonitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown, evt =>
         {
-            if (evt.KeyCode == keyReturn && (evt.ModifierFlags & relevantMods) == 0 && evt.Window == Window)
+            if (evt.Window != Window || (evt.ModifierFlags & relevantMods) != 0) return evt;
+            if (evt.KeyCode == keyReturn)
             {
                 StartSlideshow();
+                return null!;
+            }
+            // . and , (the > and < keys) = next / previous subfolder, as in the slideshow.
+            if (evt.CharactersIgnoringModifiers is "." or ",")
+            {
+                JumpToSubfolder(evt.CharactersIgnoringModifiers == "." ? +1 : -1);
                 return null!;
             }
             return evt;
@@ -538,19 +545,12 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(subfoldersItem);
         _subfoldersMenuItem = subfoldersItem;
 
-        // Ctrl+Down / Ctrl+Up as in Windows (and the slideshow here); only available while Include Subfolders is on.
-        _nextSubfolderMenuItem = new NSMenuItem("Next Subfolder")
-        {
-            KeyEquivalent = ((char)NSKey.DownArrow).ToString(),
-            KeyEquivalentModifierMask = NSEventModifierMask.ControlKeyMask | NSEventModifierMask.FunctionKeyMask,
-        };
+        // . and , (handled by the key monitor in the constructor, since a menu key equivalent can't be a bare key
+        // here); only available while Include Subfolders is on.
+        _nextSubfolderMenuItem = new NSMenuItem("Next Subfolder  ( . )");
         _nextSubfolderMenuItem.Activated += (_, _) => JumpToSubfolder(+1);
         menu.AddItem(_nextSubfolderMenuItem);
-        _previousSubfolderMenuItem = new NSMenuItem("Previous Subfolder")
-        {
-            KeyEquivalent = ((char)NSKey.UpArrow).ToString(),
-            KeyEquivalentModifierMask = NSEventModifierMask.ControlKeyMask | NSEventModifierMask.FunctionKeyMask,
-        };
+        _previousSubfolderMenuItem = new NSMenuItem("Previous Subfolder  ( , )");
         _previousSubfolderMenuItem.Activated += (_, _) => JumpToSubfolder(-1);
         menu.AddItem(_previousSubfolderMenuItem);
         menu.AddItem(NSMenuItem.SeparatorItem);
@@ -742,7 +742,7 @@ internal sealed class MainWindowController : NSWindowController
             _ = _tree.RefreshChildrenAsync(node);
     }
 
-    /// <summary>Ctrl+Down / Ctrl+Up (View menu): selects the first image of the next or previous subfolder.
+    /// <summary>. / , (View menu): selects the first image of the next or previous subfolder.
     /// <see cref="SubfolderJumper"/> decides which, and what to say.</summary>
     private void JumpToSubfolder(int direction)
     {

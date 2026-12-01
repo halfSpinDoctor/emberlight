@@ -56,8 +56,6 @@ internal static class SlideshowCommandMap
         {
             if (code == KeyRight) return new SlideshowInput(SlideshowCommand.NextFolder);
             if (code == KeyLeft) return new SlideshowInput(SlideshowCommand.PreviousFolder);
-            if (code == KeyDown) return new SlideshowInput(SlideshowCommand.NextSubfolder);
-            if (code == KeyUp) return new SlideshowInput(SlideshowCommand.PreviousSubfolder);
         }
         if (cmd || ctrl) return default;   // leave other Ctrl shortcuts alone (as Windows does)
 
@@ -90,7 +88,9 @@ internal static class SlideshowCommandMap
 
         return chars[0] switch
         {
-            'q' or 'Q' or '.' => new SlideshowInput(SlideshowCommand.Quit),
+            'q' or 'Q' or '/' => new SlideshowInput(SlideshowCommand.Quit),   // '/' (not '.': that is next subfolder)
+            '.' or '>' => new SlideshowInput(SlideshowCommand.NextSubfolder),
+            ',' or '<' => new SlideshowInput(SlideshowCommand.PreviousSubfolder),
             's' or 'S' => new SlideshowInput(SlideshowCommand.ToggleRandom),
             'd' or 'D' => new SlideshowInput(SlideshowCommand.Reshuffle),
             '0' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0),
