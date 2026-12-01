@@ -184,6 +184,19 @@ internal static class BeatTests
             T.True(Math.Abs(VizMath.FreqToFraction(Math.Sqrt(20 * 20000.0)) - 0.5) < 1e-9, "the geometric mean sits in the middle");
             T.Eq(0.0, VizMath.FreqToFraction(1));
             T.Eq(1.0, VizMath.FreqToFraction(96000));
+            T.Eq(0.0, VizMath.SpectrumFraction(30));
+            T.Eq(1.0, VizMath.SpectrumFraction(12000));
+            // A tone in one FFT bin lights the bar around it and no bar a long way off.
+            var mags = new float[513]; mags[43] = 1f;   // 43 * 48000/1024 = 2016 Hz
+            var barsDb = VizMath.SpectrumBarsDb(mags, 48000, 1024, 48);
+            int loudest = Array.IndexOf(barsDb, barsDb.Max());
+            double loudestHz = 30 * Math.Pow(12000 / 30.0, (loudest + 0.5) / 48);
+            T.True(Math.Abs(loudestHz - 2016) < 300, "the loudest bar is at the tone");
+            T.True(barsDb[0] <= -99 && barsDb[^1] <= -99, "bars far from the tone are silent");
+            // Narrower than a bin (bass): interpolates, so bars between two loud bins are not all equal.
+            var bass = new float[513]; bass[1] = 1f; bass[2] = 0.5f;
+            var bassDb = VizMath.SpectrumBarsDb(bass, 48000, 1024, 48);
+            T.True(bassDb.Take(8).Distinct().Count() > 3, "bass bars ramp between FFT bins");
         });
         T.Run("tempo, dB and time axes", () =>
         {

@@ -67,7 +67,7 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   non-key `NSPanel` added as a child of the slideshow window (so it stays above it, at its level and in its Space), draggable
   by its background, redrawn at 30 Hz from `BeatAnalyzer.Diagnostics()` (a locked snapshot: latest FFT magnitudes, band
   levels/flux, the last 5.5 s of the onset curve, the tempo score curve, candidates, grid, thresholds). Three graphs:
-  spectrum (log frequency, dB, band boundaries and per-band flux), onset strength (activity-floor and 30%-of-peak silence
+  spectrum (48 log-spaced bars, 30 Hz-12 kHz = the range the tracker uses, dB, coloured by tracker band, peak-hold marks, band boundaries and per-band flux numbers; `VizMath.SpectrumBarsDb`; changed 2026-12-01 from a line over all FFT bins, whose far left was empty and bass coarse), onset strength (activity-floor and 30%-of-peak silence
   thresholds, beat grid with the advancing beats in green, 0.5 s of predicted beats), tempo score (y axis auto-scales to the best
   score, `VizMath.AutoScaleMax`; lock/release
   confidence lines, halving limit, candidates, tracked tempo). The axis maths is `VizMath` (tested); the drawing is

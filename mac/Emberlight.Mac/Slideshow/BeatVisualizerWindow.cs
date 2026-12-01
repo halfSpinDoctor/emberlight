@@ -126,41 +126,52 @@ internal sealed class BeatVisualizerView : NSView
 
     // ---- spectrum ----
 
+    private const int SpectrumBars = 48;
+    private static readonly NSColor[] BandColors = [C(235, 90, 90), C(240, 150, 70), C(235, 210, 80), C(110, 210, 120), C(80, 190, 230), C(150, 130, 240)];
+    private readonly double[] _peaks = new double[SpectrumBars];
+
     private void DrawSpectrum(BeatDiagnostics d, CGRect r)
     {
-        Panel(r, "spectrum (20 Hz - 20 kHz, dB)   number per band = flux this frame");
+        Panel(r, "spectrum (30 Hz - 12 kHz, dB)   bars = level, line = peak hold, number = band flux");
 
-        // Band boundaries, alternating tint and the flux of each band this frame.
-        for (int b = 0; b < d.BandFlux.Length; b++)
-        {
-            double x0 = X(r, VizMath.FreqToFraction(d.BandEdgesHz[b])), x1 = X(r, VizMath.FreqToFraction(d.BandEdgesHz[b + 1]));
-            (b % 2 == 0 ? BandTintA : BandTintB).SetFill();
-            NSBezierPath.FillRect(new CGRect(x0, r.Y, x1 - x0, r.Height));
-            double bar = Math.Min(1, d.BandFlux[b] / 3.0) * r.Height * 0.4;
-            Orange.ColorWithAlphaComponent(0.45f).SetFill();
-            NSBezierPath.FillRect(new CGRect(x0 + 1, r.Bottom - bar, x1 - x0 - 2, bar));
-            Label($"{d.BandFlux[b]:0.0}", (x0 + x1) / 2, r.Y + 14, d.BandFlux[b] > 0.3 ? Orange : Dim, 9, center: true);
-            VLine(x0, r.Y, r.Bottom, Grid);
-        }
-        VLine(X(r, VizMath.FreqToFraction(d.BandEdgesHz[^1])), r.Y, r.Bottom, Grid);
-
-        // dB grid and frequency labels.
+        // dB grid behind the bars.
         foreach (int db in new[] { -20, -40, -60, -80 })
         {
             double y = Y(r, VizMath.DbToFraction(db));
             HLine(r.X, r.Right, y, Grid);
             Label($"{db}", r.X + 2, y - 11, Dim, 8);
         }
-        foreach (double hz in new[] { 100.0, 1000, 10000 })
-            Label(hz >= 1000 ? $"{hz / 1000:0}k" : $"{hz:0}", X(r, VizMath.FreqToFraction(hz)), r.Bottom + 1, Dim, 8, center: true);
 
-        var points = new List<CGPoint>();
-        for (int bin = 1; bin < d.Magnitudes.Length; bin++)
+        // One bar per 1/5.6 octave, coloured by the beat tracker's band it falls in. Peak marks fall slowly.
+        var bars = VizMath.SpectrumBarsDb(d.Magnitudes, d.SampleRate, d.FrameSize, SpectrumBars);
+        double ratio = Math.Pow(VizMath.SpectrumMaxHz / VizMath.SpectrumMinHz, 1.0 / SpectrumBars);
+        for (int i = 0; i < SpectrumBars; i++)
         {
-            double hz = (double)bin * d.SampleRate / d.FrameSize;
-            points.Add(new CGPoint(X(r, VizMath.FreqToFraction(hz)), Y(r, VizMath.DbToFraction(VizMath.MagnitudeDb(d.Magnitudes[bin])))));
+            double lo = VizMath.SpectrumMinHz * Math.Pow(ratio, i), hi = lo * ratio;
+            double x0 = X(r, VizMath.SpectrumFraction(lo)), x1 = X(r, VizMath.SpectrumFraction(hi));
+            int band = 0;
+            while (band < BandColors.Length - 1 && Math.Sqrt(lo * hi) >= d.BandEdgesHz[band + 1]) band++;
+            double top = Y(r, VizMath.DbToFraction(bars[i]));
+            BandColors[band].SetFill();
+            NSBezierPath.FillRect(new CGRect(x0 + 0.5, top, Math.Max(1, x1 - x0 - 1), r.Bottom - top));
+
+            _peaks[i] = Math.Max(bars[i], _peaks[i] - 1.2);   // about 36 dB per second at 30 Hz redraws
+            double py = Y(r, VizMath.DbToFraction(_peaks[i]));
+            White.SetFill();
+            NSBezierPath.FillRect(new CGRect(x0 + 0.5, py, Math.Max(1, x1 - x0 - 1), 1.5));
         }
-        Polyline(points, Blue, 1.2);
+
+        // Band boundaries and the flux of each band this frame.
+        for (int b = 0; b < d.BandFlux.Length; b++)
+        {
+            double x0 = X(r, VizMath.SpectrumFraction(d.BandEdgesHz[b])), x1 = X(r, VizMath.SpectrumFraction(d.BandEdgesHz[b + 1]));
+            VLine(x0, r.Y, r.Bottom, Grid);
+            Label($"{d.BandFlux[b]:0.0}", (x0 + x1) / 2, r.Y + 2, d.BandFlux[b] > 0.3 ? Orange : Dim, 9, center: true);
+        }
+        VLine(X(r, VizMath.SpectrumFraction(d.BandEdgesHz[^1])), r.Y, r.Bottom, Grid);
+
+        foreach (double hz in new[] { 50.0, 100, 200, 500, 1000, 2000, 5000, 10000 })
+            Label(hz >= 1000 ? $"{hz / 1000:0}k" : $"{hz:0}", X(r, VizMath.SpectrumFraction(hz)), r.Bottom + 1, Dim, 8, center: true);
     }
 
     // ---- onset strength ----
