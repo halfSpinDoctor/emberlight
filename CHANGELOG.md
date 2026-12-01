@@ -3,7 +3,7 @@
 Each release's notes. The release workflow copies the section for the tag it is building into the GitHub release,
 above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have only that automatic list.
 
-## Unreleased
+## v0.2.3 - 2026-12-01
 
 **New**
 
