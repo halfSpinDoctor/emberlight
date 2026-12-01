@@ -11,9 +11,12 @@ internal readonly record struct BeatAdvance(double BeatTime, double FireTime);
 /// Finds the tempo and the beat phase in an onset-strength curve (<see cref="OnsetEnvelope"/>) and predicts the
 /// beats, so slides change on the beat itself rather than on whichever sound happens to arrive.
 /// <list type="number">
-/// <item><b>Tempo:</b> every 0.5 s, autocorrelate the last 5-30 s of the curve. A tempo's score is how strongly the
-/// music repeats one, two and four beats apart (weights 1, 0.5, 0.25), times a gentle preference for tempos near
-/// 120 BPM. Counting the 2- and 4-beat repeats is what stops a syncopated pattern (hits 3/4 of a beat apart) from
+/// <item><b>Tempo:</b> every 0.5 s, autocorrelate the last 5-30 s. The signal is the six band fluxes, each divided by
+/// its own spread over the window (so a quiet band that carries the beat counts as much as a loud one that doesn't)
+/// with the two bass bands doubled, added up and smoothed over about 5 frames (so a few milliseconds of timing
+/// jitter don't spoil the match). A tempo's score is how strongly that repeats one, two and four beats apart (weights
+/// 1, 0.5, 0.25), times a gentle preference for tempos near 120 BPM; the tempo itself is then refined on the score
+/// without the preference, which would otherwise pull it toward 120. Counting the 2- and 4-beat repeats is what stops a syncopated pattern (hits 3/4 of a beat apart) from
 /// beating the real pulse. A new tempo replaces the current one only after it won three updates in a row.</item>
 /// <item><b>Phase:</b> a comb of the last 16 beats (older ones count less) is slid over the curve; the offset where it
 /// collects the most onset strength is where the beats fall. The beat grid moves toward each new estimate by 35%, so
@@ -34,11 +37,18 @@ internal sealed class BeatTracker
     private const double LagStep = 0.25;            // frames
     private const double PriorBpm = 120, PriorSigmaOctaves = 0.8;
     private const double GridPull = 0.35;
+    /// <summary>How much each band counts (the two bass bands, where the kick lives, count double).</summary>
+    private static readonly double[] BandWeights = { 2, 2, 1, 1, 1, 1 };
+    /// <summary>A band's spread is padded by this fraction of the average spread, so a band with nothing in it
+    /// (silence, or no highs in a bass-only intro) isn't blown up into noise.</summary>
+    private const double NormalizationPad = 0.1;
 
     private readonly double _hop;
     private readonly BeatOptions _options;
     private readonly int _capacity, _updateEvery;
     private readonly List<float> _env = new();
+    private List<float>[]? _bands;
+    private double[] _combined = Array.Empty<double>();
     private double _lastTime;
     private int _frameCount;
 
@@ -104,11 +114,18 @@ internal sealed class BeatTracker
     internal static bool NextConfident(bool was, double confidence, double lockAt, double releaseBelow)
         => was ? confidence >= releaseBelow : confidence >= lockAt;
 
-    public void AddFrame(double centreTime, float value)
+    public void AddFrame(double centreTime, float value, float[] bandFlux)
     {
+        _bands ??= Enumerable.Range(0, bandFlux.Length).Select(_ => new List<float>()).ToArray();
         _env.Add(value);
+        for (int b = 0; b < _bands.Length; b++) _bands[b].Add(bandFlux[b]);
         _lastTime = centreTime;
-        if (_env.Count > _capacity + 256) _env.RemoveRange(0, _env.Count - _capacity);
+        if (_env.Count > _capacity + 256)
+        {
+            int drop = _env.Count - _capacity;
+            _env.RemoveRange(0, drop);
+            foreach (var band in _bands) band.RemoveRange(0, drop);
+        }
         if (++_frameCount % _updateEvery == 0) Update();
     }
 
@@ -130,9 +147,14 @@ internal sealed class BeatTracker
         WindowMax = windowMax; RecentMax = recentMax;
         _silent = windowMax < ActivityFloor || recentMax < SilenceFraction * windowMax;
 
-        var x = new double[n];
+        // The signal the tempo is read from: equalised, weighted band sum (kept for the phase search), then smoothed.
+        _combined = CombineBands(n);
+        var x = Smooth5(_combined);
+        double mean2 = 0;
+        for (int i = 0; i < n; i++) mean2 += x[i];
+        mean2 /= n;
         double r0 = 0;
-        for (int i = 0; i < n; i++) { x[i] = _env[i] - mean; r0 += x[i] * x[i]; }
+        for (int i = 0; i < n; i++) { x[i] -= mean2; r0 += x[i] * x[i]; }
         if (r0 <= 1e-9) { _hasTempo = false; _confident = false; return; }
 
         int minLag = (int)Math.Floor(60 / MaxBpm / _hop), maxLag = (int)Math.Ceiling(60 / MinBpm / _hop);
@@ -188,9 +210,11 @@ internal sealed class BeatTracker
         if (peaks.Count == 0) return;
         peaks.Sort((a, b) => weighted[b].CompareTo(weighted[a]));
         var candidates = new List<TempoCandidate>();
-        foreach (int p in peaks)
+        foreach (int p0 in peaks)
         {
-            double bpm = 60 / (lags[p] * _hop);
+            // Refine on the score without the 120 BPM preference (its slope would drag the peak toward 120).
+            int p = RefinePeak(scores, p0, LagStep, lags[p0], out double refinedLag);
+            double bpm = 60 / (refinedLag * _hop);
             if (candidates.Any(c => Math.Abs(c.Bpm / bpm - 1) < 0.06)) continue;
             candidates.Add(new TempoCandidate(bpm, scores[p]));
             if (candidates.Count == 3) break;
@@ -209,6 +233,63 @@ internal sealed class BeatTracker
         UpdatePhase(n, adopted);
     }
 
+    /// <summary>The weighted, equalised sum of the band fluxes over the current window (see the class comment).</summary>
+    private double[] CombineBands(int n)
+    {
+        var bands = _bands!;
+        var sd = new double[bands.Length];
+        double meanSd = 0;
+        for (int b = 0; b < bands.Length; b++)
+        {
+            double m = 0, q = 0;
+            for (int i = 0; i < n; i++) { double v = bands[b][i]; m += v; q += v * v; }
+            m /= n;
+            sd[b] = Math.Sqrt(Math.Max(0, q / n - m * m));
+            meanSd += sd[b];
+        }
+        meanSd /= bands.Length;
+        var sum = new double[n];
+        for (int b = 0; b < bands.Length; b++)
+        {
+            double weight = (b < BandWeights.Length ? BandWeights[b] : 1) / (sd[b] + NormalizationPad * meanSd + 1e-9);
+            for (int i = 0; i < n; i++) sum[i] += weight * bands[b][i];
+        }
+        return sum;
+    }
+
+    /// <summary>Triangular smoothing over 5 frames (1, 2, 3, 2, 1 / 9).</summary>
+    private static double[] Smooth5(double[] v)
+    {
+        var o = new double[v.Length];
+        for (int i = 0; i < v.Length; i++)
+        {
+            double a = 3 * v[i];
+            a += 2 * (v[Math.Max(0, i - 1)] + v[Math.Min(v.Length - 1, i + 1)]);
+            a += v[Math.Max(0, i - 2)] + v[Math.Min(v.Length - 1, i + 2)];
+            o[i] = a / 9;
+        }
+        return o;
+    }
+
+    /// <summary>The best score within 4% of lag around <paramref name="around"/>, with its lag interpolated between
+    /// grid points (a parabola through the three points at the top). Returns the grid index of that best point.</summary>
+    private static int RefinePeak(double[] scores, int around, double lagStep, double lagAtAround, out double refinedLag)
+    {
+        int reach = Math.Max(1, (int)Math.Round(0.04 * lagAtAround / lagStep));
+        int best = around;
+        for (int i = Math.Max(0, around - reach); i <= Math.Min(scores.Length - 1, around + reach); i++)
+            if (scores[i] > scores[best]) best = i;
+        double offset = 0;
+        if (best > 0 && best < scores.Length - 1)
+        {
+            double a = scores[best - 1], b = scores[best], c = scores[best + 1];
+            double denom = a - 2 * b + c;
+            if (denom < -1e-12) offset = Math.Clamp(0.5 * (a - c) / denom, -1, 1);
+        }
+        refinedLag = lagAtAround + (best - around + offset) * lagStep;
+        return best;
+    }
+
     private void UpdatePhase(int n, bool restart)
     {
         double pf = 60 / Bpm / _hop;                      // beat period in frames
@@ -217,7 +298,7 @@ internal sealed class BeatTracker
 
         var smooth = new float[n];
         for (int i = 0; i < n; i++)
-            smooth[i] = 0.25f * _env[Math.Max(0, i - 1)] + 0.5f * _env[i] + 0.25f * _env[Math.Min(n - 1, i + 1)];
+            smooth[i] = (float)(0.25 * _combined[Math.Max(0, i - 1)] + 0.5 * _combined[i] + 0.25 * _combined[Math.Min(n - 1, i + 1)]);
 
         double bestScore = double.NegativeInfinity, bestPhi = 0, sum = 0;
         int count = 0;

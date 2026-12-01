@@ -12,7 +12,7 @@ internal sealed class OnsetEnvelope
 {
     public const int FrameSize = 1024;
     public const int Hop = 512;
-    private const double Gamma = 1000;      // log(1 + Gamma * magnitude)
+    private const double Gamma = 100;       // log(1 + Gamma * magnitude)
     /// <summary>The band edges in Hz: band b covers EdgesHz[b] to EdgesHz[b + 1].</summary>
     public static readonly double[] EdgesHz = { 30, 120, 300, 800, 2000, 5000, 12000 };
 
@@ -29,10 +29,13 @@ internal sealed class OnsetEnvelope
     private int _pos;
     private int _frames;
 
-    /// <summary>Raised per frame with (time of the frame's centre, time of its last sample, onset strength), in
-    /// seconds since the first sample. The centre time is when the value says something started; the end time is how
-    /// far the audio has been heard when it is raised.</summary>
-    public event Action<double, double, float>? Frame;
+    /// <summary>A new frame: the time of its centre and of its last sample (seconds since the first sample), its onset
+    /// strength (the sum of the band fluxes) and the flux of each band. <paramref name="bandFlux"/> is reused for the
+    /// next frame, so copy it if it is needed later. The centre time is when the value says something started; the end
+    /// time is how far the audio has been heard when it is raised.</summary>
+    public delegate void FrameHandler(double centreTime, double endTime, float flux, float[] bandFlux);
+
+    public event FrameHandler? Frame;
 
     public OnsetEnvelope(int sampleRate)
     {
@@ -97,6 +100,6 @@ internal sealed class OnsetEnvelope
         _frames++;
 
         long start = _consumed + _pos;
-        Frame?.Invoke((start + FrameSize / 2.0) / _sampleRate, (start + (double)FrameSize) / _sampleRate, flux);
+        Frame?.Invoke((start + FrameSize / 2.0) / _sampleRate, (start + (double)FrameSize) / _sampleRate, flux, _bandFlux);
     }
 }

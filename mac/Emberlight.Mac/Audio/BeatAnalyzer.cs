@@ -72,9 +72,9 @@ internal sealed class BeatAnalyzer
         foreach (var advance in due) AdvanceDue?.Invoke(advance);
     }
 
-    private void OnFrame(double centreTime, double endTime, float value)
+    private void OnFrame(double centreTime, double endTime, float value, float[] bandFlux)
     {
-        _tracker.AddFrame(centreTime, value);
+        _tracker.AddFrame(centreTime, value, bandFlux);
         if (_tracker.Tick(endTime) is { } advance) _due.Add(advance);
     }
 

@@ -16,6 +16,26 @@ internal static class BeatTests
             d[start + j] += (float)(amp * Math.Sin(2 * Math.PI * 60 * j / Rate) * Math.Exp(-j / (0.03 * Rate)));
     }
 
+    private static void Ping(float[] d, double t, double hz, double amp, double decaySeconds)
+    {
+        int start = (int)(t * Rate);
+        for (int j = 0; j < (int)(decaySeconds * 6 * Rate) && start + j < d.Length; j++)
+            d[start + j] += (float)(amp * Math.Sin(2 * Math.PI * hz * j / Rate) * Math.Exp(-j / (decaySeconds * Rate)));
+    }
+
+    /// <summary>Loud high-frequency bursts (differenced noise: almost nothing below 1 kHz) at random times that repeat at
+    /// no tempo: hats and synth stabs, as heard under a pulse.</summary>
+    private static void HighBursts(float[] d, Random rng, double perSecond, double amp)
+    {
+        for (int i = 0; i < d.Length / (double)Rate * perSecond; i++)
+        {
+            var burst = new float[(int)(0.4 * Rate)];
+            Burst(burst, 0, amp, 0.03, rng);
+            int start = (int)(rng.NextDouble() * (d.Length - burst.Length - 1));
+            for (int j = 1; j < burst.Length; j++) d[start + j] += burst[j] - burst[j - 1];   // differencing = high-pass
+        }
+    }
+
     private static void Burst(float[] d, double t, double amp, double decaySeconds, Random rng)
     {
         int start = (int)(t * Rate);
@@ -71,6 +91,35 @@ internal static class BeatTests
         double beat = 60 / bpm;
         for (double bar = FirstBeat; bar < seconds; bar += 4 * beat)
             foreach (double b in new[] { 0, 0.75, 2, 2.75 }) Kick(d, bar + b * beat);
+        return d;
+    }
+
+    /// <summary>A kick on every beat plus loud high-frequency bursts (hats and synth stabs: differenced noise, so almost
+    /// nothing below 1 kHz) at random times, 8 a second, repeating at no tempo. Added up with the bass, that busy
+    /// content drowns the pulse; each band judged on its own spread, the bass still stands out.</summary>
+    private static float[] KickUnderBursts(double bpm, double seconds, double burstAmp, int seed = 11)
+    {
+        var d = Silence(seconds);
+        for (double t = FirstBeat; t < seconds; t += 60 / bpm) Kick(d, t, 0.5);
+        HighBursts(d, new Random(seed), 8, burstAmp);
+        return d;
+    }
+
+    /// <summary>A kick on every beat, each up to 18 ms off the grid (the timing wobble of real playing and of the analysis).</summary>
+    private static float[] JitteredKicks(double bpm, double seconds, int seed)
+    {
+        var d = Silence(seconds);
+        var rng = new Random(seed);
+        for (double t = FirstBeat; t < seconds; t += 60 / bpm) Kick(d, t + (rng.NextDouble() * 2 - 1) * 0.018, 0.6);
+        return d;
+    }
+
+    /// <summary>No bass at all: a quiet 1 kHz ping on every beat under loud irregular high-frequency bursts.</summary>
+    private static float[] MidPingUnderBursts(double bpm, double seconds, int seed)
+    {
+        var d = Silence(seconds);
+        for (double t = FirstBeat; t < seconds; t += 60 / bpm) Ping(d, t, 1000, 0.15, 0.02);
+        HighBursts(d, new Random(seed), 8, 0.6);
         return d;
     }
 
@@ -294,6 +343,40 @@ internal static class BeatTests
         {
             var (a, _) = Run(SyncopatedKicksOnly(100, 32), new BeatOptions(200, 15));
             T.True(Math.Abs(a.Snapshot().RawBpm - 100) < 3, $"raw BPM {a.Snapshot().RawBpm}");
+        });
+        T.Run("tempo is accurate to well under half a BPM (peak refinement)", () =>
+        {
+            foreach (double bpm in new[] { 100.0, 128.0, 140.0 })
+            {
+                var (a, _) = Run(KickTrack(bpm, 30), new BeatOptions(200, 15));
+                T.True(Math.Abs(a.Snapshot().RawBpm - bpm) < 0.4, $"{bpm} BPM read as {a.Snapshot().RawBpm:0.00}");
+            }
+        });
+        T.Run("timing jitter of a few milliseconds doesn't spoil the confidence (smoothing)", () =>
+        {
+            foreach (int seed in new[] { 1, 2, 3 })
+            {
+                var (a, _) = Run(JitteredKicks(120, 30, seed), new BeatOptions(200, 15));
+                T.True(Math.Abs(a.Snapshot().RawBpm - 120) < 1.5, $"seed {seed}: raw BPM {a.Snapshot().RawBpm:0.0}");
+                T.True(a.Snapshot().Confidence >= 0.55, $"seed {seed}: confidence {a.Snapshot().Confidence:0.00}");
+            }
+        });
+        T.Run("a quiet pulse in one band under loud irregular bursts in another is found (bands judged separately)", () =>
+        {
+            foreach (int seed in new[] { 1, 2, 3 })
+            {
+                var (a, _) = Run(MidPingUnderBursts(120, 30, seed), new BeatOptions(200, 15));
+                T.True(Math.Abs(a.Snapshot().RawBpm - 120) < 2, $"seed {seed}: raw BPM {a.Snapshot().RawBpm:0.0}");
+                T.True(a.Snapshot().Confidence >= 0.2, $"seed {seed}: confidence {a.Snapshot().Confidence:0.00}");
+            }
+        });
+        T.Run("a bass pulse under loud non-repeating bursts is found with real confidence", () =>
+        {
+            var (a, adv) = Run(KickUnderBursts(120, 30, burstAmp: 0.6), new BeatOptions(200, 15));
+            var s = a.Snapshot();
+            T.True(Math.Abs(s.RawBpm - 120) < 2, $"raw BPM {s.RawBpm}");
+            T.True(s.Confidence >= 0.3, $"confidence {s.Confidence:0.00}");
+            AssertOnBeat(adv, 120, tolerance: 0.05);
         });
         T.Run("a kick track under steady noise is still found", () =>
         {

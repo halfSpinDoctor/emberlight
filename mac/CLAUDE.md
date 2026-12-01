@@ -20,7 +20,7 @@ rules.
   brings it up again themselves.
 
 ## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
-Slides change to the music playing on the Mac. Unit tested (34 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
+Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
 music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
 - **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
@@ -30,11 +30,22 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetEnvelope`, `BeatTracker`, `BeatAnalyzer`
   (linked into `Emberlight.Mac.Tests`, `BeatTests`).
   - **Onset strength** (`OnsetEnvelope`): 1024-sample Hann frames, hop 512, six bands (30-120 ... 5000-12000 Hz),
-    log-compressed magnitude, summed positive change per band (log spectral flux). One value per ~10.7 ms.
-  - **Tempo** (`BeatTracker.Update`, every 0.5 s over the last 5-30 s): autocorrelation; a tempo scores by how
-    strongly the music repeats 1, 2 and 4 beats apart (weights 1/0.5/0.25) times a mild prior around 120 BPM
-    (sigma 0.8 octave); range 60-190; a new tempo must win 3 updates in a row. The prior is not covered by a test
-    (mutation check: removing it changes nothing in the synthetic tests).
+    log(1 + 100 x magnitude) per band, positive change per band (log spectral flux). One value per ~10.7 ms; the frame
+    event also hands out the six band fluxes. Their sum is the "onset strength" the silence test and the visualiser use.
+  - **Tempo** (`BeatTracker.Update`, every 0.5 s over the last 5-30 s): autocorrelation of the *band-equalised* signal:
+    each band's flux divided by its own spread over the window (padded by 10% of the average spread, so an empty band
+    isn't blown up), the two bass bands counted double (`BandWeights`), summed, smoothed over 5 frames
+    ([1,2,3,2,1]/9). A tempo scores by how strongly that repeats 1, 2 and 4 beats apart (weights 1/0.5/0.25) times a
+    mild prior around 120 BPM (sigma 0.8 octave); range 60-190; the winner is then refined (parabola on the score
+    *without* the prior, which otherwise drags it toward 120); a new tempo must win 3 updates in a row.
+  - **Tuned on a real track** (2026-11-30, "365 (Extended Mix)", 6.4 min of house; the file is really 127.0 BPM, measured
+    over 128 beats, not the 128 on its label). Adding the bands up raw read 85 BPM (2/3 of the beat, from 3+3+2
+    hi-hat patterns) 40% of the time and gave confidence 0.09-0.3 in bass-heavy stretches, because broadband non-repeating
+    bursts dominated the sum. Equalising + smoothing + bass weighting: tempo right in 100% of windows, confidence p10
+    0.43 / median 0.71 / max 0.96 (was 0.21 / 0.62 / 0.93); still right and locked 30 dB quieter. Offline experiments (gain,
+    band counts, max-over-bands, local-mean subtraction...) found smoothing the largest lever; the gain barely matters.
+    Unit tests pin equalising, smoothing and refinement (each fails when that piece is removed); the 120 BPM prior is
+    still untested (removing it changes nothing in the synthetic tests).
   - **Lock:** hysteresis on the confidence value: locks at `BeatLockConfidence` (default 0.10), releases below
     `BeatReleaseConfidence` (default 0.05, never above the lock value). Both are settings; the defaults were picked by
     hand, not tuned on real music. Unlocked = the fallback timer runs.
