@@ -197,8 +197,9 @@ are timing based and could be flaky on a loaded CI machine.
   Not yet run on Windows.
 - **Slideshow `S`:** toggles random for the *running* slideshow only (does not change the saved setting). Off = continue in
   sort order from the current slide; on = current slide first, rest reshuffled. Shows a toast. Quit keys: `Q`, `Esc`, `.`.
-- **Slideshow `D`:** reshuffles the running slideshow (current slide first), turning random on if it was off. Toast:
-  "Random order: reshuffled", or the same "ON" message as `S` when it was off. Running slideshow only, like `S`.
+- **Slideshow `D`:** random on = reshuffle (current slide first); random off = jump to a random *other* slide and
+  carry on in sort order (random stays off; the user changed this from "turn random on" after trying it). Toast says
+  which. Running slideshow only, like `S`.
 - **Slideshow mouse wheel:** up = previous slide, down = next, one slide per notch (`WheelStepper` adds up touchpad
   steps). Ctrl+wheel zooms, and a zoomed-in picture pans with the wheel instead (the viewer handles those first).
 - **"Open with" / files on the command line:** start a slideshow (if the preference is on) with the browser opened

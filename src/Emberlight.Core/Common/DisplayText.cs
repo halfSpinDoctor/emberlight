@@ -45,8 +45,9 @@ public static class DisplayText
     /// <summary>Ctrl+Up / Ctrl+Down in the browser with "Include subfolders" off.</summary>
     public const string SubfolderJumpNeedsSubfolders = "Turn on Include subfolders (Ctrl+F) to jump between subfolders";
 
-    /// <summary>D: "Random order: ON" if it had been off, else just that it was reshuffled.</summary>
-    public static string Reshuffled(bool turnedOn) => turnedOn ? RandomToggled(true) : "Random order: reshuffled";
+    /// <summary>D: that the random order was reshuffled, or (random order off) that it jumped to a random image.</summary>
+    public static string Reshuffled(bool reshuffled)
+        => reshuffled ? "Random order: reshuffled" : "Jumped to a random image  (continuing in sort order)";
 
     public static string RandomToggled(bool on)
         => on ? "Random order: ON  (reshuffled)" : "Random order: OFF  (continuing in sort order)";

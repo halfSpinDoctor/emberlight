@@ -114,28 +114,42 @@ internal static class SlideshowTests
             T.True(!s.RandomMode);
         });
 
-        T.Run("Reshuffle keeps the slide on screen first and the same files; it turns random on if it was off", () =>
+        T.Run("Reshuffle in random mode keeps the slide on screen first and the same files", () =>
         {
             var s = Make(30, seed: 3, start: 8, random: true);
             s.Jump(5);
             string current = s.CurrentFile!;
             var before = s.Files.ToList();
-            T.True(!s.Reshuffle(), "was already on");
+            T.True(s.Reshuffle(), "reshuffled");
             T.True(s.RandomMode);
             T.Eq(current, s.CurrentFile!); T.Eq(0, s.CurrentIndex);
             T.True(!before.SequenceEqual(s.Files), "a different order");
             T.SeqEq(Names(30).OrderBy(f => f, StringComparer.Ordinal).ToList(), s.Files.OrderBy(f => f, StringComparer.Ordinal).ToList(), "same files");
+        });
 
-            s.SetRandom(false);
-            current = s.CurrentFile!;
-            T.True(s.Reshuffle(), "was off");
-            T.True(s.RandomMode);
-            T.Eq(current, s.CurrentFile!); T.Eq(0, s.CurrentIndex);
-            s.SetRandom(false);
-            T.SeqEq(Names(30), s.Files, "sort order is still remembered");
+        T.Run("Reshuffle with random off jumps to another random slide and carries on in sort order", () =>
+        {
+            var s = Make(30, seed: 3, start: 8);
+            var rng = new Random(11);
+            var landed = new HashSet<int>();
+            for (int i = 0; i < 200; i++)
+            {
+                int before = s.CurrentIndex;
+                T.True(!s.Reshuffle(rng), "a jump, not a reshuffle");
+                T.True(!s.RandomMode, "random stays off");
+                T.True(s.CurrentIndex != before, "never the slide already on screen");
+                T.True(s.CurrentIndex >= 0 && s.CurrentIndex < 30);
+                landed.Add(s.CurrentIndex);
+            }
+            T.True(landed.Count > 20, "lands all over the deck");
+            T.SeqEq(Names(30), s.Files, "sort order untouched");
+            int at = s.CurrentIndex;
+            if (at + 1 < 30) { s.Jump(1); T.Eq(at + 1, s.CurrentIndex, "carries on from there"); }
 
+            var one = Make(1);
+            one.Reshuffle(rng); T.Eq(0, one.CurrentIndex);
             var empty = new SlideshowState();
-            T.True(empty.Reshuffle(), "nothing to shuffle is harmless");
+            T.True(!empty.Reshuffle(rng), "nothing to jump to is harmless");
         });
 
         T.Run("random off continues in sort order from the slide on screen; random on again keeps it first and reshuffles", () =>

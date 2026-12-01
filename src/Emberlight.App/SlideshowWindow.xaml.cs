@@ -652,8 +652,8 @@ public partial class SlideshowWindow : Window
         UpdateInfo();
     }
 
-    /// <summary>'D': shuffles again (the slide on screen stays first), turning random order on if it was off.
-    /// Like 'S', it affects only this slideshow.</summary>
+    /// <summary>'D': shuffles again (the slide on screen stays first) in random order; with random order off, jumps to
+    /// a random slide and carries on in sort order. Like 'S', it affects only this slideshow.</summary>
     private void Reshuffle()
     {
         if (_state.Files.Count == 0) { SystemSounds.Beep.Play(); return; }

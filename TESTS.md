@@ -297,8 +297,11 @@ Slideshow navigation logic: current slide, looping, random order, auto-advance, 
   reshuffles the slides (unless that option is off) and keeps the same set of files.
 - **SetRandom toggling keeps the current slide**: Turning random on or off keeps the slide on screen, and turning it
   off restores sort order.
-- **Reshuffle keeps the slide on screen first and the same files; it turns random on if it was off**: Covers the `D`
-  key. Reports whether random was off, still remembers the sort order, and does nothing harmful on an empty show.
+- **Reshuffle in random mode keeps the slide on screen first and the same files**: Covers the `D` key with random on;
+  the order changes.
+- **Reshuffle with random off jumps to another random slide and carries on in sort order**: Never the slide on
+  screen, lands all over the deck, random stays off, sort order untouched, the next slide follows. A one-slide or
+  empty show is harmless.
 - **random off continues in sort order from the slide on screen; random on again keeps it first and reshuffles**:
   Covers the `S` key. Turning random off continues in sort order from the slide on screen. Turning it back on makes
   that slide first in a new shuffle.

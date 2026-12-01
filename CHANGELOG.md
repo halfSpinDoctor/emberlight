@@ -9,7 +9,8 @@ above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have
 
 - With "Include subfolders" on, Ctrl+Down / Ctrl+Up (View > Next / Previous Subfolder) select the first image of the
   next or previous folder, the top folder first. The slideshow has the same keys.
-- Slideshow: `D` reshuffles the random order without turning it off (and turns random on, shuffled, if it was off).
+- Slideshow: `D` reshuffles the random order; with random order off it jumps to a random image and carries on in
+  sort order.
 
 **Changed**
 

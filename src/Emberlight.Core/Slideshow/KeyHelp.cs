@@ -82,7 +82,7 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.Path, "show full path", SlideshowCommand.TogglePath),
             Entry(SlideshowHelpTopic.Delete, $"move current file to the {trashName}", SlideshowCommand.Delete),
             Entry(SlideshowHelpTopic.Random, "random order on / off (reshuffles when turned on)", SlideshowCommand.ToggleRandom),
-            Entry(SlideshowHelpTopic.Reshuffle, "reshuffle (turns random order on if it was off)", SlideshowCommand.Reshuffle),
+            Entry(SlideshowHelpTopic.Reshuffle, "reshuffle (random order off: jump to a random image)", SlideshowCommand.Reshuffle),
             Entry(SlideshowHelpTopic.Help, "this help", SlideshowCommand.Help),
             Entry(SlideshowHelpTopic.Quit, "quit", SlideshowCommand.Quit),
         ],

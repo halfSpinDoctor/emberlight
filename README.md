@@ -85,8 +85,8 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
 * **Random order on/off during a slideshow** - press `S`. Turning it off carries on in sort order from the slide on
   screen; turning it on keeps that slide and reshuffles the rest. A short on-screen message confirms the change. It
   affects only the running slideshow, not the saved setting.
-* **Reshuffle** - press `D` to shuffle again (the slide on screen stays first) without turning random order off. If
-  random order was off, it turns it on and shuffles.
+* **Reshuffle / random jump** - press `D`. With random order on, it shuffles again (the slide on screen stays first).
+  With random order off, it jumps to a random other slide and carries on from there in sort order.
 * **Quit a slideshow** with `Q`, `Esc` or `.`.
 * **Mouse wheel** - wheel up for the previous slide, down for the next (one slide per notch; touchpad scrolling adds
   up to a notch). `Ctrl`+wheel still zooms, and a zoomed-in picture still pans with the wheel.

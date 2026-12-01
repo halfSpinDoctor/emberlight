@@ -40,7 +40,7 @@ public enum SlideshowCommand
     Help,
     Delete,
     ToggleRandom,
-    /// <summary>D: shuffles again, turning random order on if it was off.</summary>
+    /// <summary>D: shuffles again; with random order off, jumps to a random slide instead.</summary>
     Reshuffle,
     Quit,
 }

@@ -91,16 +91,25 @@ public sealed class SlideshowState
     }
 
     /// <summary>
-    /// D: shuffles again, keeping the current slide first, and turns random mode on if it was off. Returns whether
-    /// random mode was off (so it was turned on rather than just reshuffled).
+    /// D. With random mode on, shuffles again, keeping the current slide first (returns true). With it off, stays in
+    /// sort order but jumps to a random other slide and carries on from there (returns false); random mode is not
+    /// turned on. <paramref name="rng"/> is for tests.
     /// </summary>
-    public bool Reshuffle()
+    public bool Reshuffle(Random? rng = null)
     {
-        bool wasOff = !RandomMode;
-        if (Files.Count == 0) return wasOff;
+        if (!RandomMode)
+        {
+            int count = Files.Count;
+            if (count == 0) return false;
+            // Any slide but the one on screen (when there is another).
+            int pick = (rng ?? Random.Shared).Next(CurrentIndex < count && count > 1 ? count - 1 : count);
+            if (CurrentIndex < count && pick >= CurrentIndex && count > 1) pick++;
+            SetCurrent(pick);
+            return false;
+        }
         if (CurrentIndex < Files.Count) { Files.Randomize(CurrentIndex); CurrentIndex = 0; }
         else Files.Randomize();
-        return wasOff;
+        return true;
     }
 
     // ---- navigation (port of jump:, jump:ordered:, jumpTo:) -------------------------------
