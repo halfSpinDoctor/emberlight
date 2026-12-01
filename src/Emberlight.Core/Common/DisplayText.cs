@@ -42,6 +42,9 @@ public static class DisplayText
 
     public static string CouldNotOpen(string path) => "Could not open\n" + Path.GetFileName(path);
 
+    /// <summary>Ctrl+Up / Ctrl+Down in the browser with "Include subfolders" off.</summary>
+    public const string SubfolderJumpNeedsSubfolders = "Turn on Include subfolders (Ctrl+F) to jump between subfolders";
+
     public static string RandomToggled(bool on)
         => on ? "Random order: ON  (reshuffled)" : "Random order: OFF  (continuing in sort order)";
 

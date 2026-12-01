@@ -11,11 +11,91 @@ internal static class CommandTests
     static void Same(string expected, string? actual, string? msg = null)
         => T.True(actual != null && PathUtil.SamePath(Full(expected), Full(actual)), $"{msg ?? "paths differ"}: expected <{expected}> but was <{actual}>");
 
+    /// <summary>Test paths written with backslashes, made to suit the platform the tests run on.</summary>
+    static string[] Ps(params string[] paths) => paths.Select(p => Full(p.Replace('\\', Path.DirectorySeparatorChar))).ToArray();
+
     public static void RunAll()
     {
         BrowserCommandTests();
         KeyHelpTests();
         FolderJumperTests();
+        SubfolderJumperTests();
+    }
+
+    static void SubfolderJumperTests()
+    {
+        T.Group("SubfolderJumper");
+        // Name-sorted grid with subfolders included: files of different folders are interleaved.
+        string[] mixed = Ps(@"C:\p\a.jpg", @"C:\p\b\a.jpg", @"C:\p\c.jpg", @"C:\p\b\z.jpg", @"C:\p\d\b.jpg", @"C:\p\d\e\c.jpg");
+
+        T.Run("Down goes to the first image, in list order, of the next folder; the top folder comes first", () =>
+        {
+            var r = SubfolderJumper.Jump(mixed, 0, +1);
+            T.Eq(SubfolderJumpOutcome.Jumped, r.Outcome);
+            T.Eq(1, r.Index, "first image of b, though c.jpg of the root comes between");
+            T.Eq("b   (2 of 4)", r.Message);
+            T.Eq(4, SubfolderJumper.Jump(mixed, 3, +1).Index, "from inside b to d");
+        });
+
+        T.Run("Up goes to the previous folder's first image, even from the middle of a folder", () =>
+        {
+            T.Eq(0, SubfolderJumper.Jump(mixed, 3, -1).Index, "from b to the top folder");
+            T.Eq(1, SubfolderJumper.Jump(mixed, 4, -1).Index, "from d to b");
+            T.Eq(4, SubfolderJumper.Jump(mixed, 5, -1).Index, "from d\\e back to d (parent before child)");
+        });
+
+        T.Run("a folder's subfolders follow it; the ends say so and don't wrap", () =>
+        {
+            var last = SubfolderJumper.Jump(mixed, 5, +1);
+            T.Eq(SubfolderJumpOutcome.AtEnd, last.Outcome);
+            T.Eq("No next subfolder", last.Message);
+            T.True(last.ShouldBeep);
+            var first = SubfolderJumper.Jump(mixed, 2, -1);
+            T.Eq(SubfolderJumpOutcome.AtEnd, first.Outcome);
+            T.Eq("No previous subfolder", first.Message);
+        });
+
+        T.Run("a single folder, or an empty list, has nowhere to jump", () =>
+        {
+            T.Eq(SubfolderJumpOutcome.OnlyOneFolder, SubfolderJumper.Jump(Ps(@"C:\p\a.jpg", @"C:\p\b.jpg"), 0, +1).Outcome);
+            T.Eq(SubfolderJumpOutcome.OnlyOneFolder, SubfolderJumper.Jump([], 0, +1).Outcome);
+            T.Eq(SubfolderJumpOutcome.OnlyOneFolder, SubfolderJumper.Jump(mixed, -1, +1).Outcome, "no current image");
+        });
+
+        T.Run("folders go in natural order, case-insensitively, by folder rather than by whole path text", () =>
+        {
+            string[] list = Ps(@"C:\p\x10\a.jpg", @"C:\p\X2\a.jpg", @"C:\p\x2 b\a.jpg", @"C:\p\x2\sub\a.jpg");
+            // order: X2, x2\sub, x2 b, x10
+            T.Eq(3, SubfolderJumper.Jump(list, 1, +1).Index, "X2 -> X2\\sub is list item 3");
+            T.Eq(2, SubfolderJumper.Jump(list, 3, +1).Index, "X2\\sub -> 'x2 b'");
+            T.Eq(0, SubfolderJumper.Jump(list, 2, +1).Index, "'x2 b' -> x10");
+        });
+
+        T.Run("slideshow: jumps in the original order, and a shuffled show carries on from there", () =>
+        {
+            var files = new RandomizableList<string>(new Random(7));
+            var state = new SlideshowState(files);
+            state.Load(mixed.Order(NaturalStringComparer.Instance), 0, random: true);
+            // start on the root image whatever the shuffle did
+            state.JumpTo(files.IndexOf(mixed[0]));
+            T.Eq(SubfolderJumpOutcome.Jumped, state.JumpSubfolder(+1).Outcome);
+            T.True(state.RandomMode, "still shuffled");
+            T.Eq(mixed[1], state.CurrentFile, "b's first image in the original order");
+            T.Eq(SubfolderJumpOutcome.Jumped, state.JumpSubfolder(-1).Outcome);
+            T.Eq(mixed[0], state.CurrentFile, "back at the top folder's first image");
+            T.Eq(SubfolderJumpOutcome.AtEnd, state.JumpSubfolder(-1).Outcome, "no further back");
+        });
+
+        T.Run("slideshow: nothing moves when it can't jump", () =>
+        {
+            var state = new SlideshowState();
+            state.Load(Ps(@"C:\p\a.jpg", @"C:\p\b.jpg"), 1);
+            T.Eq(SubfolderJumpOutcome.OnlyOneFolder, state.JumpSubfolder(+1).Outcome);
+            T.Eq(1, state.CurrentIndex);
+            state.Load(Ps(@"C:\p\a.jpg", @"C:\p\s\a.jpg"), 0);
+            T.Eq(SubfolderJumpOutcome.AtEnd, state.JumpSubfolder(-1).Outcome);
+            T.Eq(0, state.CurrentIndex);
+        });
     }
 
     static void BrowserCommandTests()
@@ -27,8 +107,14 @@ internal static class CommandTests
             var move = new BrowserInput(BrowserCommand.MoveSelection, GridMove.Down);
             T.True(!BrowserCommands.CanRun(move, 0), "empty grid: leave the key to the list");
             T.True(BrowserCommands.CanRun(move, 1));
-            foreach (var c in Enum.GetValues<BrowserCommand>().Except([BrowserCommand.None, BrowserCommand.MoveSelection, BrowserCommand.OpenPinned]))
+            foreach (var c in Enum.GetValues<BrowserCommand>().Except([BrowserCommand.None, BrowserCommand.MoveSelection, BrowserCommand.OpenPinned,
+                         BrowserCommand.NextSubfolder, BrowserCommand.PreviousSubfolder]))
                 T.True(BrowserCommands.CanRun(new BrowserInput(c), 0), c.ToString());
+            foreach (var c in new[] { BrowserCommand.NextSubfolder, BrowserCommand.PreviousSubfolder })
+            {
+                T.True(!BrowserCommands.CanRun(new BrowserInput(c), 0), c + " needs images");
+                T.True(BrowserCommands.CanRun(new BrowserInput(c), 1), c + " with images");
+            }
             T.True(!BrowserCommands.CanRun(default, 5), "None never runs");
         });
 

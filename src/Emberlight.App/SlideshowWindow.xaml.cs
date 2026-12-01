@@ -30,6 +30,7 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.InOrder] = "Alt+Right  Alt+Left",
         [SlideshowHelpTopic.FirstLast] = "Home  End",
         [SlideshowHelpTopic.Folders] = "Ctrl+Right  Ctrl+Left",
+        [SlideshowHelpTopic.Subfolders] = "Ctrl+Down  Ctrl+Up",
         [SlideshowHelpTopic.Pages] = "PageUp  PageDown",
         [SlideshowHelpTopic.Timer] = "1-9",
         [SlideshowHelpTopic.StopTimer] = "0",
@@ -396,9 +397,17 @@ public partial class SlideshowWindow : Window
         bool alt = (mods & ModifierKeys.Alt) != 0;
         bool ctrl = (mods & ModifierKeys.Control) != 0;
         if (ctrl)                                                // leave other Ctrl shortcuts alone
-            return !alt && !shift && key is (Key.Left or Key.Right)
-                ? new(key == Key.Right ? Cmd.NextFolder : Cmd.PreviousFolder)
-                : default;
+        {
+            if (alt || shift) return default;
+            return key switch
+            {
+                Key.Right => new(Cmd.NextFolder),
+                Key.Left => new(Cmd.PreviousFolder),
+                Key.Down => new(Cmd.NextSubfolder),
+                Key.Up => new(Cmd.PreviousSubfolder),
+                _ => default,
+            };
+        }
 
         // ---- digits: auto-advance timer / keypad panning ---------------------------------------
         int digit = key switch
@@ -463,6 +472,8 @@ public partial class SlideshowWindow : Window
             case Cmd.ForwardPage: Navigate(() => _state.Jump(SlideshowCommands.PageSize)); break;
             case Cmd.NextFolder: _ = JumpToSiblingFolderAsync(+1); break;
             case Cmd.PreviousFolder: _ = JumpToSiblingFolderAsync(-1); break;
+            case Cmd.NextSubfolder: JumpToSubfolder(+1); break;
+            case Cmd.PreviousSubfolder: JumpToSubfolder(-1); break;
 
             case Cmd.StartAutoAdvance:
                 Navigate(() => _state.StartAutoAdvance(input.Value));
@@ -605,6 +616,15 @@ public partial class SlideshowWindow : Window
             FolderJumped?.Invoke(target.Path);
         }
         if (result.Message is { } message) ShowToast(message);
+    }
+
+    /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
+    /// (<see cref="SubfolderJumper"/> decides which, and what to say).</summary>
+    private void JumpToSubfolder(int direction)
+    {
+        var result = _state.JumpSubfolder(direction);   // raises CurrentChanged -> shows the slide
+        if (result.ShouldBeep) SystemSounds.Beep.Play();
+        ShowToast(result.Message);
     }
 
     /// <summary>

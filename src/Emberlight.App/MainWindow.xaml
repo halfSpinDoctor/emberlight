@@ -116,6 +116,8 @@
                 <MenuItem x:Name="SortMenu" Header="_Sort By"/>
                 <MenuItem x:Name="MenuShowFilenames" Header="Show _Filenames" IsCheckable="True" Click="OnToggleFilenames"/>
                 <MenuItem x:Name="MenuSubfolders" Header="Include S_ubfolders" InputGestureText="Ctrl+F" IsCheckable="True" Click="OnToggleSubfolders"/>
+                <MenuItem x:Name="MenuNextSubfolder" Header="_Next Subfolder" InputGestureText="Ctrl+Down" Click="OnNextSubfolder"/>
+                <MenuItem x:Name="MenuPreviousSubfolder" Header="_Previous Subfolder" InputGestureText="Ctrl+Up" Click="OnPreviousSubfolder"/>
                 <Separator/>
                 <MenuItem x:Name="MenuInfoPanel" Header="_Info Panel" InputGestureText="Ctrl+I" IsCheckable="True" Click="OnToggleInfoPanel"/>
                 <MenuItem x:Name="MenuMoreExif" Header="More _EXIF Details" IsCheckable="True" Click="OnToggleMoreExif"/>

@@ -23,6 +23,10 @@ public enum BrowserCommand
     OpenPinned,
     /// <summary>Move the selection in the grid by <see cref="BrowserInput.Move"/>.</summary>
     MoveSelection,
+    /// <summary>Select the first image of the next subfolder (Include subfolders on; see <see cref="SubfolderJumper"/>).</summary>
+    NextSubfolder,
+    /// <summary>Select the first image of the previous subfolder.</summary>
+    PreviousSubfolder,
 }
 
 /// <param name="Move">For <see cref="BrowserCommand.MoveSelection"/>: which way.</param>
@@ -39,7 +43,7 @@ public static class BrowserCommands
     public static bool CanRun(BrowserInput input, int itemCount, int pinCount = 0) => input.Command switch
     {
         BrowserCommand.None => false,
-        BrowserCommand.MoveSelection => itemCount > 0,
+        BrowserCommand.MoveSelection or BrowserCommand.NextSubfolder or BrowserCommand.PreviousSubfolder => itemCount > 0,
         BrowserCommand.OpenPinned => input.Number >= 1 && input.Number <= Math.Min(pinCount, PinnedFolders.ShortcutCount),
         _ => true,
     };

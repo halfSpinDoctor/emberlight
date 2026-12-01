@@ -3,6 +3,13 @@
 Each release's notes. The release workflow copies the section for the tag it is building into the GitHub release,
 above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have only that automatic list.
 
+## Unreleased
+
+**New**
+
+- With "Include subfolders" on, Ctrl+Down / Ctrl+Up (View > Next / Previous Subfolder) select the first image of the
+  next or previous folder, the top folder first. The slideshow has the same keys.
+
 ## v0.2.2 - 2026-10-19
 
 **New**

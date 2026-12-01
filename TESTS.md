@@ -828,9 +828,23 @@ The state behind the Preferences colour picker.
 The browser's keys as commands (`BrowserCommand`); the Windows key bindings are in `MainWindow`.
 
 - **moving in the grid needs something in the grid; pin keys need the pin; everything else always runs**: Grid moves
-  on an empty grid are left to the list itself; every other command runs; None never does. (The pin keys are tested
+  and the subfolder jumps on an empty grid are left to the list itself; every other command runs; None never does. (The pin keys are tested
   under PinnedFolders.)
 - **an input carries its grid direction**: And the default input is None.
+
+### SubfolderJumper
+Ctrl+Down / Ctrl+Up between the folders of a mixed list (browser grid, slideshow playlist).
+
+- **Down goes to the first image, in list order, of the next folder; the top folder comes first**: In a name-sorted
+  list where folders are interleaved.
+- **Up goes to the previous folder's first image, even from the middle of a folder**
+- **a folder's subfolders follow it; the ends say so and don't wrap**: "No next subfolder" / "No previous subfolder",
+  with a beep.
+- **a single folder, or an empty list, has nowhere to jump**: Also no current image.
+- **folders go in natural order, case-insensitively, by folder rather than by whole path text**: `X2`, `X2\sub`,
+  `x2 b`, `x10`.
+- **slideshow: jumps in the original order, and a shuffled show carries on from there**
+- **slideshow: nothing moves when it can't jump**
 
 ### Key help
 The slideshow help screen (`KeyHelp`, `SlideshowHelp`); the Windows key names are in `SlideshowWindow.HelpKeys`.

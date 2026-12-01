@@ -149,6 +149,18 @@ public sealed class SlideshowState
         return JumpResult.Moved;
     }
 
+    /// <summary>
+    /// Ctrl+Down / Ctrl+Up: goes to the first slide (in the original order, even in a shuffled show, which then carries
+    /// on shuffled from there) of the next or previous folder among the slides. Nothing moves unless the outcome is Jumped.
+    /// </summary>
+    public SubfolderJumpResult JumpSubfolder(int direction)
+    {
+        if (IsPastEnd) return new(SubfolderJumpOutcome.OnlyOneFolder, -1, "No subfolders");
+        var result = SubfolderJumper.Jump(Files.OrderedItems, Files.OrderedIndexFromIndex(CurrentIndex), direction);
+        if (result.Outcome == SubfolderJumpOutcome.Jumped) SetCurrent(Files.IndexFromOrderedIndex(result.Index));
+        return result;
+    }
+
     /// <summary>Back to the first slide (a step back, so it pauses auto-advance). Blocked if already there.</summary>
     public JumpResult JumpToFirst() => CurrentIndex > 0 ? Jump(-CurrentIndex) : JumpResult.Blocked;
 

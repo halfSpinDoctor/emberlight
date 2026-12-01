@@ -29,7 +29,7 @@ public static class KeyHelp
 /// <summary>The slideshow help screen's topics, in the order shown. Each platform supplies the key names.</summary>
 public enum SlideshowHelpTopic
 {
-    Next, Previous, InOrder, FirstLast, Folders, Pages,
+    Next, Previous, InOrder, FirstLast, Folders, Subfolders, Pages,
     Timer, StopTimer, QuickTimer, Pause,
     Zoom, ActualSize, ResetView, Rotate, Flip, Pan,
     Info, MoreExif, Path, Delete, Random, Help, Quit,
@@ -58,6 +58,7 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.InOrder, "next / previous in original order (shuffled show)", SlideshowCommand.Next, SlideshowCommand.Previous),
             Entry(SlideshowHelpTopic.FirstLast, "first / last slide", SlideshowCommand.First, SlideshowCommand.Last),
             Entry(SlideshowHelpTopic.Folders, "next / previous folder (same level; skips empty folders)", SlideshowCommand.NextFolder, SlideshowCommand.PreviousFolder),
+            Entry(SlideshowHelpTopic.Subfolders, "first slide of next / previous subfolder (top folder first)", SlideshowCommand.NextSubfolder, SlideshowCommand.PreviousSubfolder),
             Entry(SlideshowHelpTopic.Pages, $"back / forward {SlideshowCommands.PageSize} slides", SlideshowCommand.BackPage, SlideshowCommand.ForwardPage),
         ],
         [
