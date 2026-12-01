@@ -56,8 +56,10 @@ internal static class SlideshowCommandMap
         {
             if (code == KeyRight) return new SlideshowInput(SlideshowCommand.NextFolder);
             if (code == KeyLeft) return new SlideshowInput(SlideshowCommand.PreviousFolder);
+            if (code == KeyDown) return new SlideshowInput(SlideshowCommand.NextSubfolder);
+            if (code == KeyUp) return new SlideshowInput(SlideshowCommand.PreviousSubfolder);
         }
-        if (cmd) return default;
+        if (cmd || ctrl) return default;   // leave other Ctrl shortcuts alone (as Windows does)
 
         switch (code)
         {
@@ -90,6 +92,7 @@ internal static class SlideshowCommandMap
         {
             'q' or 'Q' or '.' => new SlideshowInput(SlideshowCommand.Quit),
             's' or 'S' => new SlideshowInput(SlideshowCommand.ToggleRandom),
+            'd' or 'D' => new SlideshowInput(SlideshowCommand.Reshuffle),
             '0' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0),
             >= '1' and <= '9' => new SlideshowInput(SlideshowCommand.StartAutoAdvance, chars[0] - '0'),
             '!' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0.5),
@@ -102,7 +105,8 @@ internal static class SlideshowCommandMap
             'l' or 'L' => new SlideshowInput(SlideshowCommand.RotateLeft),
             'r' or 'R' => new SlideshowInput(SlideshowCommand.RotateRight),
             'f' or 'F' => new SlideshowInput(SlideshowCommand.Flip),
-            'i' => new SlideshowInput(SlideshowCommand.CycleInfo),
+            'i' => new SlideshowInput(SlideshowCommand.ToggleInfo),
+            'e' or 'E' => new SlideshowInput(SlideshowCommand.ToggleExif),
             'I' => new SlideshowInput(SlideshowCommand.MoreExif),
             'p' or 'P' => new SlideshowInput(SlideshowCommand.TogglePath),
             'h' or 'H' or '?' => new SlideshowInput(SlideshowCommand.Help),

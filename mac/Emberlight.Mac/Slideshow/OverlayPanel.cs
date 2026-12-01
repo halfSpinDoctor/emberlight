@@ -62,28 +62,41 @@ internal sealed class OverlayPanel : NSView
         return field;
     }
 
-    /// <summary>Shows the panel with this text (hides it instead if <paramref name="primary"/> is null/empty),
+    /// <summary>Shows the panel with this text (hides it instead if both texts are null/empty; the secondary
+    /// text can show without the primary, as the slideshow's EXIF overlay can without the file info),
     /// sized to fit and positioned against <paramref name="containerBounds"/> (the content view's own bounds -
     /// not flipped, unlike SlideImageView, so this positions in plain Y-up AppKit coordinates).</summary>
     public void Show(string? primary, string? secondary, CGRect containerBounds)
     {
-        if (string.IsNullOrEmpty(primary)) { Hidden = true; return; }
+        bool hasPrimary = !string.IsNullOrEmpty(primary);
+        bool hasSecondary = _secondary != null && !string.IsNullOrEmpty(secondary);
+        if (!hasPrimary && !hasSecondary) { Hidden = true; return; }
 
         double innerWidth = _maxWidth - _padding * 2;
         var bounds = new CGRect(0, 0, innerWidth, float.MaxValue);
 
-        _primary.StringValue = primary;
-        var primarySize = _primary.Cell!.CellSizeForBounds(bounds);
-
-        double contentHeight = primarySize.Height;
+        double contentHeight = 0;
         double primaryY = _padding;
+        CGSize primarySize = default;
 
-        if (_secondary != null && !string.IsNullOrEmpty(secondary))
+        if (hasPrimary)
         {
-            _secondary.Hidden = false;
-            _secondary.StringValue = secondary;
+            _primary.Hidden = false;
+            _primary.StringValue = primary!;
+            primarySize = _primary.Cell!.CellSizeForBounds(bounds);
+            contentHeight = primarySize.Height;
+        }
+        else
+        {
+            _primary.Hidden = true;
+        }
+
+        if (hasSecondary)
+        {
+            _secondary!.Hidden = false;
+            _secondary.StringValue = secondary!;
             var secondarySize = _secondary.Cell!.CellSizeForBounds(bounds);
-            const double gap = 8;
+            double gap = hasPrimary ? 8 : 0;
             _secondary.Frame = new CGRect(_padding, _padding, innerWidth, secondarySize.Height);
             primaryY = _padding + secondarySize.Height + gap;
             contentHeight += secondarySize.Height + gap;
@@ -93,7 +106,7 @@ internal sealed class OverlayPanel : NSView
             _secondary.Hidden = true;
         }
 
-        _primary.Frame = new CGRect(_padding, primaryY, innerWidth, primarySize.Height);
+        if (hasPrimary) _primary.Frame = new CGRect(_padding, primaryY, innerWidth, primarySize.Height);
 
         double width = innerWidth + _padding * 2, height = contentHeight + _padding * 2;
         Frame = _anchor switch

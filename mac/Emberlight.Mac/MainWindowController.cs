@@ -56,7 +56,7 @@ internal sealed class MainWindowController : NSWindowController
     private string? _pendingSelectPath;
     private bool _isLoading;
     private NSMenuItem? _infoPanelMenuItem;
-    private NSMenuItem? _subfoldersMenuItem;
+    private NSMenuItem? _subfoldersMenuItem, _nextSubfolderMenuItem, _previousSubfolderMenuItem;
     private int _infoPanelVersion;
     private NSMenuItem? _loopMenuItem, _randomMenuItem, _scaleUpMenuItem, _actualSizeMenuItem, _autoAdvanceMenuItem, _fullScreenMenuItem;
     private NSMenu? _pinnedMenu;
@@ -537,6 +537,22 @@ internal sealed class MainWindowController : NSWindowController
         subfoldersItem.Activated += (_, _) => SetIncludeSubfolders(!_settings.IncludeSubfolders);
         menu.AddItem(subfoldersItem);
         _subfoldersMenuItem = subfoldersItem;
+
+        // Ctrl+Down / Ctrl+Up as in Windows (and the slideshow here); only available while Include Subfolders is on.
+        _nextSubfolderMenuItem = new NSMenuItem("Next Subfolder")
+        {
+            KeyEquivalent = ((char)NSKey.DownArrow).ToString(),
+            KeyEquivalentModifierMask = NSEventModifierMask.ControlKeyMask | NSEventModifierMask.FunctionKeyMask,
+        };
+        _nextSubfolderMenuItem.Activated += (_, _) => JumpToSubfolder(+1);
+        menu.AddItem(_nextSubfolderMenuItem);
+        _previousSubfolderMenuItem = new NSMenuItem("Previous Subfolder")
+        {
+            KeyEquivalent = ((char)NSKey.UpArrow).ToString(),
+            KeyEquivalentModifierMask = NSEventModifierMask.ControlKeyMask | NSEventModifierMask.FunctionKeyMask,
+        };
+        _previousSubfolderMenuItem.Activated += (_, _) => JumpToSubfolder(-1);
+        menu.AddItem(_previousSubfolderMenuItem);
         menu.AddItem(NSMenuItem.SeparatorItem);
 
         var infoPanelItem = new NSMenuItem("Info Panel") { KeyEquivalent = "i" };
@@ -606,7 +622,7 @@ internal sealed class MainWindowController : NSWindowController
     {
         _subfolders.Set(on, _currentFolder);
         _statusBar.SetSubfoldersChecked(on);
-        if (_subfoldersMenuItem != null) _subfoldersMenuItem.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+        SyncViewMenu();
         if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
     }
 
@@ -629,6 +645,7 @@ internal sealed class MainWindowController : NSWindowController
         inPlace &= _currentFolder != null && PathUtil.SamePath(path, _currentFolder);
         _subfolders.BeforeNavigate(_currentFolder, path);
         _statusBar.SetSubfoldersChecked(_settings.IncludeSubfolders);
+        SyncViewMenu();
 
         _scanCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -725,6 +742,30 @@ internal sealed class MainWindowController : NSWindowController
             _ = _tree.RefreshChildrenAsync(node);
     }
 
+    /// <summary>Ctrl+Down / Ctrl+Up (View menu): selects the first image of the next or previous subfolder.
+    /// <see cref="SubfolderJumper"/> decides which, and what to say.</summary>
+    private void JumpToSubfolder(int direction)
+    {
+        if (!_settings.IncludeSubfolders)
+        {
+            AppKitFramework.NSBeep();
+            _statusBar.SetStatusText(DisplayText.SubfolderJumpNeedsSubfolders);
+            return;
+        }
+        var items = _grid.Items;
+        if (items.Count == 0) return;
+        var selected = _grid.SelectedItems().FirstOrDefault();
+        int current = selected == null ? 0 : Math.Max(0, items.IndexOf(selected));
+        var result = SubfolderJumper.Jump(items.Select(i => i.Path).ToList(), current, direction);
+        if (result.ShouldBeep) AppKitFramework.NSBeep();
+        else
+        {
+            _grid.Select([items[result.Index]]);
+            _grid.ScrollIntoView(items[result.Index]);
+        }
+        _statusBar.SetStatusText(result.Message);   // after the selection, which refreshes the status text
+    }
+
     private void UpdateStatus()
     {
         var selected = _grid.SelectedItems().ToList();
@@ -785,6 +826,8 @@ internal sealed class MainWindowController : NSWindowController
             _infoPanelMenuItem.State = _settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
         if (_subfoldersMenuItem != null)
             _subfoldersMenuItem.State = _settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
+        if (_nextSubfolderMenuItem != null) _nextSubfolderMenuItem.Enabled = _settings.IncludeSubfolders;
+        if (_previousSubfolderMenuItem != null) _previousSubfolderMenuItem.Enabled = _settings.IncludeSubfolders;
     }
 
     /// <summary>Cmd+, (AppMenu already wires the shortcut to this) - matches Windows' OnPreferences: nothing in

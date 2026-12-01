@@ -31,6 +31,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.InOrder] = "Option+Right  Option+Left",
         [SlideshowHelpTopic.FirstLast] = "Home  End",
         [SlideshowHelpTopic.Folders] = "Ctrl+Right  Ctrl+Left",
+        [SlideshowHelpTopic.Subfolders] = "Ctrl+Down  Ctrl+Up",
         [SlideshowHelpTopic.Pages] = "Page Up  Page Down",
         [SlideshowHelpTopic.Timer] = "1-9",
         [SlideshowHelpTopic.StopTimer] = "0",
@@ -43,10 +44,12 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Flip] = "F",
         [SlideshowHelpTopic.Pan] = "Keypad 1-9",
         [SlideshowHelpTopic.Info] = "I",
+        [SlideshowHelpTopic.Exif] = "E",
         [SlideshowHelpTopic.MoreExif] = "Shift+I",
         [SlideshowHelpTopic.Path] = "P",
         [SlideshowHelpTopic.Delete] = "Delete",
         [SlideshowHelpTopic.Random] = "S",
+        [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -222,6 +225,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.ForwardPage: Navigate(() => _state.Jump(SlideshowCommands.PageSize)); break;
             case SlideshowCommand.Quit: CloseSlideshow(); break;
             case SlideshowCommand.ToggleRandom: ToggleRandom(); break;
+            case SlideshowCommand.Reshuffle: Reshuffle(); break;
             case SlideshowCommand.StartAutoAdvance:
                 StopBeatMode(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
@@ -244,12 +248,15 @@ internal sealed class SlideshowWindowController : NSWindowController
                     AfterViewChanged();
                 }
                 break;
-            case SlideshowCommand.CycleInfo: _overlay.Cycle(); UpdateInfo(); break;
+            case SlideshowCommand.ToggleInfo: _overlay.ToggleInfo(); UpdateInfo(); break;
+            case SlideshowCommand.ToggleExif: _overlay.ToggleExif(); UpdateInfo(); break;
             case SlideshowCommand.MoreExif: _overlay.ToggleMoreExif(); UpdateInfo(); break;
             case SlideshowCommand.TogglePath: _overlay.TogglePath(); UpdateInfo(); break;
             case SlideshowCommand.Help: ToggleHelp(); break;
             case SlideshowCommand.NextFolder: _ = JumpToSiblingFolderAsync(+1); break;
             case SlideshowCommand.PreviousFolder: _ = JumpToSiblingFolderAsync(-1); break;
+            case SlideshowCommand.NextSubfolder: JumpToSubfolder(+1); break;
+            case SlideshowCommand.PreviousSubfolder: JumpToSubfolder(-1); break;
             // Delete: Round 6.
         }
     }
@@ -279,6 +286,16 @@ internal sealed class SlideshowWindowController : NSWindowController
             FolderJumped?.Invoke(target.Path);
         }
         if (result.Message is { } message) ShowToast(message);
+    }
+
+    /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
+    /// (<see cref="SubfolderJumper"/> decides which, and what to say).</summary>
+    private void JumpToSubfolder(int direction)
+    {
+        _lastNavTicks = Environment.TickCount64;
+        var result = _state.JumpSubfolder(direction);   // raises CurrentChanged -> shows the slide
+        if (result.ShouldBeep) AppKitFramework.NSBeep();
+        ShowToast(result.Message);
     }
 
     /// <summary>Rotate/Flip are temporary, in-memory-only adjustments for this slideshow session - never
@@ -474,6 +491,14 @@ internal sealed class SlideshowWindowController : NSWindowController
         UpdateInfo();
     }
 
+    /// <summary>D: reshuffles in random order (this slide stays first); with random off, jumps to a random slide.</summary>
+    private void Reshuffle()
+    {
+        if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
+        ShowToast(DisplayText.Reshuffled(_state.Reshuffle()));
+        UpdateInfo();
+    }
+
     private void ShowToast(string text, double seconds = 2.4)
     {
         _toastPanel.Show(text, null, _window.ContentView!.Bounds);
@@ -491,10 +516,13 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// zoom/pan/rotate/flip, and the I/Shift+I/P keys that control what it shows.</summary>
     private void UpdateInfo()
     {
-        if (!_overlay.ShowsInfo) { _infoPanel.Hidden = true; return; }
+        // The file info and the EXIF data are separate switches that share one panel.
+        if (!_overlay.ShowsAny) { _infoPanel.Hidden = true; return; }
 
-        string info = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info,
-            _imageView.Viewport.Scale, _imageView.Orientation) + BeatDebugText();
+        string? info = _overlay.ShowsInfo
+            ? DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info,
+                _imageView.Viewport.Scale, _imageView.Orientation) + BeatDebugText()
+            : null;
         _infoPanel.Show(info, ExifOverlayText(), _window.ContentView!.Bounds);
     }
 
@@ -502,7 +530,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// would from the file, without its file read.</summary>
     private string? ExifOverlayText()
     {
-        if (!_overlay.ShowsExif) return null;
+        if (!_overlay.ShowsExif || _state.CurrentFile == null) return null;
         string text = _currentExif?.ToDisplayString(_overlay.MoreExif) ?? "";
         return text.Length > 0 ? text : "(no EXIF data)";
     }
