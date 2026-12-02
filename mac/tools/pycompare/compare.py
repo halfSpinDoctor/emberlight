@@ -104,6 +104,27 @@ def score(name, beats, ref, skip, duration):
     return row
 
 
+def segment_table(results, ref, start, duration, seg):
+    """F-measure per stretch of the track plus the reference's own tempo there: shows WHERE a tracker goes wrong,
+    and where the tempo changes (the reference follows it, being offline)."""
+    if seg <= 0:
+        return
+    import mir_eval, numpy as np
+    names = [n for n in results if n != "reference"]
+    print(f"\nPER {seg:g} s SEGMENT: reference tempo, then F-measure per tracker (blank = too few beats to score)")
+    print("  " + "from".rjust(7) + "  ref BPM  " + "  ".join(n.rjust(7) for n in names))
+    t = start
+    while t < start + duration - seg / 3:
+        r = np.array([x for x in ref if t <= x < t + seg])
+        row = ""
+        for n in names:
+            b = np.array([x for x in results[n]["beats"] if t <= x < t + seg])
+            row += "  " + (f"{mir_eval.beat.f_measure(r, b):7.2f}" if len(r) >= 4 and len(b) >= 2 else " " * 7)
+        bpm = 60 / np.median(np.diff(r)) if len(r) >= 4 else float("nan")
+        print(f"  {t:6.0f}s  {bpm:7.1f} {row}")
+        t += seg
+
+
 # ---- reporting ----
 
 def tempo_from_beats(beats, t):
@@ -167,6 +188,7 @@ def main():
     p.add_argument("--json", help="also write each tracker's beat times to this file")
     p.add_argument("--ours", help="beat times from `beatlab --beats FILE --halve 1000` to score alongside the others")
     p.add_argument("--no-score", action="store_true", help="skip the beat-position scoring (and the reference tracker)")
+    p.add_argument("--segment", type=float, default=30.0, help="length of the per-segment table (F-measure and tempo per stretch), 0 = off")
     p.add_argument("--skip", type=float, default=15.0, help="ignore beats before this many seconds when scoring (default 15)")
     a = p.parse_args()
 
@@ -203,6 +225,7 @@ def main():
         print(f"\nBEAT POSITIONS vs the reference (beats before {a.skip:g} s ignored; F/Cemgil use a 70 ms window, CMLt/AMLt need a steady run)")
         for name, r in results.items():
             score(name, r["beats"], ref, a.skip + a.start, duration)
+        segment_table(results, ref, a.start, duration, a.segment)
         print("  offset = tracker's beat minus the nearest reference beat: a causal tracker that predicts well sits near 0,"
               " one that only reacts to onsets sits late. Ours is sampled at the predicted beat, before any --lead-ms.")
         results["reference"] = {"beats": ref}
