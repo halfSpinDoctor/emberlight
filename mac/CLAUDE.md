@@ -49,7 +49,8 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   - **Lock:** hysteresis on the confidence value: locks at `BeatLockConfidence` (default 0.10), releases below
     `BeatReleaseConfidence` (default 0.05, never above the lock value). Both are settings; the defaults were picked by
     hand, not tuned on real music. Unlocked = the fallback timer runs.
-  - **Phase:** a 16-beat comb slid over the curve; the grid moves 35% toward each new estimate. Slides advance on
+  - **Phase:** a 24-beat comb slid over a signal that counts the two bass bands 15x more than the tempo search does; the grid
+  moves 60% toward each new estimate (retuned 2026-12-02, see below). Slides advance on
     predicted grid beats (every second one above the halving limit), earlier/later by `BeatLeadMs`.
   - Rewritten 2026-11-30 (v1 was onset peak-picking + interval histogram: read tempo 20-40 BPM high on syncopated
     electronic music and advanced on arbitrary hits instead of the beat).
@@ -61,6 +62,15 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   errors in 3 of 12 windows and a third of the beats missing. Beat positions against madmom's offline DBN as the yardstick:
   ours F 0.88 / CMLt 0.88 / offset +4 ms (sd 56); BeatNet F 0.76 / CMLt 0.38 / +0 ms (sd 32); aubio F 0.21 / AMLt 0.70 / +216 ms.
   Needs a second, untuned track before drawing conclusions. See the pycompare README.
+- **Phase retune on boutine.m4a** (2026-12-02; the user's track with tempo changes ~90 -> 95 -> 128 BPM; scored against madmom's
+  offline DBN with `pycompare/score_ours.py`; the user confirmed by ear that the old tracker sat on the off-beats from ~3:15 to
+  ~3:35 and only recovered at ~3:45-4:00). Weighting the bass bands in the *phase* search only (hi-hats/snares are often on the
+  off-beat, the kick on the beat) was the big win: boutine F 0.82 -> 0.91, steady track 0.88 -> 0.95, and the off-beat stretch
+  after the tempo change shrank from ~25 s to ~8 s. A longer comb (24) and faster grid pull (0.6) added a little. Tried and
+  rejected: shorter tempo windows (8-12 s), recency-weighted autocorrelation, switching tempo after 1-2 updates instead of 3
+  (none helped). **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
+  is mostly old audio) and the first ~20 s of boutine read as half the reference's 176 BPM; only two tracks tested, so the
+  phase constants may be fitted to them.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer

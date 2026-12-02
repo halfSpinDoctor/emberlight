@@ -18,8 +18,8 @@ internal readonly record struct BeatAdvance(double BeatTime, double FireTime);
 /// 1, 0.5, 0.25), times a gentle preference for tempos near 120 BPM; the tempo itself is then refined on the score
 /// without the preference, which would otherwise pull it toward 120. Counting the 2- and 4-beat repeats is what stops a syncopated pattern (hits 3/4 of a beat apart) from
 /// beating the real pulse. A new tempo replaces the current one only after it won three updates in a row.</item>
-/// <item><b>Phase:</b> a comb of the last 16 beats (older ones count less) is slid over the curve; the offset where it
-/// collects the most onset strength is where the beats fall. The beat grid moves toward each new estimate by 35%, so
+/// <item><b>Phase:</b> a comb of the last 24 beats (older ones count less), on a signal that favours the bass bands, is slid over the curve; the offset where it
+/// collects the most onset strength is where the beats fall. The beat grid moves toward each new estimate by 60%, so
 /// it doesn't jump.</item>
 /// <item><b>Advance:</b> <see cref="Tick"/> releases an advance when a beat on the grid is due (every second beat when
 /// the tempo is above the halving limit), earlier or later by the lead setting.</item>
@@ -36,7 +36,15 @@ internal sealed class BeatTracker
     public const float SilenceFraction = 0.3f;
     private const double LagStep = 0.25;            // frames
     private const double PriorBpm = 120, PriorSigmaOctaves = 0.8;
-    private const double GridPull = 0.35;
+    /// <summary>How far the beat grid moves toward each new phase estimate (updates come every 0.5 s).</summary>
+    private const double GridPull = 0.6;
+    /// <summary>The phase search looks at the last this-many beats, each older one counting <see cref="CombDecay"/> times less.</summary>
+    private const int CombBeats = 24;
+    private const double CombDecay = 0.93;
+    /// <summary>The two bass bands count this many times more in the phase search than in the tempo search: the
+    /// kick is what lands on the beat, while hi-hats and snares often sit on the off-beat (tuned 2026-12-02 on
+    /// boutine.m4a, where the tracker had locked onto the off-beats for 20 s after a tempo change).</summary>
+    private const double PhaseBass = 15;
     /// <summary>How much each band counts (the two bass bands, where the kick lives, count double).</summary>
     private static readonly double[] BandWeights = { 2, 2, 1, 1, 1, 1 };
     /// <summary>A band's spread is padded by this fraction of the average spread, so a band with nothing in it
@@ -49,6 +57,7 @@ internal sealed class BeatTracker
     private readonly List<float> _env = new();
     private List<float>[]? _bands;
     private double[] _combined = Array.Empty<double>();
+    private double[] _phaseSignal = Array.Empty<double>();
     private double _lastTime;
     private int _frameCount;
 
@@ -149,6 +158,7 @@ internal sealed class BeatTracker
 
         // The signal the tempo is read from: equalised, weighted band sum (kept for the phase search), then smoothed.
         _combined = CombineBands(n);
+        _phaseSignal = CombineBands(n, PhaseBass);
         var x = Smooth5(_combined);
         double mean2 = 0;
         for (int i = 0; i < n; i++) mean2 += x[i];
@@ -234,7 +244,7 @@ internal sealed class BeatTracker
     }
 
     /// <summary>The weighted, equalised sum of the band fluxes over the current window (see the class comment).</summary>
-    private double[] CombineBands(int n)
+    private double[] CombineBands(int n, double bassBoost = 1)
     {
         var bands = _bands!;
         var sd = new double[bands.Length];
@@ -251,7 +261,7 @@ internal sealed class BeatTracker
         var sum = new double[n];
         for (int b = 0; b < bands.Length; b++)
         {
-            double weight = (b < BandWeights.Length ? BandWeights[b] : 1) / (sd[b] + NormalizationPad * meanSd + 1e-9);
+            double weight = (b < BandWeights.Length ? BandWeights[b] : 1) * (b < 2 ? bassBoost : 1) / (sd[b] + NormalizationPad * meanSd + 1e-9);
             for (int i = 0; i < n; i++) sum[i] += weight * bands[b][i];
         }
         return sum;
@@ -293,19 +303,19 @@ internal sealed class BeatTracker
     private void UpdatePhase(int n, bool restart)
     {
         double pf = 60 / Bpm / _hop;                      // beat period in frames
-        int beats = Math.Min(16, (int)Math.Floor((n - 2) / pf));
+        int beats = Math.Min(CombBeats, (int)Math.Floor((n - 2) / pf));
         if (beats < 3) return;
 
         var smooth = new float[n];
         for (int i = 0; i < n; i++)
-            smooth[i] = (float)(0.25 * _combined[Math.Max(0, i - 1)] + 0.5 * _combined[i] + 0.25 * _combined[Math.Min(n - 1, i + 1)]);
+            smooth[i] = (float)(0.25 * _phaseSignal[Math.Max(0, i - 1)] + 0.5 * _phaseSignal[i] + 0.25 * _phaseSignal[Math.Min(n - 1, i + 1)]);
 
         double bestScore = double.NegativeInfinity, bestPhi = 0, sum = 0;
         int count = 0;
         for (double phi = 0; phi < pf; phi += 0.25)
         {
             double s = 0, w = 1;
-            for (int k = 0; k < beats; k++, w *= 0.93)
+            for (int k = 0; k < beats; k++, w *= CombDecay)
             {
                 double p = (n - 1) - phi - k * pf;
                 if (p < 1) break;
