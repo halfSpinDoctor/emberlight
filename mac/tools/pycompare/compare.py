@@ -71,6 +71,39 @@ def run_beatnet(wav):
 TRACKERS = {"aubio": run_aubio, "beatnet": run_beatnet}
 
 
+def reference_beats(wav):
+    """The yardstick: madmom's offline RNN + DBN tracker. It reads the whole file, so it can see the future; it is
+    not ground truth, but on steady music it is far more accurate than any causal tracker."""
+    from madmom.features.beats import RNNBeatProcessor, DBNBeatTrackingProcessor
+    act = RNNBeatProcessor()(wav)
+    return [float(b) for b in DBNBeatTrackingProcessor(fps=100)(act)]
+
+
+# ---- scoring beat positions against the reference ----
+
+def score(name, beats, ref, skip, duration):
+    """Standard mir_eval beat metrics, plus the signed timing offset (a tracker's beat minus the nearest reference
+    beat; positive = late). Beats before `skip` seconds are ignored for everyone: the trackers need time to settle."""
+    import mir_eval, numpy as np
+    b = np.array([x for x in beats if x >= skip]); r = np.array([x for x in ref if x >= skip])
+    if len(b) < 4 or len(r) < 4:
+        print(f"  {name:8s} too few beats to score ({len(b)})")
+        return None
+    f = mir_eval.beat.f_measure(r, b)
+    cemgil = mir_eval.beat.cemgil(r, b)[0]
+    _, cmlt, _, amlt = mir_eval.beat.continuity(r, b)
+    idx = np.abs(r[None, :] - b[:, None]).argmin(axis=1)
+    off = (b - r[idx]) * 1000
+    half = np.median(np.diff(r)) * 500                       # beats further than half a beat from any reference beat are errors of
+    near = off[np.abs(off) < half]                            # tempo or phase, not timing, so offsets are taken from the rest
+    row = dict(f=f, cemgil=cemgil, cmlt=cmlt, amlt=amlt, n=len(b), nref=len(r),
+               offset_med=float(np.median(near)) if len(near) else float("nan"),
+               offset_sd=float(np.std(near)) if len(near) else float("nan"), kept=len(near) / len(b))
+    print(f"  {name:8s} F {f:.2f}  CMLt {cmlt:.2f}  AMLt {amlt:.2f}  Cemgil {cemgil:.2f}   beats {len(b)}/{len(r)}   "
+          f"offset {row['offset_med']:+.0f} ms (sd {row['offset_sd']:.0f}), {row['kept'] * 100:.0f}% within half a beat")
+    return row
+
+
 # ---- reporting ----
 
 def tempo_from_beats(beats, t):
@@ -132,6 +165,9 @@ def main():
     p.add_argument("--every", type=float, default=15.0, help="print a line every N seconds")
     p.add_argument("--only", choices=TRACKERS, help="run just one tracker")
     p.add_argument("--json", help="also write each tracker's beat times to this file")
+    p.add_argument("--ours", help="beat times from `beatlab --beats FILE --halve 1000` to score alongside the others")
+    p.add_argument("--no-score", action="store_true", help="skip the beat-position scoring (and the reference tracker)")
+    p.add_argument("--skip", type=float, default=15.0, help="ignore beats before this many seconds when scoring (default 15)")
     a = p.parse_args()
 
     results = {}
@@ -152,6 +188,24 @@ def main():
                 results[name]["beats"] = [b + a.start for b in beats]
             except ImportError as e:
                 print(f"\n== {name}: not installed ({e}); see README.md", file=sys.stderr)
+        ref_raw = None
+        if not a.no_score and (results or a.ours):
+            print("\n(running the offline reference tracker...)")
+            ref_raw = reference_beats(wav)
+    if not a.no_score and (results or a.ours):
+        if a.ours:
+            with open(a.ours) as f:
+                results["ours"] = json.load(f)["ours"]
+        print("\n== reference: madmom offline RNN + DBN (sees the whole file, not causal; not ground truth)")
+        ref = [b + a.start for b in ref_raw]
+        print(f"  {len(ref)} reference beats, median interval {statistics.median([y - x for x, y in zip(ref, ref[1:])]) * 1000:.0f} ms"
+              f" = {60 / statistics.median([y - x for x, y in zip(ref, ref[1:])]):.1f} BPM")
+        print(f"\nBEAT POSITIONS vs the reference (beats before {a.skip:g} s ignored; F/Cemgil use a 70 ms window, CMLt/AMLt need a steady run)")
+        for name, r in results.items():
+            score(name, r["beats"], ref, a.skip + a.start, duration)
+        print("  offset = tracker's beat minus the nearest reference beat: a causal tracker that predicts well sits near 0,"
+              " one that only reacts to onsets sits late. Ours is sampled at the predicted beat, before any --lead-ms.")
+        results["reference"] = {"beats": ref}
     if a.json:
         with open(a.json, "w") as f:
             json.dump(results, f, indent=1)

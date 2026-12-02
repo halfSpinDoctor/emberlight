@@ -37,6 +37,22 @@ tempo derived from the beats that tracker had reported (median inter-beat interv
 every tracker), plus a summary: first beat time, interval spread, and how often it agrees with `--expect`.
 Run `beatlab` with the same `--expect` on the same file to compare.
 
+## Scoring beat positions
+
+Tempo agreement says nothing about whether beats land on the beat, so `compare.py` also scores beat *times*. With no
+ground-truth annotations it uses **madmom's offline RNN + DBN tracker** as the yardstick (it reads the whole file; steady
+electronic music is its best case, but it is a reference, not truth) and `mir_eval` for the standard metrics: F-measure
+and Cemgil (70 ms windows), CMLt (longest correct run) and AMLt (also accepts half/double tempo and off-beat). It also
+prints each tracker's median timing offset against the nearest reference beat (positive = late). Beats before `--skip`
+(default 15 s) are ignored for every tracker. Needs `pip install mir_eval` in the env.
+
+To include Emberlight's tracker, export its beats first (`--halve 1000` so it reports every beat, not every second one):
+
+    dotnet run --project mac/tools/beatlab -c Release -- song.m4a --halve 1000 --beats ours.json
+    python mac/tools/pycompare/compare.py song.m4a --expect 127 --ours ours.json
+
+`--no-score` skips this (and the reference run). The first result is in `mac/CLAUDE.md`.
+
 ## Notes
 - aubio reports only some beats (20 of ~90 on a clean 124 BPM test loop) but its own running tempo estimate is right, so
   the summary scores that estimate separately. BeatNet reported 72 beats and 125.0 BPM on the same loop.

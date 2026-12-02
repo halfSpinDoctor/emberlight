@@ -29,6 +29,8 @@ internal static class Program
           --lock <c>        lock confidence                       (default 0.10)
           --release <c>     release confidence                    (default 0.05)
           --lead-ms <ms>    slide timing offset                   (default 0)
+          --beats <file>    write the beats the tracker predicted (the moments slides would advance on) to this JSON
+                            file, for tools/pycompare to score. Use --halve 1000 to get every beat, not every second one.
         """;
 
     private static int Main(string[] args)
@@ -37,6 +39,7 @@ internal static class Program
         string path = args[0];
         double from = 0, to = double.MaxValue, every = 15, expect = 0, halve = 120, window = 15, lockAt = 0.10, release = 0.05, leadMs = 0;
         bool bands = false;
+        string? beatsFile = null;
         try
         {
             for (int i = 1; i < args.Length; i++)
@@ -56,6 +59,7 @@ internal static class Program
                     case "--lock": lockAt = Num(); break;
                     case "--release": release = Num(); break;
                     case "--lead-ms": leadMs = Num(); break;
+                    case "--beats": beatsFile = Next(); break;
                     default: throw new ArgumentException($"unknown option {args[i]}");
                 }
             }
@@ -88,7 +92,8 @@ internal static class Program
         if (envelopeForBands != null) envelopeForBands.Frame += (_, _, _, flux) => bandHistory.Add(flux);
 
         int advances = 0;
-        analyzer.AdvanceDue += _ => advances++;
+        var beatTimes = new List<double>();
+        analyzer.AdvanceDue += a => { advances++; beatTimes.Add(a.BeatTime + start / (double)rate); };
         double nextReport = start / (double)rate + every;
         const int block = 1024;
         for (int i = start; i < end; i += block)
@@ -108,6 +113,12 @@ internal static class Program
         }
 
         Summarize(rows, expect, start / (double)rate + window, advances);
+        if (beatsFile != null)
+        {
+            // Beat times in the track's own time (the analyser counts from --from). Only beats it advanced on: none while unlocked.
+            File.WriteAllText(beatsFile, "{\"ours\": {\"beats\": [" + string.Join(", ", beatTimes.Select(t => t.ToString("0.000", CultureInfo.InvariantCulture))) + "]}}");
+            Console.WriteLine($"  {beatTimes.Count} beats written to {beatsFile}" + (halve < 1000 ? $"  (tempos above {halve:0} BPM are halved; use --halve 1000 for every beat)" : ""));
+        }
         return 0;
     }
 

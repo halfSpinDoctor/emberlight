@@ -56,6 +56,11 @@ music** (the user listens on wired speakers, mostly electronic music with the be
 - **Tuning tool:** `mac/tools/beatlab` runs any audio file through the app's own beat-tracking source files and prints
   tempo, confidence and lock over time (plus per-band autocorrelation with `--bands`); not in the solution. Use it, not
   only the synthetic tests, when changing `BeatTracker`/`OnsetEnvelope`. See its README.
+- **Compared with Python trackers** (`mac/tools/pycompare`, 2026-12-02, test track only - the one we tuned on): tempo, ours
+  126.8-127.0 on every line; aubio 128.9 (steady but 1.5% fast, sits ~216 ms late/off-beat); BeatNet online 125.0 with octave
+  errors in 3 of 12 windows and a third of the beats missing. Beat positions against madmom's offline DBN as the yardstick:
+  ours F 0.88 / CMLt 0.88 / offset +4 ms (sd 56); BeatNet F 0.76 / CMLt 0.38 / +0 ms (sd 32); aubio F 0.21 / AMLt 0.70 / +216 ms.
+  Needs a second, untuned track before drawing conclusions. See the pycompare README.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer

@@ -19,6 +19,7 @@ Any format macOS can decode works (m4a, mp3, aiff, flac...). Options (also `--he
 | `--every <s>` / `--verbose` | print a line every N seconds / every second | 15 |
 | `--expect <bpm>` | the tempo you believe is right; the summary says how often the tracker agrees (within 3 BPM, half and double count) | none |
 | `--bands` | print each band's autocorrelation at 0.5, 1, 1.5, 2, 3 and 4 beats of `--expect` for the 15 s before each line: which band carries the beat? Needs `--expect` | off |
+| `--beats <file>` | write the predicted beat times (the moments slides would advance on) as JSON for `tools/pycompare` to score; add `--halve 1000` for every beat | off |
 | `--halve <bpm>` `--window <s>` `--lock <c>` `--release <c>` `--lead-ms <ms>` | the app's Beat settings | the app's defaults |
 
 ## Output
