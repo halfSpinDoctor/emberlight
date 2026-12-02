@@ -111,7 +111,11 @@ def report(name, beats, extra, duration, every, expect, elapsed):
         first = f"first agreeing at {ok[0]:.0f} s" if ok else "never agrees"
         print(f"  agrees with {expect:g} BPM (+-{TOLERANCE:g}, half/double ok): {len(ok)}/{len(have)} lines, {first}")
     if expect and extra.get("own_bpm"):
-        sampled = [b for t, b in extra["own_bpm"] if every <= t and b > 0 and abs(t / every - round(t / every)) < 1e-3 * 100]
+        times = [t for t, _ in extra["own_bpm"]]
+        sampled = []
+        for t, _ in derived:   # the same lines as the table above
+            sampled.append(extra["own_bpm"][min(range(len(times)), key=lambda k: abs(times[k] - t))][1])
+        sampled = [b for b in sampled if b > 0]
         ok = [b for b in sampled if agrees(b, expect)]
         if sampled:
             print(f"  aubio's own estimate agrees on {len(ok)}/{len(sampled)} samples (every {every:g} s); "
