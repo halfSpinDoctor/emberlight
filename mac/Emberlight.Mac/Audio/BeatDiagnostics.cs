@@ -25,45 +25,6 @@ internal static class VizMath
     public static double FreqToFraction(double hz)
         => Math.Clamp(Math.Log(Math.Max(hz, MinHz) / MinHz) / Math.Log(MaxHz / MinHz), 0, 1);
 
-    /// <summary>The range the beat tracker actually listens to (its band edges): the spectrum graph shows just this,
-    /// so no part of it is permanently empty.</summary>
-    public const double SpectrumMinHz = 30, SpectrumMaxHz = 12000;
-
-    /// <summary>Position of a frequency on the spectrum graph's log axis, 0 (30 Hz) to 1 (12 kHz), clamped.</summary>
-    public static double SpectrumFraction(double hz)
-        => Math.Clamp(Math.Log(Math.Max(hz, SpectrumMinHz) / SpectrumMinHz) / Math.Log(SpectrumMaxHz / SpectrumMinHz), 0, 1);
-
-    /// <summary>
-    /// Collapses an FFT magnitude spectrum into <paramref name="count"/> bars evenly spaced on the log frequency axis
-    /// (<see cref="SpectrumMinHz"/> to <see cref="SpectrumMaxHz"/>), as dB. A bar that spans several FFT bins takes the
-    /// loudest; a bar narrower than one bin (the bass, where the FFT is coarse) interpolates between its neighbours,
-    /// so the bars there ramp instead of repeating one value.
-    /// </summary>
-    public static double[] SpectrumBarsDb(float[] magnitudes, int sampleRate, int frameSize, int count)
-    {
-        var bars = new double[count];
-        double binHz = (double)sampleRate / frameSize, ratio = Math.Pow(SpectrumMaxHz / SpectrumMinHz, 1.0 / count);
-        for (int i = 0; i < count; i++)
-        {
-            double lo = SpectrumMinHz * Math.Pow(ratio, i), hi = lo * ratio, mid = Math.Sqrt(lo * hi);
-            int first = (int)Math.Ceiling(lo / binHz), last = (int)Math.Floor(hi / binHz);
-            float mag;
-            if (last >= first)
-            {
-                mag = 0;
-                for (int b = Math.Max(first, 1); b <= Math.Min(last, magnitudes.Length - 1); b++) mag = Math.Max(mag, magnitudes[b]);
-            }
-            else
-            {
-                double pos = Math.Clamp(mid / binHz, 0, magnitudes.Length - 1);
-                int a = (int)pos, c = Math.Min(a + 1, magnitudes.Length - 1);
-                mag = (float)(magnitudes[a] + (magnitudes[c] - magnitudes[a]) * (pos - a));
-            }
-            bars[i] = MagnitudeDb(mag);
-        }
-        return bars;
-    }
-
     /// <summary>Position of a tempo on a linear axis from <paramref name="minBpm"/> to <paramref name="maxBpm"/>, clamped.</summary>
     public static double BpmToFraction(double bpm, double minBpm, double maxBpm)
         => Math.Clamp((bpm - minBpm) / (maxBpm - minBpm), 0, 1);

@@ -1,15 +1,17 @@
 namespace Emberlight.Mac;
 
 /// <summary>
-/// A small floating debug window for beat sync (N in the slideshow): the FFT spectrum with its band boundaries and
-/// per-band flux, the onset-strength curve with the silence thresholds and the beat grid, and the tempo score curve
-/// with the candidates and the lock/release confidence thresholds. It is a child of the slideshow window (so it stays
+/// A small floating debug window for beat sync (N in the slideshow): the tempo score curve with the candidates, the
+/// tracked tempo and the lock/release confidence thresholds, under a one-line tempo/lock header. (It used to also
+/// draw the FFT spectrum and the onset curve; they didn't help in practice and were removed 2026-12-02.) It is a child of the slideshow window (so it stays
 /// on top of it, in its Space and level), never takes keyboard focus (the slideshow keeps getting the keys) and can be
 /// dragged by its background. Redrawn 30 times a second from <see cref="BeatDiagnostics"/> snapshots.
 /// </summary>
 internal sealed class BeatVisualizerWindow : NSPanel
 {
-    public const double Width = 500, Height = 444;
+    public const double Width = 380, GraphTop = 42, GraphHeight = 120;
+    /// <summary>Header, the tempo graph with its BPM labels, and a two-line footer.</summary>
+    public const double Height = GraphTop + GraphHeight + 14 + 36;
 
     private readonly NSWindow _parent;
     private readonly Func<BeatDiagnostics?> _source;
@@ -84,7 +86,7 @@ internal sealed class BeatVisualizerView : NSView
     private static NSColor C(int r, int g, int b, int a = 255) => NSColor.FromRgba((byte)r, (byte)g, (byte)b, (byte)a);
     private static readonly NSColor Background = C(18, 18, 24, 235), GraphBackground = C(34, 34, 44), Grid = C(255, 255, 255, 40),
         Text = C(225, 225, 230), Dim = C(150, 150, 165), Green = C(90, 220, 120), Orange = C(255, 170, 60), Red = C(255, 100, 100),
-        Blue = C(110, 170, 255), Cyan = C(90, 220, 230), White = C(245, 245, 250), BandTintA = C(255, 255, 255, 14), BandTintB = C(255, 255, 255, 0);
+        Blue = C(110, 170, 255), Cyan = C(90, 220, 230), White = C(245, 245, 250);
 
     public override void DrawRect(CGRect dirtyRect)
     {
@@ -98,9 +100,7 @@ internal sealed class BeatVisualizerView : NSView
         }
 
         DrawHeader(d);
-        DrawSpectrum(d, new CGRect(Margin, 44, GraphWidth, 104));
-        DrawEnvelope(d, new CGRect(Margin, 182, GraphWidth, 92));
-        DrawTempo(d, new CGRect(Margin, 300, GraphWidth, 92));
+        DrawTempo(d, new CGRect(Margin, BeatVisualizerWindow.GraphTop, GraphWidth, BeatVisualizerWindow.GraphHeight));
         DrawFooter(d);
     }
 
@@ -113,103 +113,15 @@ internal sealed class BeatVisualizerView : NSView
             ? $"{d.Bpm:0.0} BPM  ->  {effective:0.0} (halved)" : $"{d.Bpm:0.0} BPM";
         Label(tempo, Margin, 8, White, 13);
         string state = d.Locked ? "LOCKED" : "no lock";
-        Label($"{state}   confidence {d.Confidence:0.00}", Bounds.Width - Margin, 9, d.Locked ? Green : Orange, 11, right: true);
+        Label($"{state} {d.Confidence:0.00}", Bounds.Width - Margin, 9, d.Locked ? Green : Orange, 11, right: true);
     }
 
     private void DrawFooter(BeatDiagnostics d)
     {
-        Label($"phase {d.PhaseConfidence:0.00}   lead {d.LeadSeconds * 1000:0} ms   level {d.LevelDb:0} dB   " +
-              $"silent {(d.Silent ? "YES" : "no")}   max {d.WindowMax:0.0} / recent {d.RecentMax:0.0}",
-              Margin, 410, d.Silent ? Orange : Dim, 10);
-        Label("drag to move  -  N closes", Margin, 427, Dim, 9);
-    }
-
-    // ---- spectrum ----
-
-    private const int SpectrumBars = 48;
-    private static readonly NSColor[] BandColors = [C(235, 90, 90), C(240, 150, 70), C(235, 210, 80), C(110, 210, 120), C(80, 190, 230), C(150, 130, 240)];
-    private readonly double[] _peaks = new double[SpectrumBars];
-
-    private void DrawSpectrum(BeatDiagnostics d, CGRect r)
-    {
-        Panel(r, "spectrum (30 Hz - 12 kHz, dB)   bars = level, line = peak hold, number = band flux");
-
-        // dB grid behind the bars.
-        foreach (int db in new[] { -20, -40, -60, -80 })
-        {
-            double y = Y(r, VizMath.DbToFraction(db));
-            HLine(r.X, r.Right, y, Grid);
-            Label($"{db}", r.X + 2, y - 11, Dim, 8);
-        }
-
-        // One bar per 1/5.6 octave, coloured by the beat tracker's band it falls in. Peak marks fall slowly.
-        var bars = VizMath.SpectrumBarsDb(d.Magnitudes, d.SampleRate, d.FrameSize, SpectrumBars);
-        double ratio = Math.Pow(VizMath.SpectrumMaxHz / VizMath.SpectrumMinHz, 1.0 / SpectrumBars);
-        for (int i = 0; i < SpectrumBars; i++)
-        {
-            double lo = VizMath.SpectrumMinHz * Math.Pow(ratio, i), hi = lo * ratio;
-            double x0 = X(r, VizMath.SpectrumFraction(lo)), x1 = X(r, VizMath.SpectrumFraction(hi));
-            int band = 0;
-            while (band < BandColors.Length - 1 && Math.Sqrt(lo * hi) >= d.BandEdgesHz[band + 1]) band++;
-            double top = Y(r, VizMath.DbToFraction(bars[i]));
-            BandColors[band].SetFill();
-            NSBezierPath.FillRect(new CGRect(x0 + 0.5, top, Math.Max(1, x1 - x0 - 1), r.Bottom - top));
-
-            _peaks[i] = Math.Max(bars[i], _peaks[i] - 1.2);   // about 36 dB per second at 30 Hz redraws
-            double py = Y(r, VizMath.DbToFraction(_peaks[i]));
-            White.SetFill();
-            NSBezierPath.FillRect(new CGRect(x0 + 0.5, py, Math.Max(1, x1 - x0 - 1), 1.5));
-        }
-
-        // Band boundaries and the flux of each band this frame.
-        for (int b = 0; b < d.BandFlux.Length; b++)
-        {
-            double x0 = X(r, VizMath.SpectrumFraction(d.BandEdgesHz[b])), x1 = X(r, VizMath.SpectrumFraction(d.BandEdgesHz[b + 1]));
-            VLine(x0, r.Y, r.Bottom, Grid);
-            Label($"{d.BandFlux[b]:0.0}", (x0 + x1) / 2, r.Y + 2, d.BandFlux[b] > 0.3 ? Orange : Dim, 9, center: true);
-        }
-        VLine(X(r, VizMath.SpectrumFraction(d.BandEdgesHz[^1])), r.Y, r.Bottom, Grid);
-
-        foreach (double hz in new[] { 50.0, 100, 200, 500, 1000, 2000, 5000, 10000 })
-            Label(hz >= 1000 ? $"{hz / 1000:0}k" : $"{hz:0}", X(r, VizMath.SpectrumFraction(hz)), r.Bottom + 1, Dim, 8, center: true);
-    }
-
-    // ---- onset strength ----
-
-    private void DrawEnvelope(BeatDiagnostics d, CGRect r)
-    {
-        double ymax = VizMath.NiceMax(Math.Max(d.Envelope.Length > 0 ? d.Envelope.Max() : 0, d.ActivityFloor * 1.2));
-        Panel(r, $"onset strength (last {VizMath.PastSeconds:0.#} s + {VizMath.FutureSeconds:0.#} s ahead)   top = {ymax:0.#}");
-        double Yv(double v) => Y(r, Math.Clamp(v / ymax, 0, 1));
-        double Xt(double t) => X(r, VizMath.TimeToFraction(t, d.NewestTime));
-
-        // Beat grid: green where a slide advances, grey on the beats in between.
-        if (d.HasGrid)
-        {
-            foreach (var (time, advances) in VizMath.GridBeats(d.GridAnchor, d.GridPeriod, d.FireOffset, d.GridM,
-                         d.NewestTime - VizMath.PastSeconds, d.NewestTime + VizMath.FutureSeconds))
-            {
-                double x = Xt(time);
-                if (advances) VLine(x, r.Y, r.Bottom, Green.ColorWithAlphaComponent(0.8f), 2);
-                else VLine(x, r.Y + r.Height * 0.5, r.Bottom, Grid, 1);
-            }
-        }
-        VLine(Xt(d.NewestTime), r.Y, r.Bottom, White.ColorWithAlphaComponent(0.35f));
-
-        // Silence thresholds: the activity floor, and 30% of the window's peak.
-        HLine(r.X, r.Right, Yv(d.ActivityFloor), Orange, dashed: true);
-        Label($"floor {d.ActivityFloor:0.0}", r.Right - 3, Yv(d.ActivityFloor) - 11, Orange, 8, right: true);
-        if (d.WindowMax > 0)
-        {
-            double t = d.SilenceFraction * d.WindowMax;
-            HLine(r.X, r.Right, Yv(t), Red, dashed: true);
-            Label($"{d.SilenceFraction * 100:0}% of peak", r.X + 3, Yv(t) - 11, Red, 8);
-        }
-
-        var points = new List<CGPoint>();
-        for (int i = 0; i < d.Envelope.Length; i++)
-            points.Add(new CGPoint(Xt(d.NewestTime - (d.Envelope.Length - 1 - i) * d.HopSeconds), Yv(d.Envelope[i])));
-        Polyline(points, White, 1.2);
+        double y = BeatVisualizerWindow.GraphTop + BeatVisualizerWindow.GraphHeight + 14;
+        Label($"phase {d.PhaseConfidence:0.00}   lead {d.LeadSeconds * 1000:0} ms   level {d.LevelDb:0} dB" + (d.Silent ? "   SILENT" : ""),
+              Margin, y, d.Silent ? Orange : Dim, 10);
+        Label("drag to move  -  N closes", Margin, y + 17, Dim, 9);
     }
 
     // ---- tempo ----
@@ -220,7 +132,7 @@ internal sealed class BeatVisualizerView : NSView
         // The y axis fits the scores currently on the graph (with some hysteresis, see VizMath.AutoScaleMax).
         _tempoMax = VizMath.AutoScaleMax(_tempoMax, d.CurveScore.Length > 0 ? d.CurveScore.Max() : 0);
         double top = _tempoMax;
-        Panel(r, $"tempo score (top = {top:0.##})   blue = score, white = x 120 BPM preference");
+        Panel(r, $"tempo score (top {top:0.##})  blue = raw, white = x preference");
         double Xb(double bpm) => X(r, VizMath.BpmToFraction(bpm, minBpm, maxBpm));
         double Ys(double score) => Y(r, Math.Clamp(score / top, 0, 1));
 

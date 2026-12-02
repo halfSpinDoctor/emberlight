@@ -63,16 +63,13 @@ music** (the user listens on wired speakers, mostly electronic music with the be
 - **Debug lines** (BPM, halving, lock, confidence, onsets, input level) are appended to the slideshow info overlay (`I`) by
   `BeatDebugText`. A level of about -99 dB means silence - usually the permission was denied (macOS then delivers
   silence instead of failing).
-- **Debug visualiser** (`N` in the slideshow, needs beat sync on; `Slideshow/BeatVisualizerWindow.cs`): a borderless,
+- **Debug visualiser** (`N` in the slideshow, needs beat sync on; `Slideshow/BeatVisualizerWindow.cs`): a small (380 x ~230) borderless,
   non-key `NSPanel` added as a child of the slideshow window (so it stays above it, at its level and in its Space), draggable
-  by its background, redrawn at 30 Hz from `BeatAnalyzer.Diagnostics()` (a locked snapshot: latest FFT magnitudes, band
-  levels/flux, the last 5.5 s of the onset curve, the tempo score curve, candidates, grid, thresholds). Three graphs:
-  spectrum (48 log-spaced bars, 30 Hz-12 kHz = the range the tracker uses, dB, coloured by tracker band, peak-hold marks, band boundaries and per-band flux numbers; `VizMath.SpectrumBarsDb`; changed 2026-12-01 from a line over all FFT bins, whose far left was empty and bass coarse), onset strength (activity-floor and 30%-of-peak silence
-  thresholds, beat grid with the advancing beats in green, 0.5 s of predicted beats), tempo score (y axis auto-scales to the best
-  score, `VizMath.AutoScaleMax`; lock/release
-  confidence lines, halving limit, candidates, tracked tempo). The axis maths is `VizMath` (tested); the drawing is
-  CoreGraphics in code and was checked by rendering to a PNG from synthetic audio, not yet seen in a live slideshow
-  (child window over a full-screen/own-Space slideshow is untested).
+  by its background, redrawn at 30 Hz from `BeatAnalyzer.Diagnostics()`. Header (BPM, halving, lock state + confidence), one
+  tall graph (120 px) of the tempo score (y axis auto-scales to the best score, `VizMath.AutoScaleMax`; raw and x-preference
+  curves, candidates, tracked tempo, halving limit, lock/release confidence lines), and a footer (phase, lead, level, SILENT).
+  The FFT spectrum and onset-strength graphs were removed 2026-12-02 (the user found them unhelpful); `BeatDiagnostics` still
+  carries their data. Drawing is CoreGraphics in code; not yet seen in a live slideshow with the new layout.
 - **Settings** (`MacSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
   `BeatFallbackSeconds` 0.5, `BeatLeadMs` 0 (positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
