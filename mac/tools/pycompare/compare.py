@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Run real-time-capable Python beat trackers (aubio, BeatNet) over an audio file and print their tempo over time
+in the same style as mac/tools/beatlab, so they can be compared with Emberlight's tracker.
+
+Both trackers are causal: every beat they report was decided from audio up to that moment. For a fair comparison the
+tempo shown at time T is derived the same way for every tracker, from the beats each reported up to T (median
+inter-beat interval over the last WINDOW seconds); aubio's own running tempo estimate is shown too.
+
+    python compare.py song.m4a --expect 127 [--from 30 --to 120] [--every 15] [--only aubio|beatnet] [--json out.json]
+
+See README.md for setting up the Python environment.
+"""
+import argparse, json, os, shutil, statistics, subprocess, sys, tempfile, time
+
+WINDOW = 15.0          # seconds of beats used for the derived tempo (beatlab's default window)
+TOLERANCE = 3.0        # BPM; half and double the expected tempo count as agreeing (as in beatlab)
+
+
+def to_wav(path, tmp):
+    """16-bit mono 44.1 kHz WAV via macOS afconvert (any format macOS decodes); WAVs are used as they are."""
+    if path.lower().endswith(".wav"):
+        return path
+    out = os.path.join(tmp, "audio.wav")
+    subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@44100", "-c", "1", path, out], check=True)
+    return out
+
+
+def clip(wav, start, end, tmp):
+    """Cuts [start, end) out of the WAV (the trackers then see it as a track of its own)."""
+    if start == 0 and end is None:
+        return wav
+    import wave
+    with wave.open(wav) as w:
+        rate, width, ch = w.getframerate(), w.getsampwidth(), w.getnchannels()
+        w.setpos(int(start * rate))
+        frames = w.readframes(int(((end if end is not None else w.getnframes() / rate) - start) * rate))
+    out = os.path.join(tmp, "clip.wav")
+    with wave.open(out, "wb") as o:
+        o.setnchannels(ch); o.setsampwidth(width); o.setframerate(rate); o.writeframes(frames)
+    return out
+
+
+# ---- the trackers: each returns (beat_times_seconds, extra) ----
+
+def run_aubio(wav):
+    import aubio
+    hop, win = 512, 1024
+    src = aubio.source(wav, 0, hop)                  # 0 = the file's own sample rate
+    tempo = aubio.tempo("default", win, hop, src.samplerate)
+    beats, own_bpm, n = [], [], 0
+    while True:
+        samples, read = src()
+        if tempo(samples):
+            beats.append(tempo.get_last_s())
+        t = (n + read) / src.samplerate
+        own_bpm.append((t, tempo.get_bpm()))         # aubio's own running estimate (0 until it has one)
+        n += read
+        if read < hop:
+            break
+    return beats, {"own_bpm": own_bpm}
+
+
+def run_beatnet(wav):
+    from BeatNet.BeatNet import BeatNet
+    # 'online' + particle filter: BeatNet's causal mode, run on a file instead of the microphone.
+    estimator = BeatNet(1, mode="online", inference_model="PF", plot=[], thread=False)
+    out = estimator.process(wav)                     # rows of [time, 1 = beat | 2 = downbeat]
+    return [float(t) for t, _ in out], {"downbeats": [float(t) for t, k in out if int(k) == 2]}
+
+
+TRACKERS = {"aubio": run_aubio, "beatnet": run_beatnet}
+
+
+# ---- reporting ----
+
+def tempo_from_beats(beats, t):
+    """Median inter-beat interval of the beats in the WINDOW seconds before t, as BPM (None if too few beats)."""
+    recent = [b for b in beats if t - WINDOW <= b <= t]
+    if len(recent) < 4:
+        return None
+    gaps = [b - a for a, b in zip(recent, recent[1:])]
+    return 60.0 / statistics.median(gaps)
+
+
+def agrees(bpm, expect):
+    return bpm is not None and any(abs(bpm - expect * f) <= TOLERANCE * f for f in (0.5, 1, 2))
+
+
+def report(name, beats, extra, duration, every, expect, elapsed):
+    print(f"\n== {name}  ({len(beats)} beats, {elapsed:.1f} s to process {duration:.0f} s of audio)")
+    own = dict(extra.get("own_bpm", [])) if "own_bpm" in extra else None
+    own_times = [t for t, _ in extra.get("own_bpm", [])]
+    derived = []
+    t = every
+    while t <= duration + 1e-6:
+        bpm = tempo_from_beats(beats, t)
+        derived.append((t, bpm))
+        line = f"{t:7.1f}s  " + (f"{bpm:6.1f} BPM" if bpm else "     -    ")
+        if own_times:
+            i = min(range(len(own_times)), key=lambda k: abs(own_times[k] - t))
+            line += f"   (aubio's own estimate: {extra['own_bpm'][i][1]:.1f})"
+        print(line)
+        t += every
+    if beats:
+        gaps = [b - a for a, b in zip(beats, beats[1:])]
+        print(f"  first beat at {beats[0]:.2f} s; inter-beat interval median {statistics.median(gaps) * 1000:.0f} ms"
+              f", spread (stdev) {statistics.pstdev(gaps) * 1000:.0f} ms")
+    have = [(t, b) for t, b in derived if b]
+    if expect and have:
+        ok = [t for t, b in have if agrees(b, expect)]
+        first = f"first agreeing at {ok[0]:.0f} s" if ok else "never agrees"
+        print(f"  agrees with {expect:g} BPM (+-{TOLERANCE:g}, half/double ok): {len(ok)}/{len(have)} lines, {first}")
+    if expect and extra.get("own_bpm"):
+        sampled = [b for t, b in extra["own_bpm"] if every <= t and b > 0 and abs(t / every - round(t / every)) < 1e-3 * 100]
+        ok = [b for b in sampled if agrees(b, expect)]
+        if sampled:
+            print(f"  aubio's own estimate agrees on {len(ok)}/{len(sampled)} samples (every {every:g} s); "
+                  f"it reports far fewer beats than there are, so judge its tempo by this, not the beat-derived lines")
+    return {"beats": beats, **{k: v for k, v in extra.items() if k != "own_bpm"}}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("audio")
+    p.add_argument("--expect", type=float, help="the tempo you believe is right")
+    p.add_argument("--from", dest="start", type=float, default=0.0)
+    p.add_argument("--to", dest="end", type=float)
+    p.add_argument("--every", type=float, default=15.0, help="print a line every N seconds")
+    p.add_argument("--only", choices=TRACKERS, help="run just one tracker")
+    p.add_argument("--json", help="also write each tracker's beat times to this file")
+    a = p.parse_args()
+
+    results = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = clip(to_wav(a.audio, tmp), a.start, a.end, tmp)
+        import wave
+        with wave.open(wav) as w:
+            duration = w.getnframes() / w.getframerate()
+        print(f"{os.path.basename(a.audio)}: analysing {duration:.0f} s" + (f", expecting {a.expect:g} BPM" if a.expect else ""))
+        for name, fn in TRACKERS.items():
+            if a.only and a.only != name:
+                continue
+            try:
+                started = time.time()
+                beats, extra = fn(wav)
+                results[name] = report(name, beats, extra, duration, a.every, a.expect, time.time() - started)
+                # beat times are relative to the clip; shift them back to the track's own time for --json
+                results[name]["beats"] = [b + a.start for b in beats]
+            except ImportError as e:
+                print(f"\n== {name}: not installed ({e}); see README.md", file=sys.stderr)
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(results, f, indent=1)
+        print(f"\nbeat times written to {a.json}")
+
+
+if __name__ == "__main__":
+    main()
