@@ -68,7 +68,14 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   off-beat, the kick on the beat) was the big win: boutine F 0.82 -> 0.91, steady track 0.88 -> 0.95, and the off-beat stretch
   after the tempo change shrank from ~25 s to ~8 s. A longer comb (24) and faster grid pull (0.6) added a little. Tried and
   rejected: shorter tempo windows (8-12 s), recency-weighted autocorrelation, switching tempo after 1-2 updates instead of 3
-  (none helped). **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
+  (none helped). **Tempo lag, tried 2026-12-02 and reverted:** a second tempo analysis on only the last 6 s, switching at once when it
+  clearly prefers another tempo and stopping the long window from flipping it back. It catches boutine's 95 -> 128 change at
+  196 s instead of 200 s (the change is at ~191 s; a few beats of new tempo are needed, so ~4-5 s is about the floor for
+  autocorrelation), but only that exact setting (6 s window, ratio 0.6, min score 0.3, 2 updates) was neutral: every neighbour
+  (5/7/8 s, ratio 0.4/0.8, min score 0.2, 1 or 4 updates) lost 4-10 points of F on boutine from false switches, and the gain
+  itself (tempo agreement 0.940 -> 0.952) is inside the metric's noise. Not worth the fragility without more test tracks.
+  Next idea if the lag matters: track the beat period continuously (a phase-locked loop on the comb error) instead of
+  re-electing a tempo. **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
   is mostly old audio) and the first ~20 s of boutine read as half the reference's 176 BPM; only two tracks tested, so the
   phase constants may be fitted to them.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
