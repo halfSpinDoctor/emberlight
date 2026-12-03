@@ -21,8 +21,11 @@ rules.
 
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
-tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
-music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
+tap and permission prompt work, and the BPM shows in the overlay. **The user tested the rewritten tempo/phase tracker (including the
+2026-12-03 stickiness, free-running and early-switch changes) on several real tracks on 2026-12-03 and confirmed by ear that it works
+well**, with the half-beat wobble after boutine's tempo switch resolving quickly enough not to matter. (The user listens on wired speakers,
+mostly electronic music with the beat in snares/synths, not only the kick.) The 38 unit tests cover the pieces, not the tuning: that
+was done against real tracks with `tools/beatlab` and `tools/pycompare`.
 - **Branch:** developed on a `beatdetect` branch (cut from `mac`, at the user's request), fast-forward merged into `mac` and
   deleted on 2026-12-03; work on `mac` again. Never merged into `main`. Core is untouched.
 - **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
@@ -106,7 +109,7 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   guards the early switch flipped boutine/test (F 0.907 / 0.967). A 6 s quick window finds changes another second sooner but
   costs 0.007 mean F. The remaining ~5 s is roughly the physical floor for autocorrelation. Not tried: a true period-tracking loop.
   **Also noticed:** boutine's switch at ~190 s still leaves ~10 s off-beat (ref changes at ~191; ours -0.5 beat until ~208).
-  **Still open:** the first ~20 s of boutine read as half the reference's 176 BPM; the phase constants may be fitted to these tracks.
+  **Still open (minor):** the first ~20 s of boutine read as half the reference's 176 BPM; the constants were tuned on these tracks, though the user's listening tests on other tracks (2026-12-03) found no problems.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer
