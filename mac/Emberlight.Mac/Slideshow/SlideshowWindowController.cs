@@ -368,9 +368,14 @@ internal sealed class SlideshowWindowController : NSWindowController
             return;
         }
 
-        if (!MacTrash.Instance.TryDelete(path, out string? error))
+        // Not every volume has a Trash: then Finder's "delete immediately?" warning is asked instead (also in front of the slideshow).
+        var result = MacTrash.TrashOrDelete([path], _ => { },
+            beforeAsk: () => _window.Level = NSWindowLevel.Normal,
+            afterAsk: () => { _window.Level = level; _window.MakeKeyAndOrderFront(null); });
+        if (result.Deleted.Count == 0)
         {
-            _messagePanel.Show(DisplayText.RecycleFailed(error, "Trash"), null, _window.ContentView!.Bounds);
+            if (result.FailureText != null)    // null when the user cancelled the "delete immediately" warning
+                _messagePanel.Show(DisplayText.RecycleFailed(result.FirstError, "Trash"), null, _window.ContentView!.Bounds);
             RestartTimer();
             return;
         }

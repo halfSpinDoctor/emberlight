@@ -151,6 +151,10 @@ names and handlers as Windows' menu, as the root CLAUDE.md's design rule require
 thumbnail selects just it, inside a selection keeps the selection).
 - Move to Trash asks first every time, Yes/No, in Core's wording ("...to the Trash?"); then selects the file that took its place.
   Shortcut **Cmd+Delete**; a plain Delete or forward-Delete press while the grid has focus does the same (key monitor).
+- **Volumes without a Trash (network shares), fixed 2026-12-03 after the user's test:** `NSFileManager.TrashItem` fails there, which first
+  only showed "N file(s) couldn't be deleted". Now `MacTrash.TrashOrDelete` does what Finder does: files the Trash can't take
+  are listed in one warning with the system's reason ("Delete Immediately" / Cancel, Cancel is the default; it can't be undone),
+  and are deleted for good only if confirmed. Used by the browser and the slideshow Delete key. Not run against a real share by me.
 - Copy/Move use an `NSOpenPanel` (folders only, can create a folder). The status bar shows `TransferResult.Summary`.
 - The File menu has `AutoEnablesItems = false`: its file commands are greyed by `SyncFileMenu` (from `UpdateStatus`) while nothing is selected.
 - **Rename…** (F2 as a menu key equivalent, one file at a time, greyed out otherwise; F2 with nothing/several selected says so in the

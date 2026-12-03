@@ -384,7 +384,8 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>File > Move to Trash: asks first, every time (Yes/No, in Core's wording), then trashes the selection and
-    /// selects the file that took its place, as on Windows.</summary>
+    /// selects the file that took its place, as on Windows. Files on a volume without a Trash get Finder's "delete
+    /// immediately?" warning instead (<see cref="MacTrash.TrashOrDelete"/>).</summary>
     private void TrashSelected()
     {
         var selected = _grid.SelectedItems().ToList();
@@ -401,7 +402,7 @@ internal sealed class MainWindowController : NSWindowController
         if (alert.RunModal() != (nint)NSAlertButtonReturn.First) return;
 
         int index = selected.Min(i => _grid.Items.IndexOf(i));
-        var result = FileDeletion.Delete(paths, MacTrash.Instance, RemoveFromGrid);
+        var result = MacTrash.TrashOrDelete(paths, RemoveFromGrid);
         _grid.View.ReloadData();
         if (FileDeletion.SelectionAfter(index, _grid.Items.Count) is { } next) _grid.Select([_grid.Items[next]]);
         AfterFileChange();
