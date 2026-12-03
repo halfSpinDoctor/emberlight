@@ -92,10 +92,21 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   (the trust condition keeps a new tempo's grid being fixed fast: without it boutine fell to 0.84). An absolute threshold of 0.6
   scored the same but failed at 0.5 (coastlines 0.44: held with a drifting grid) and 0.7+; the relative one has a 0.8-0.85
   plateau and fails only at 0.95. Risk: free-running leans on the tempo being accurate (drift = tempo error x beats held).
-  Next idea if the lag matters: track the beat period continuously (a phase-locked loop on the comb error) instead of
-  re-electing a tempo. **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
-  is mostly old audio) and the first ~20 s of boutine read as half the reference's 176 BPM; only two tracks tested, so the
-  phase constants may be fitted to them.
+- **Tempo-change test set and early switch** (2026-12-03): `pycompare/make_changes.py` joins EDM tracks at a beat (first 70 s of A,
+  then B from its beat nearest 30 s, some time-stretched with ffmpeg `atempo`, e.g. 120 -> 143.7 or 125 -> 108 BPM) into 10 tracks
+  with a known change (`tools/examples/changes/*.wav`, not in git; references in `pycompare/refs_changes/`, madmom beats of both parts plus
+  the cut time). Measured: time until our local tempo is within 4% of the new one and stays, and until 6 beats in a row land
+  within 70 ms of the reference. Baseline 8.4 s / 8.9 s (the long window must be over half new audio, plus 1.5 s of hysteresis).
+  Shorter *tempo windows* trade lag for steady accuracy (8 s: 5.3 s / 6.2 s, but steady F 0.960 -> 0.947 and boutine/test down; two things:
+  all pine and Heart wobble in breaks, and spurious switches). So the phase history is now decoupled (`MinHistorySeconds` 16, the
+  tempo uses only the preference's window) and an **early switch** was added (`QuickSeconds` 8, margin 1.2, min score 0.3, 2 updates,
+  octave/3:2 ratios excluded - see the constants' comment): lag 8.4 -> 6.8 s, phase 8.9 -> 7.4 s, no change on steady tracks,
+  boutine (0.920) or test (0.984). Tried and dropped: tempo refinement by the phase comb (no gain), electing the tempo by comb
+  sharpness (false switches, F 0.87-0.95), limiting the comb to frames since the switch (no effect). Without the octave and min-score
+  guards the early switch flipped boutine/test (F 0.907 / 0.967). A 6 s quick window finds changes another second sooner but
+  costs 0.007 mean F. The remaining ~5 s is roughly the physical floor for autocorrelation. Not tried: a true period-tracking loop.
+  **Also noticed:** boutine's switch at ~190 s still leaves ~10 s off-beat (ref changes at ~191; ours -0.5 beat until ~208).
+  **Still open:** the first ~20 s of boutine read as half the reference's 176 BPM; the phase constants may be fitted to these tracks.
 - **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
   because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer

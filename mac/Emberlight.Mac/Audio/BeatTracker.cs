@@ -53,6 +53,27 @@ internal sealed class BeatTracker
     /// test.m4a 0.950 -> 0.985, boutine unchanged; 0.8-0.85 is a plateau, 0.95 fails (holds too often: test 0.81).</summary>
     private const double HoldRelative = 0.85, TypicalRate = 0.02, HoldTrust = 0.5;
     private double _typical = double.NaN;
+    /// <summary>Early tempo switch (2026-12-03): besides the long tempo window (<see cref="BeatOptions.WindowSeconds"/>, whose
+    /// old audio keeps the old tempo on top for ~8 s after a change), the autocorrelation also runs over only the last
+    /// <see cref="QuickSeconds"/>. When that clearly prefers another tempo - its score at the new tempo at least
+    /// <see cref="QuickMargin"/> times its score at the current one, and at least <see cref="QuickMin"/> in absolute terms (below that
+    /// it is a break with nothing to read: 127 BPM test track flipped to 173 and 153 there) - for <see cref="QuickWins"/> updates in a row,
+    /// the tempo switches at once, taking its exact value from the long window's nearest peak. Octave and 3:2 ratios
+    /// (<see cref="IsHarmonic"/>) are left to the long window: the short one flipped 90 to 180 and 128 to 85 and 64 on boutine.
+    /// Effect on 10 built tempo changes (EDM tracks joined, some time-stretched): tempo found 8.4 s -> 6.8 s after the change, beats
+    /// back on the new grid 8.9 s -> 7.4 s; steady tracks, boutine and test.m4a unchanged. A 6 s window finds it ~1 s sooner but
+    /// costs 0.007 mean F on steady tracks.</summary>
+    private const double QuickSeconds = 8, QuickMargin = 1.2, QuickMin = 0.3;
+    private const int QuickWins = 2;
+    private int ElectFrames => (int)Math.Ceiling(QuickSeconds / _hop);
+    private int _quickWins;
+    /// <summary>Ratios that mean the same beat counted differently (double, half, 3:2, 2:3): the long window must confirm those.</summary>
+    private static bool IsHarmonic(double ratio)
+    {
+        foreach (double h in new[] { 2.0, 0.5, 1.5, 2.0 / 3 })
+            if (Math.Abs(ratio / h - 1) < 0.05) return true;
+        return false;
+    }
     private double _trust;
     private static double Mod2(double a, double m) => ((a % m) + m) % m;
     /// <summary>The phase search looks at the last this-many beats, each older one counting <see cref="CombDecay"/> times less.</summary>
@@ -70,7 +91,9 @@ internal sealed class BeatTracker
 
     private readonly double _hop;
     private readonly BeatOptions _options;
-    private readonly int _capacity, _updateEvery;
+    private readonly int _capacity, _updateEvery, _tempoFrames;
+    /// <summary>The phase search needs this much history whatever the tempo window is.</summary>
+    private const double MinHistorySeconds = 16;
     private readonly List<float> _env = new();
     private List<float>[]? _bands;
     private double[] _combined = Array.Empty<double>();
@@ -90,7 +113,8 @@ internal sealed class BeatTracker
     {
         _hop = hopSeconds;
         _options = options;
-        _capacity = (int)Math.Ceiling(options.WindowSeconds / hopSeconds);
+        _capacity = (int)Math.Ceiling(Math.Max(options.WindowSeconds, MinHistorySeconds) / hopSeconds);
+        _tempoFrames = (int)Math.Ceiling(options.WindowSeconds / hopSeconds);
         _updateEvery = Math.Max(1, (int)Math.Round(UpdateSeconds / hopSeconds));
     }
 
@@ -173,20 +197,62 @@ internal sealed class BeatTracker
         WindowMax = windowMax; RecentMax = recentMax;
         _silent = windowMax < ActivityFloor || recentMax < SilenceFraction * windowMax;
 
-        // The signal the tempo is read from: equalised, weighted band sum (kept for the phase search), then smoothed.
-        _combined = CombineBands(n);
         _phaseSignal = CombineBands(n, PhaseBass);
+        int nFull = n;
+        var candidates = TempoPass(Math.Min(n, _tempoFrames), n, true, out bool flat, out _);
+        if (flat) { _hasTempo = false; _confident = false; return; }
+        if (candidates == null) return;
+        Candidates = candidates;
+        double best = candidates[0].Bpm;
+        Confidence = candidates[0].Score;
+        _confident = NextConfident(_confident, Confidence, _options.LockConfidence, _options.ReleaseConfidence);
+
+        // Early switch: a shorter, more recent window that clearly prefers another tempo for a couple of updates.
+        // (The long window then supplies the exact value; it needs only to have a peak near the quick one.)
+        double early = 0;
+        if (_hasTempo && ElectFrames < _tempoFrames)
+        {
+            var quick = TempoPass(Math.Min(n, ElectFrames), n, false, out _, out var quickScore);
+            if (quick != null && quickScore != null && Math.Abs(quick[0].Bpm / Bpm - 1) > 0.03 && !IsHarmonic(quick[0].Bpm / Bpm)
+                && quickScore(quick[0].Bpm) >= QuickMin && quickScore(quick[0].Bpm) > QuickMargin * quickScore(Bpm))
+            {
+                if (++_quickWins >= QuickWins)
+                {
+                    early = quick[0].Bpm;
+                    foreach (var c in candidates)
+                        if (Math.Abs(c.Bpm / early - 1) <= 0.04) { early = c.Bpm; break; }
+                }
+            }
+            else _quickWins = 0;
+        }
+
+        bool adopted = false;
+        if (!_hasTempo) { Bpm = best; _hasTempo = true; adopted = true; _disagree = 0; }
+        else if (early > 0) { Bpm = early; adopted = true; _disagree = 0; _quickWins = 0; }
+        else if (Math.Abs(best / Bpm - 1) <= 0.03) { Bpm = 0.7 * Bpm + 0.3 * best; _disagree = 0; }
+        else if (++_disagree >= 3) { Bpm = best; adopted = true; _disagree = 0; }
+        if (adopted) _hasGrid = false;
+
+        UpdatePhase(nFull, adopted);
+    }
+
+    /// <summary>The autocorrelation tempo search over the last <paramref name="n"/> frames: up to three candidate tempos,
+    /// best first; null if there is nothing to find (<paramref name="flat"/> when the signal has no variation at all).</summary>
+    private List<TempoCandidate>? TempoPass(int n, int nFull, bool display, out bool flat, out Func<double, double>? scoreAtBpm)
+    {
+        flat = false; scoreAtBpm = null;
+        _combined = CombineBands(n, 1, nFull - n);
         var x = Smooth5(_combined);
         double mean2 = 0;
         for (int i = 0; i < n; i++) mean2 += x[i];
         mean2 /= n;
         double r0 = 0;
         for (int i = 0; i < n; i++) { x[i] -= mean2; r0 += x[i] * x[i]; }
-        if (r0 <= 1e-9) { _hasTempo = false; _confident = false; return; }
+        if (r0 <= 1e-9) { flat = true; return null; }
 
         int minLag = (int)Math.Floor(60 / MaxBpm / _hop), maxLag = (int)Math.Ceiling(60 / MinBpm / _hop);
         int maxR = Math.Min(n / 2, maxLag * 4 + 2);
-        if (maxR <= maxLag + 1) return;
+        if (maxR <= maxLag + 1) return null;
         var r = new double[maxR + 1];
         double variance = r0 / n;
         for (int l = 1; l <= maxR; l++)
@@ -229,12 +295,12 @@ internal sealed class BeatTracker
             weighted[i] = scores[i] * Math.Exp(-0.5 * octaves * octaves);
         }
 
-        CurveBpm = bpms; CurveScore = scores; CurveWeighted = weighted;
+        if (display) { CurveBpm = bpms; CurveScore = scores; CurveWeighted = weighted; }
 
         var peaks = new List<int>();
         for (int i = 1; i < steps - 1; i++)
             if (weighted[i] > weighted[i - 1] && weighted[i] >= weighted[i + 1]) peaks.Add(i);
-        if (peaks.Count == 0) return;
+        if (peaks.Count == 0) return null;
         peaks.Sort((a, b) => weighted[b].CompareTo(weighted[a]));
         var candidates = new List<TempoCandidate>();
         foreach (int p0 in peaks)
@@ -246,22 +312,13 @@ internal sealed class BeatTracker
             candidates.Add(new TempoCandidate(bpm, scores[p]));
             if (candidates.Count == 3) break;
         }
-        Candidates = candidates;
+        scoreAtBpm = bpm => Score(60 / (bpm * _hop));
+        return candidates;
 
-        double best = candidates[0].Bpm;
-        Confidence = candidates[0].Score;
-        _confident = NextConfident(_confident, Confidence, _options.LockConfidence, _options.ReleaseConfidence);
-        bool adopted = false;
-        if (!_hasTempo) { Bpm = best; _hasTempo = true; adopted = true; _disagree = 0; }
-        else if (Math.Abs(best / Bpm - 1) <= 0.03) { Bpm = 0.7 * Bpm + 0.3 * best; _disagree = 0; }
-        else if (++_disagree >= 3) { Bpm = best; adopted = true; _disagree = 0; }
-        if (adopted) _hasGrid = false;
-
-        UpdatePhase(n, adopted);
     }
 
     /// <summary>The weighted, equalised sum of the band fluxes over the current window (see the class comment).</summary>
-    private double[] CombineBands(int n, double bassBoost = 1)
+    private double[] CombineBands(int n, double bassBoost = 1, int start = 0)
     {
         var bands = _bands!;
         var sd = new double[bands.Length];
@@ -269,7 +326,7 @@ internal sealed class BeatTracker
         for (int b = 0; b < bands.Length; b++)
         {
             double m = 0, q = 0;
-            for (int i = 0; i < n; i++) { double v = bands[b][i]; m += v; q += v * v; }
+            for (int i = 0; i < n; i++) { double v = bands[b][start + i]; m += v; q += v * v; }
             m /= n;
             sd[b] = Math.Sqrt(Math.Max(0, q / n - m * m));
             meanSd += sd[b];
@@ -279,7 +336,7 @@ internal sealed class BeatTracker
         for (int b = 0; b < bands.Length; b++)
         {
             double weight = (b < BandWeights.Length ? BandWeights[b] : 1) * (b < 2 ? bassBoost : 1) / (sd[b] + NormalizationPad * meanSd + 1e-9);
-            for (int i = 0; i < n; i++) sum[i] += weight * bands[b][i];
+            for (int i = 0; i < n; i++) sum[i] += weight * bands[b][start + i];
         }
         return sum;
     }
