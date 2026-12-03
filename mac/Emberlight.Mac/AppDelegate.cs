@@ -29,6 +29,7 @@ public sealed class AppDelegate : NSApplicationDelegate
 
         var mainMenu = AppMenu.Build(_mainWindow.ShowSettings);
         mainMenu.AddItem(_mainWindow.BuildFileMenu());
+        mainMenu.AddItem(_mainWindow.BuildImageMenu());
         mainMenu.AddItem(_mainWindow.BuildViewMenu());
         mainMenu.AddItem(_mainWindow.BuildSlideshowMenu());
         NSApplication.SharedApplication.MainMenu = mainMenu;

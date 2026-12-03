@@ -15,8 +15,9 @@ rules.
 - Mac conventions (Cmd, top menu bar, Trash, Finder), the Windows app's layout and command names.
 - Personal build only: no signing, packaging or release workflow.
 - **File commands:** the user first decided (2026-10-17) to leave them out, then asked for them on 2026-12-03, so
-  **Copy To, Move To, Rename and Move to Trash are ported**, and the slideshow's Delete key (see "File operations" below).
-  EXIF Rotate and drag and drop are still not ported; don't propose them unprompted.
+  **Copy To, Move To, Rename and Move to Trash are ported**, and the slideshow's Delete key (see "File operations" below),
+  plus the Image menu's EXIF rotate and dropping files/folders onto the window (ported 2026-12-03, same section). Every
+  file command Windows has is now on the Mac.
 
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
@@ -159,7 +160,13 @@ thumbnail selects just it, inside a selection keeps the selection).
 - **Slideshow Delete key** (`SlideshowWindowController.DeleteCurrent`): asks first (Yes/No), trashes the slide on screen and shows the
   next one; auto-advance is held while asking. The slideshow window's level is lowered to normal while the alert is up (at screen-saver
   level it would hide the alert), then restored. A failure shows `DisplayText.RecycleFailed` in the message overlay.
-- Not done: drag and drop.
+- **Image menu** (Rotate Left / Rotate Right (EXIF tag), Reset Orientation Tag; no shortcuts, not in the right-click menu, as on
+  Windows): `MainWindowController.RotateSelected` calls Core's `OrientationEditor.Rotate` (honours `PreserveModifiedDateOnEdit`), then
+  resets those thumbnails and clears them from the slideshow preload cache (with "keep the modified date" on, the cache would
+  otherwise think the file is unchanged and show the old orientation). Files without an orientation tag are skipped; the status bar says so.
+- **Drag and drop** (`Browser/DropTargetView`, the window's content view): dropping files or folders from Finder opens the first item,
+  as on Windows: a folder opens as is, a file opens its folder with the file selected (`OpenDropped`). The grid and tree don't register
+  for drags themselves, so AppKit hands the drop to this ancestor. There is no dragging *out* of the app (Windows has none either).
 - Built, Mac tests pass; **not yet run by hand** (nothing here is covered by unit tests: it is all AppKit glue over tested Core code). In particular check the slideshow's alert
   appears in front in full-screen mode, in the own-Space mode, and with "Above everything" stacking.
 

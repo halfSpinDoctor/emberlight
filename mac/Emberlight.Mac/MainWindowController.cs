@@ -145,6 +145,7 @@ internal sealed class MainWindowController : NSWindowController
             PreloadFromSelection();
         });
         _grid.OnDoubleClicked(StartSlideshow);
+        ((DropTargetView)Window!.ContentView!).Dropped = paths => OpenDropped(paths[0]);
         _grid.ContextMenu = BuildThumbnailContextMenu();
         _statusBar.OnSlideshowClicked(StartSlideshow);
         _statusBar.OnSubfoldersToggled(SetIncludeSubfolders);
@@ -211,6 +212,18 @@ internal sealed class MainWindowController : NSWindowController
         UpdateStatus();
         UpdateInfoPanel();
         _ = LaunchAsync(openWithPaths);
+    }
+
+    /// <summary>A file or folder dragged onto the window: a folder opens as is, a file opens its folder with the file
+    /// selected (Windows' OnDrop). Only the first item is used.</summary>
+    private void OpenDropped(string path)
+    {
+        if (Directory.Exists(path)) OpenFolder(path);
+        else if (File.Exists(path) && System.IO.Path.GetDirectoryName(path) is { } folder)
+        {
+            _pendingSelectPath = path;
+            OpenFolder(folder);
+        }
     }
 
     /// <summary>Waits for the tree's roots first, so OpenFolder's SelectPathAsync has somewhere to start walking
@@ -665,6 +678,44 @@ internal sealed class MainWindowController : NSWindowController
         // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
         _subfolders.FollowedSlideshowTo(path);
         OpenFolder(path);
+    }
+
+    /// <summary>The Image menu: Rotate Left / Rotate Right / Reset Orientation Tag, which rewrite the EXIF orientation tag of
+    /// the selected files (lossless; the pixels are untouched), as on Windows. Files without an orientation tag are skipped.</summary>
+    public NSMenuItem BuildImageMenu()
+    {
+        var menu = new NSMenu("Image");
+        AddRotateItem(menu, "Rotate Left (EXIF tag)", -90);
+        AddRotateItem(menu, "Rotate Right (EXIF tag)", +90);
+        AddRotateItem(menu, "Reset Orientation Tag", null);
+        return new NSMenuItem("Image") { Submenu = menu };
+    }
+
+    private void AddRotateItem(NSMenu menu, string title, int? degreesCw)
+    {
+        var item = new NSMenuItem(title);
+        item.Activated += (_, _) => RotateSelected(degreesCw);
+        menu.AddItem(item);
+    }
+
+    /// <summary>Rewrites the orientation tag (<see cref="OrientationEditor"/>), then decodes those thumbnails again. The slideshow's
+    /// preload cache is cleared for them too: with "keep the modified date" on, the file would still look unchanged to it.</summary>
+    private void RotateSelected(int? degreesCw)
+    {
+        var selected = _grid.SelectedItems().ToList();
+        var result = OrientationEditor.Rotate(selected.Select(i => i.Path), degreesCw, _settings.PreserveModifiedDateOnEdit);
+        var updated = result.Updated.ToHashSet(PathUtil.Comparer);
+        foreach (var item in selected.Where(i => updated.Contains(i.Path)))
+        {
+            _grid.Invalidate(item.Path);
+            _listing.Invalidate(item.Path);
+            _preloadCache.Remove(item.Path);
+            item.ResetThumbnail();
+        }
+        _grid.View.ReloadData();
+        _grid.Select(selected);
+        AfterFileChange();
+        _statusBar.SetStatusText(result.Summary);
     }
 
     /// <summary>The View menu: Sort By, Show Filenames, Refresh. Built here (rather than a standalone menu
@@ -1141,7 +1192,7 @@ internal sealed class MainWindowController : NSWindowController
         PinListController pinList, ThumbnailGridController grid, StatusBarController statusBar, InfoPanelController infoPanel,
         out NSScrollView pinScrollView, out NSView pinDivider, out NSScrollView treeScrollView)
     {
-        var root = new NSView(contentRect);
+        var root = new DropTargetView(contentRect);
 
         double splitHeight = contentRect.Height - StatusBarHeight;
         var split = new NSSplitView(new CGRect(0, StatusBarHeight, contentRect.Width, splitHeight))
