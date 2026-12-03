@@ -45,6 +45,14 @@ internal sealed class BeatTracker
     /// Tuned 2026-12-03 on 15 EDM tracks against madmom: mean F 0.861 -> 0.926; the values sit in a smooth region
     /// (stick 0.7 and 1.4 and the others on each side give 0.84-0.92), but too strong a grip keeps a wrong lock.</summary>
     private const double Stick = 1, StickReach = 0.25, TrustUp = 0.0125, TrustDown = 0.02;
+    /// <summary>Free-running: while the comb's confidence is under <see cref="HoldRelative"/> of its recent typical value
+    /// (an average over the updates that were not held, rate <see cref="TypicalRate"/>) and the grid is trusted
+    /// (<see cref="HoldTrust"/>), the grid isn't moved at all. In a kickless stretch the comb has little to go on, and
+    /// following it drifted the grid 0.2-0.5 beat off for the length of the break. Held updates don't drain trust.
+    /// Needs the trust, so a new tempo's grid is still fixed quickly. Tuned 2026-12-03: EDM mean F 0.926 -> 0.961,
+    /// test.m4a 0.950 -> 0.985, boutine unchanged; 0.8-0.85 is a plateau, 0.95 fails (holds too often: test 0.81).</summary>
+    private const double HoldRelative = 0.85, TypicalRate = 0.02, HoldTrust = 0.5;
+    private double _typical = double.NaN;
     private double _trust;
     private static double Mod2(double a, double m) => ((a % m) + m) % m;
     /// <summary>The phase search looks at the last this-many beats, each older one counting <see cref="CombDecay"/> times less.</summary>
@@ -358,13 +366,19 @@ internal sealed class BeatTracker
         }
         PhaseConfidence = bestRaw > 0 ? (bestRaw - rawMean) / bestRaw : 0;
 
+        // Free-run (see HoldRelative) when the comb is unusually unsure about a grid we trust.
+        if (!known) _typical = double.NaN;
+        double thr = HoldRelative * (double.IsNaN(_typical) ? 0 : _typical);
+        bool held = known && _trust >= HoldTrust && PhaseConfidence < thr;
+        if (known && !held) _typical = double.IsNaN(_typical) ? PhaseConfidence : _typical + TypicalRate * (PhaseConfidence - _typical);
         // Trust grows slowly while the plain evidence agrees with the grid and drains faster while it doesn't.
         if (!known) _trust = 0;
-        else
+        else if (!held)
         {
             double d = Math.Abs(rawBest * 0.25 - gridPhi); d = Math.Min(d, pf - d);
             _trust = d < reach ? Math.Min(1, _trust + TrustUp) : Math.Max(0, _trust - TrustDown);
         }
+        if (held) return;   // too little evidence: free-run on the current grid
         double newAnchor = _lastTime - bestPhi * _hop;
         double period = 60 / Bpm;
         if (!_hasGrid || restart)

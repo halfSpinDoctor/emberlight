@@ -85,6 +85,13 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   identical, band 0 alone worse), comb length/decay, grid pull. Remaining misses (all pine, coastlines, place of paths, Forbidden
   Temple) are mostly kickless sections where madmom itself is a guess. Tempo lag was not visible on these tracks (steady tempo).
   Tuning harness (scratchpad, not in repo): beatlab `--beats` per track, scored by mir_eval F/CMLt/tempo.
+- **Free-running through kickless stretches** (2026-12-03, same day): in the weak segments the tempo was steady but the comb's
+  confidence fell to 0.1-0.4 (normal 0.65-0.75) and the grid wandered 0.2-0.5 beat off for the length of the break. Now, when the
+  confidence is under 0.85x its recent typical value and the grid is trusted (>= 0.5), the update is skipped and the grid just
+  runs on its tempo (`HoldRelative`). EDM mean F 0.926 -> 0.961 (worst 0.79 -> 0.87), test.m4a 0.950 -> 0.985, boutine unchanged
+  (the trust condition keeps a new tempo's grid being fixed fast: without it boutine fell to 0.84). An absolute threshold of 0.6
+  scored the same but failed at 0.5 (coastlines 0.44: held with a drifting grid) and 0.7+; the relative one has a 0.8-0.85
+  plateau and fails only at 0.95. Risk: free-running leans on the tempo being accurate (drift = tempo error x beats held).
   Next idea if the lag matters: track the beat period continuously (a phase-locked loop on the comb error) instead of
   re-electing a tempo. **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
   is mostly old audio) and the first ~20 s of boutine read as half the reference's 176 BPM; only two tracks tested, so the
