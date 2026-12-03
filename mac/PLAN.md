@@ -237,7 +237,7 @@ Each phase ends with the app running on the Mac and the user trying it.
      existing grant) doesn't hit this. The user needs to click through this dialog themselves the first time, once,
      interactively - it isn't something the app or this build script can do anything about.
 
-9. **Beat sync - built 2026-11-30 on branch `beatdetect`:** `B` in the slideshow changes slides to the music playing on
+9. **Beat sync - built 2026-11-30 (on a `beatdetect` branch, merged into `mac` 2026-12-03):** `B` in the slideshow changes slides to the music playing on
    the Mac (Core Audio process tap, multi-band onset detection, autocorrelation tempo, phase-locked beat grid; see
    `mac/CLAUDE.md`). Mac-only, no Core changes; all its options (tempo limit, averaging window, timing offset, fallback
    interval, lock/release confidence, debug lines) are on their own **Beat** tab in Preferences; BPM and other details

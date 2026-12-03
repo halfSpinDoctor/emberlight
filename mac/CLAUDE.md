@@ -19,12 +19,12 @@ rules.
   version. Do not propose or start them as a "what's next" suggestion - only pick this phase up if the user
   brings it up again themselves.
 
-## Beat sync (B in the slideshow) - branch `beatdetect`, added 2026-11-30
+## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. The tempo/phase rewrite below is **not yet run on real
 music** (the user listens on wired speakers, mostly electronic music with the beat in snares/synths, not only the kick).
-- **Branch:** developed on `beatdetect` (cut from `mac`, an exception to "work on `mac` only", at the user's request);
-  it merges back into `mac`, never `main`. Core is untouched.
+- **Branch:** developed on a `beatdetect` branch (cut from `mac`, at the user's request), fast-forward merged into `mac` and
+  deleted on 2026-12-03; work on `mac` again. Never merged into `main`. Core is untouched.
 - **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
   CoreAudio + `objc_msgSend` for `CATapDescription` - the .NET bindings don't cover it; needs `AllowUnsafeBlocks`),
   `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetEnvelope`, `BeatTracker`, `BeatAnalyzer`
@@ -129,7 +129,7 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   `Emberlight.Mac/obj` and rebuild; check with `plutil -p <app>/Contents/Info.plist`.
 - Info.plist has `NSAudioCaptureUsageDescription`. A rebuilt ad-hoc-signed app may be asked for the permission again.
 
-## Synced with `main` on 2026-12-01 (merged into `beatdetect`)
+## Synced with `main` on 2026-12-01 (merged into `mac` with the beat work)
 Brought across from the Windows changes: slideshow `I` = file info on/off and new `E` = EXIF on/off (separate switches;
 `OverlayPanel.Show` can now show the EXIF block alone), `D` = reshuffle (random off: jump to a random image),
 `.` / `,` (the `>` `<` keys) = next/previous subfolder (slideshow, and View > Next/Previous Subfolder in the browser via the
