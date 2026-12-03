@@ -56,7 +56,7 @@ internal sealed class MainWindowController : NSWindowController
     private string? _pendingSelectPath;
     private bool _isLoading;
     private NSMenuItem? _infoPanelMenuItem;
-    private NSMenuItem? _subfoldersMenuItem, _nextSubfolderMenuItem, _previousSubfolderMenuItem;
+    private NSMenuItem? _subfoldersMenuItem, _groupByFolderMenuItem, _nextSubfolderMenuItem, _previousSubfolderMenuItem;
     private int _infoPanelVersion;
     private NSMenuItem? _loopMenuItem, _randomMenuItem, _scaleUpMenuItem, _actualSizeMenuItem, _autoAdvanceMenuItem, _fullScreenMenuItem;
     private NSMenu? _pinnedMenu;
@@ -545,6 +545,15 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(subfoldersItem);
         _subfoldersMenuItem = subfoldersItem;
 
+        // Keeps each subfolder's images together and marks where each begins (FolderGroups in Core); only does
+        // anything while Include Subfolders is on.
+        _groupByFolderMenuItem = new NSMenuItem("Group by Folder")
+        {
+            State = _settings.GroupByFolder ? NSCellStateValue.On : NSCellStateValue.Off,
+        };
+        _groupByFolderMenuItem.Activated += (_, _) => _ = SetGroupByFolderAsync(!_settings.GroupByFolder);
+        menu.AddItem(_groupByFolderMenuItem);
+
         // . and , (handled by the key monitor in the constructor, since a menu key equivalent can't be a bare key
         // here); only available while Include Subfolders is on.
         _nextSubfolderMenuItem = new NSMenuItem("Next Subfolder  ( . )");
@@ -626,6 +635,26 @@ internal sealed class MainWindowController : NSWindowController
         if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
     }
 
+    /// <summary>View > Group by Folder: re-sorts what is on screen with or without the grouping (no rescan).</summary>
+    private async Task SetGroupByFolderAsync(bool on)
+    {
+        _settings.GroupByFolder = on;
+        ApplyGrouping();
+        SyncViewMenu();
+        if (_grid.Items.Count > 0) await _listing.SortAsync();
+    }
+
+    /// <summary>Points the listing's order and the grid's markers at the folder on screen, or switches grouping off
+    /// (it needs Include Subfolders). Mirrors Windows' ApplyGrouping.</summary>
+    private void ApplyGrouping()
+    {
+        string? root = _settings.GroupByFolder && _settings.IncludeSubfolders ? _currentFolder : null;
+        _listing.SetGrouping(root);
+        _grid.GroupLabeler = root == null ? null : index => index >= 0 && index < _grid.Items.Count
+            ? FolderGroups.StartLabel(index > 0 ? _grid.Items[index - 1].Path : null, _grid.Items[index].Path, root)
+            : null;
+    }
+
     private void SyncSlideshowMenu()
     {
         if (_loopMenuItem == null) return;
@@ -653,6 +682,7 @@ internal sealed class MainWindowController : NSWindowController
         _currentFolder = path;
         _pinList.HighlightCurrent(path);
         _watcher.Stop();
+        ApplyGrouping();                // before the comparer below is read
         _listing.ResetMetadata();
 
         if (!inPlace)
@@ -826,6 +856,11 @@ internal sealed class MainWindowController : NSWindowController
             _infoPanelMenuItem.State = _settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
         if (_subfoldersMenuItem != null)
             _subfoldersMenuItem.State = _settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
+        if (_groupByFolderMenuItem != null)
+        {
+            _groupByFolderMenuItem.State = _settings.GroupByFolder ? NSCellStateValue.On : NSCellStateValue.Off;
+            _groupByFolderMenuItem.Enabled = _settings.IncludeSubfolders;
+        }
         if (_nextSubfolderMenuItem != null) _nextSubfolderMenuItem.Enabled = _settings.IncludeSubfolders;
         if (_previousSubfolderMenuItem != null) _previousSubfolderMenuItem.Enabled = _settings.IncludeSubfolders;
     }

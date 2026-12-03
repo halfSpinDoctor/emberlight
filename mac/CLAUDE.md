@@ -142,6 +142,14 @@ here, and the slideshow quits with `/` (not `.`) on Mac; Core and Windows are un
 the Mac side is key map, help keys and glue. Built and unit tested; **not yet run by hand** (Ctrl+Left/Right folder
 jumps are free on the user's Macs).
 
+## Group by Folder (from `main` v0.2.3) - added 2026-12-03
+View > Group by Folder (off by default, greyed out unless Include Subfolders is on; saved in the shared `AppSettings.GroupByFolder`).
+Core does the ordering (`FolderGroups`, `FileListing.SetGrouping`); the Mac side is glue, mirroring Windows: `MainWindowController.ApplyGrouping`
+(called in `NavigateAsync` before the comparer is read, and when the menu item is toggled, which re-sorts without a rescan) sets
+`ThumbnailGridController.GroupLabeler`, and `ThumbnailCollectionItem.Configure` draws the marker on the first image of each subfolder
+(a 3 pt gray bar down the left edge plus a small dark label with the folder name). Built, Core tests pass; **not yet run by hand**.
+The browser grid only: like Windows, the slideshow does not use the grouping.
+
 ## Toolchain: `net10.0-macos`, minimum macOS 15 - changed 2026-11-25
 At the user's request the Mac app moved from `net8.0-macos` (macOS 10.15+, kept for macOS 12 support on the old
 2018 Mac mini) to **`net10.0-macos` with `SupportedOSPlatformVersion` 15.0**, matching the laptop it is built on

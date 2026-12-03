@@ -17,6 +17,11 @@ internal sealed class ThumbnailGridController
     public NSCollectionView View { get; }
     public IList<ThumbnailItem> Items { get; } = new List<ThumbnailItem>();
 
+    /// <summary>Group by Folder: gives the marker label for the item at an index (the subfolder's name on the first
+    /// image of each group), or null for none. Null while grouping is off. It is read each time a cell is configured,
+    /// so reload the grid after changing what it reads.</summary>
+    public Func<int, string?>? GroupLabeler { get; set; }
+
     private readonly NSCollectionViewFlowLayout _layout;
     private readonly ThumbnailScheduler<ThumbnailItem, LoadedImage> _loader;
     private readonly AppSettings _settings;
@@ -108,6 +113,8 @@ internal sealed class ThumbnailGridController
         View.ReloadData();
     }
 
+    private string? LabelFor(int index) => GroupLabeler?.Invoke(index);
+
     public void ShowFilenamesChanged()
     {
         // Cell height depends on whether a caption is shown (ThumbnailGridMath.CellHeight) - not just the
@@ -133,7 +140,7 @@ internal sealed class ThumbnailGridController
         int index = Items.IndexOf(item);
         if (index < 0) return;
         var indexPath = NSIndexPath.FromItemSection(index, 0);
-        if (View.GetItem(indexPath) is ThumbnailCollectionItem cell) cell.Configure(item, _settings.ShowFilenames);
+        if (View.GetItem(indexPath) is ThumbnailCollectionItem cell) cell.Configure(item, _settings.ShowFilenames, LabelFor(index));
     }
 
     // A cache hit inside Request() calls Show() synchronously, before WillDisplayItem below returns - at that
@@ -150,7 +157,7 @@ internal sealed class ThumbnailGridController
         var item = Items[index];
         _loader.Request(item);
         cell.DoubleClicked = _onDoubleClicked;
-        cell.Configure(item, _settings.ShowFilenames);
+        cell.Configure(item, _settings.ShowFilenames, LabelFor(index));
     }
 
     private void ReleaseThumbnail(NSIndexPath indexPath)
@@ -174,7 +181,8 @@ internal sealed class ThumbnailGridController
         {
             var cell = (ThumbnailCollectionItem)collectionView.MakeItem(ItemIdentifier, indexPath);
             cell.DoubleClicked = _owner._onDoubleClicked;
-            cell.Configure(_owner.Items[(int)indexPath.Item], _owner._settings.ShowFilenames);
+            int index = (int)indexPath.Item;
+            cell.Configure(_owner.Items[index], _owner._settings.ShowFilenames, _owner.LabelFor(index));
             return cell;
         }
     }
