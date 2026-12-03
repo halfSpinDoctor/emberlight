@@ -14,10 +14,9 @@ rules.
 - AppKit via .NET for macOS, UI built in code. No NuGet, no bundled native libraries.
 - Mac conventions (Cmd, top menu bar, Trash, Finder), the Windows app's layout and command names.
 - Personal build only: no signing, packaging or release workflow.
-- **File commands (Copy To, Move To, Rename, Move to Trash, EXIF Rotate, drag and drop - `mac/PLAN.md` Phase 4)
-  are deliberately not planned for this port.** The user's decision, 2026-10-17: lower priority for this testing
-  version. Do not propose or start them as a "what's next" suggestion - only pick this phase up if the user
-  brings it up again themselves.
+- **File commands:** the user first decided (2026-10-17) to leave them out, then asked for them on 2026-12-03, so
+  **Copy To, Move To and Move to Trash are ported** (see "File operations" below). Rename and EXIF Rotate are still not
+  ported; don't propose them unprompted. Drag and drop is also still out.
 
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
@@ -141,6 +140,20 @@ key monitor, enabled only while Include Subfolders is on). Ctrl+Down/Up are take
 here, and the slideshow quits with `/` (not `.`) on Mac; Core and Windows are unchanged. Core does the logic (`SubfolderJumper`, `SlideshowState.JumpSubfolder/Reshuffle`);
 the Mac side is key map, help keys and glue. Built and unit tested; **not yet run by hand** (Ctrl+Left/Right folder
 jumps are free on the user's Macs).
+
+## File operations (Copy To, Move To, Move to Trash) - added 2026-12-03
+In the File menu (after Start Slideshow) and the thumbnails' right-click menu (Copy To…, Move To…, then Move to Trash), same
+names and handlers as Windows' menu, as the root CLAUDE.md's design rule requires. Core does the work (`FileTransfer.TransferAll`,
+`FileDeletion`, never overwriting, "(2)" for a taken name, moving into the same folder leaves the file); the Mac side is glue in
+`MainWindowController` (`TransferSelected`, `TrashSelected`, `BuildFileOperationItems`), `MacTrash` (`IRecycleBin` via
+`NSFileManager.TrashItem`) and the grid's `MenuForEvent` override (no menu over empty space; right-clicking an unselected
+thumbnail selects just it, inside a selection keeps the selection).
+- Move to Trash asks first every time, Yes/No, in Core's wording ("...to the Trash?"); then selects the file that took its place.
+  Shortcut **Cmd+Delete**; a plain Delete or forward-Delete press while the grid has focus does the same (key monitor).
+- Copy/Move use an `NSOpenPanel` (folders only, can create a folder). The status bar shows `TransferResult.Summary`.
+- The File menu has `AutoEnablesItems = false`: its file commands are greyed by `SyncFileMenu` (from `UpdateStatus`) while nothing is selected.
+- Not done: the slideshow's Delete key (still `// Delete: Round 6` in `SlideshowWindowController`), Rename (F2), drag and drop.
+- Built, Mac tests pass; **not yet run by hand** (nothing here is covered by unit tests: it is all AppKit glue over tested Core code).
 
 ## Group by Folder (from `main` v0.2.3) - added 2026-12-03
 View > Group by Folder (off by default, greyed out unless Include Subfolders is on; saved in the shared `AppSettings.GroupByFolder`).

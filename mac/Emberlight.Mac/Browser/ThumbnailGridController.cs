@@ -15,6 +15,14 @@ internal sealed class ThumbnailGridController
     private const string ItemIdentifier = "ThumbnailCell";
 
     public NSCollectionView View { get; }
+
+    /// <summary>The right-click menu for a thumbnail (null for none). It only appears over a thumbnail: right-clicking
+    /// an unselected one selects just it first, inside a selection the selection is kept (as in Finder and on Windows).</summary>
+    public NSMenu? ContextMenu
+    {
+        get => View.Menu;
+        set => View.Menu = value;
+    }
     public IList<ThumbnailItem> Items { get; } = new List<ThumbnailItem>();
 
     /// <summary>Group by Folder: gives the marker label for the item at an index (the subfolder's name on the first
@@ -42,7 +50,7 @@ internal sealed class ThumbnailGridController
         };
         UpdateItemSize();
 
-        View = new NSCollectionView
+        View = new ThumbnailCollectionView
         {
             CollectionViewLayout = _layout,
             Selectable = true,
@@ -65,7 +73,11 @@ internal sealed class ThumbnailGridController
             workerCount: ThumbnailScheduler<ThumbnailItem, LoadedImage>.DefaultWorkerCount);
     }
 
-    public void OnSelectionChanged(Action callback) => _onSelectionChanged = callback;
+    public void OnSelectionChanged(Action callback)
+    {
+        _onSelectionChanged = callback;
+        ((ThumbnailCollectionView)View).SelectionChangedByRightClick = callback;
+    }
 
     /// <summary>Double-clicking a thumbnail (its first click already selects it, same as Finder, collapsing
     /// any larger existing selection first) - the Mac equivalent of Windows' OnThumbDoubleClick.</summary>
@@ -164,6 +176,25 @@ internal sealed class ThumbnailGridController
     {
         int index = (int)indexPath.Item;
         if (index >= 0 && index < Items.Count) Items[index].ResetThumbnail();
+    }
+
+    /// <summary>NSCollectionView doesn't select on a right-click and shows its menu anywhere, so this decides per click:
+    /// no menu over empty space, and an unselected thumbnail is selected (alone) before its menu opens.</summary>
+    private sealed class ThumbnailCollectionView : NSCollectionView
+    {
+        public Action? SelectionChangedByRightClick;
+
+        public override NSMenu? MenuForEvent(NSEvent theEvent)
+        {
+            var point = ConvertPointFromView(theEvent.LocationInWindow, null);
+            if (GetIndexPath(point) is not { } indexPath) return null;
+            if (!SelectionIndexPaths.Contains(indexPath))
+            {
+                SelectionIndexPaths = new NSSet(indexPath);
+                SelectionChangedByRightClick?.Invoke();
+            }
+            return base.MenuForEvent(theEvent);
+        }
     }
 
     private sealed class DataSource : NSCollectionViewDataSource

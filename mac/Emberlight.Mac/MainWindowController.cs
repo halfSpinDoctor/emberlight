@@ -61,6 +61,7 @@ internal sealed class MainWindowController : NSWindowController
     private NSMenuItem? _loopMenuItem, _randomMenuItem, _scaleUpMenuItem, _actualSizeMenuItem, _autoAdvanceMenuItem, _fullScreenMenuItem;
     private NSMenu? _pinnedMenu;
     private NSMenuItem? _pinCurrentItem;
+    private readonly List<NSMenuItem> _selectionItems = new();   // File menu items that need a selection
     private NSScrollView? _pinScrollView;
     private NSView? _pinDivider;
     private NSScrollView? _treeScrollView;
@@ -143,6 +144,7 @@ internal sealed class MainWindowController : NSWindowController
             PreloadFromSelection();
         });
         _grid.OnDoubleClicked(StartSlideshow);
+        _grid.ContextMenu = BuildThumbnailContextMenu();
         _statusBar.OnSlideshowClicked(StartSlideshow);
         _statusBar.OnSubfoldersToggled(SetIncludeSubfolders);
         _statusBar.OnRandomToggled(SetRandomOrder);
@@ -171,7 +173,7 @@ internal sealed class MainWindowController : NSWindowController
         // window in the app, not just this one - without the evt.Window check below, Return in PinNameWindow (or
         // any future dialog) was stolen before the dialog's own OK button ever saw it, so renaming a pin with
         // Enter silently started a slideshow behind the still-open dialog instead.
-        const ushort keyReturn = 36;
+        const ushort keyReturn = 36, keyDelete = 51, keyForwardDelete = 117;
         const NSEventModifierMask relevantMods = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask
             | NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.ShiftKeyMask;
         _returnKeyMonitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown, evt =>
@@ -180,6 +182,13 @@ internal sealed class MainWindowController : NSWindowController
             if (evt.KeyCode == keyReturn)
             {
                 StartSlideshow();
+                return null!;
+            }
+            // Delete / forward Delete while the thumbnail grid has focus = Move to Trash (Windows' Del key). Cmd+Delete
+            // is the menu item's own shortcut and works from anywhere, so it never gets here (it has a modifier).
+            if (evt.KeyCode is keyDelete or keyForwardDelete && ReferenceEquals(Window!.FirstResponder, _grid.View))
+            {
+                TrashSelected();
                 return null!;
             }
             // . and , (the > and < keys) = next / previous subfolder, as in the slideshow.
@@ -235,11 +244,12 @@ internal sealed class MainWindowController : NSWindowController
         }
     }
 
-    /// <summary>The File menu: Open Folder, Pinned Folders and Start Slideshow. Copy To/Move To/Rename/Trash are
-    /// deliberately not planned for this port unless the user asks again (see mac/CLAUDE.md).</summary>
+    /// <summary>The File menu: Open Folder, Pinned Folders, Start Slideshow, then Copy To, Move To and Move to Trash
+    /// (Rename is not ported; see mac/CLAUDE.md).</summary>
     public NSMenuItem BuildFileMenu()
     {
-        var menu = new NSMenu("File");
+        // Items are enabled by hand (the file commands follow the selection, see SyncFileMenu), not by AppKit validation.
+        var menu = new NSMenu("File") { AutoEnablesItems = false };
         var open = new NSMenuItem("Open Folder…") { KeyEquivalent = "o" };
         open.Activated += (_, _) => ShowOpenFolderPanel();
         menu.AddItem(open);
@@ -258,7 +268,109 @@ internal sealed class MainWindowController : NSWindowController
         var start = new NSMenuItem("Start Slideshow") { KeyEquivalent = "\r", KeyEquivalentModifierMask = 0 };
         start.Activated += (_, _) => StartSlideshow();
         menu.AddItem(start);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+
+        foreach (var item in BuildFileOperationItems()) { menu.AddItem(item); _selectionItems.Add(item); }
+        SyncFileMenu(_grid.SelectedItems().Count());
         return new NSMenuItem("File") { Submenu = menu };
+    }
+
+    /// <summary>Copy To, Move To and Move to Trash, in that order. The File menu and the thumbnails' right-click menu each
+    /// get their own set (an NSMenuItem can only be in one menu) with the same names, shortcut and handlers.</summary>
+    private NSMenuItem[] BuildFileOperationItems()
+    {
+        var copy = new NSMenuItem("Copy To…");
+        copy.Activated += (_, _) => TransferSelected(move: false);
+        var move = new NSMenuItem("Move To…");
+        move.Activated += (_, _) => TransferSelected(move: true);
+        // Cmd+Delete, as in Finder. (A plain Delete/Backspace press while the grid has focus does the same; see the key monitor.)
+        var trash = new NSMenuItem("Move to Trash") { KeyEquivalent = "\b" };
+        trash.Activated += (_, _) => TrashSelected();
+        return [copy, move, trash];
+    }
+
+    /// <summary>The thumbnails' right-click menu: only items that are also in the File menu. It only opens over a
+    /// thumbnail, so there is always a selection and the items stay enabled.</summary>
+    private NSMenu BuildThumbnailContextMenu()
+    {
+        var menu = new NSMenu("Thumbnail");
+        var items = BuildFileOperationItems();
+        menu.AddItem(items[0]);
+        menu.AddItem(items[1]);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        menu.AddItem(items[2]);
+        return menu;
+    }
+
+    /// <summary>Greys out the File menu's file commands while nothing is selected. Called whenever the selection can
+    /// have changed (UpdateStatus), not only when the menu opens, since a key equivalent is checked without it opening.</summary>
+    private void SyncFileMenu(int selectedCount)
+    {
+        foreach (var item in _selectionItems) item.Enabled = selectedCount > 0;
+    }
+
+    /// <summary>File > Move to Trash: asks first, every time (Yes/No, in Core's wording), then trashes the selection and
+    /// selects the file that took its place, as on Windows.</summary>
+    private void TrashSelected()
+    {
+        var selected = _grid.SelectedItems().ToList();
+        if (selected.Count == 0) return;
+        var paths = selected.Select(i => i.Path).ToList();
+
+        var alert = new NSAlert
+        {
+            AlertStyle = NSAlertStyle.Informational,
+            MessageText = FileDeletion.ConfirmationText(paths, "Trash")!,
+        };
+        alert.AddButton("Yes");
+        alert.AddButton("No");
+        if (alert.RunModal() != (nint)NSAlertButtonReturn.First) return;
+
+        int index = selected.Min(i => _grid.Items.IndexOf(i));
+        var result = FileDeletion.Delete(paths, MacTrash.Instance, RemoveFromGrid);
+        _grid.View.ReloadData();
+        if (FileDeletion.SelectionAfter(index, _grid.Items.Count) is { } next) _grid.Select([_grid.Items[next]]);
+        AfterFileChange();
+        if (result.FailureText is { } failure) _statusBar.SetStatusText(failure);
+    }
+
+    /// <summary>File > Copy To / Move To: asks for a destination folder, then transfers the selection (never overwriting;
+    /// a name already taken gets "(2)"). Moved files leave the grid; the status bar says what happened.</summary>
+    private void TransferSelected(bool move)
+    {
+        var paths = _grid.SelectedItems().Select(i => i.Path).ToList();
+        if (paths.Count == 0) return;
+
+        var panel = NSOpenPanel.OpenPanel;
+        panel.Message = move ? "Move selected files to…" : "Copy selected files to…";
+        panel.Prompt = move ? "Move" : "Copy";
+        panel.CanChooseDirectories = true;
+        panel.CanChooseFiles = false;
+        panel.CanCreateDirectories = true;
+        panel.AllowsMultipleSelection = false;
+        if (_currentFolder != null) panel.DirectoryUrl = NSUrl.FromFilename(_currentFolder);
+        if (panel.RunModal() != (nint)NSModalResponse.OK || panel.Urls.FirstOrDefault()?.Path is not { } destination) return;
+
+        var result = FileTransfer.TransferAll(paths, destination, move, RemoveFromGrid);
+        _grid.View.ReloadData();
+        AfterFileChange();
+        _statusBar.SetStatusText(result.Summary);
+    }
+
+    /// <summary>Takes a file out of the grid's list (the caller reloads the grid once afterwards). The folder watcher
+    /// reports the same file as gone a moment later, which finds nothing left to remove.</summary>
+    private void RemoveFromGrid(string path)
+    {
+        _grid.Invalidate(path);
+        _listing.Remove(path);
+    }
+
+    /// <summary>Selection changes made in code don't raise the grid's selection callback, so refresh what depends on it.</summary>
+    private void AfterFileChange()
+    {
+        UpdateStatus();
+        UpdateInfoPanel();
+        PreloadFromSelection();
     }
 
     /// <summary>Rebuilds every per-pin item (label, Cmd+1..9 - AppKit shows and dispatches the key equivalent on
@@ -803,6 +915,7 @@ internal sealed class MainWindowController : NSWindowController
         var info = selected.Count == 1 ? selected[0].Loaded?.Info : null;
         _statusBar.SetStatusText(DisplayText.BrowserStatus(_grid.Items.Count, selected.Count, name, info));
         _statusBar.SetSlideshowEnabled(_grid.Items.Count > 0);
+        SyncFileMenu(selected.Count);
     }
 
     /// <summary>Reading a file's size/dimensions/EXIF (InfoPanelBody) is real disk I/O - on a slow or network

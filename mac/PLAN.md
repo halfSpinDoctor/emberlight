@@ -94,7 +94,7 @@ what the user actually wants, confirming Ctrl+arrows are free on their own machi
 **Open Cmd+O** and **Refresh Cmd+Shift+R** (Cmd+R is now Random) are both done and confirmed, as is Slideshow's
 plain Return (not Cmd+Return - a local event monitor, see `MainWindowController`'s constructor). Proposed, not
 yet confirmed: Info panel Cmd+I, Move to Trash Cmd+Delete (Finder's), Rename Return (Finder's), pins Cmd+1 to
-Cmd+9, thumbnail size Cmd+= / Cmd+-, Settings Cmd+, - several of these are file commands now on hold (Phase 4).
+Cmd+9, thumbnail size Cmd+= / Cmd+-, Settings Cmd+, - Copy To / Move To / Trash are done (2026-12-03, see CLAUDE.md); the other file commands stay on hold (Phase 4).
 Slideshow: the single-letter keys stay as on Windows. Delete key = Move to Trash (asks first, as on Windows).
 Scrolling: one slide per notch on a mouse wheel; trackpad deltas are added up by `WheelStepper` (tune how many points
 make one step).
