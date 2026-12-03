@@ -130,6 +130,7 @@ was done against real tracks with `tools/beatlab` and `tools/pycompare`.
   merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio
   key, so macOS never asked for permission). After changing Info.plist, delete the `AppManifest.plist` files under
   `Emberlight.Mac/obj` and rebuild; check with `plutil -p <app>/Contents/Info.plist`.
+- **Version:** the Mac app's version is separate from `main`'s and is set in `Emberlight.Mac.csproj` (`<Version>`) and `Info.plist` (`CFBundleShortVersionString`, `CFBundleVersion`). Merging `main` does not update them: bump all three by hand after merging a release, then delete the `AppManifest.plist` files under `Emberlight.Mac/obj` (see the gotcha above) or About keeps showing the old version.
 - Info.plist has `NSAudioCaptureUsageDescription`. A rebuilt ad-hoc-signed app may be asked for the permission again.
 
 ## Synced with `main` on 2026-12-01 (merged into `mac` with the beat work)
