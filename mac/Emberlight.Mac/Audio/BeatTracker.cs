@@ -38,6 +38,15 @@ internal sealed class BeatTracker
     private const double PriorBpm = 120, PriorSigmaOctaves = 0.8;
     /// <summary>How far the beat grid moves toward each new phase estimate (updates come every 0.5 s).</summary>
     private const double GridPull = 0.6;
+    /// <summary>Stickiness: the bonus, as a fraction of the comb's spread (best minus mean score), for offsets within
+    /// <see cref="StickReach"/> of a beat period around the grid's own, scaled by the grid's trust. Trust (0-1) rises
+    /// <see cref="TrustUp"/> per update (every 0.5 s) while the plain best offset is near the grid and falls
+    /// <see cref="TrustDown"/> while it isn't, and starts at 0 whenever the grid is restarted.
+    /// Tuned 2026-12-03 on 15 EDM tracks against madmom: mean F 0.861 -> 0.926; the values sit in a smooth region
+    /// (stick 0.7 and 1.4 and the others on each side give 0.84-0.92), but too strong a grip keeps a wrong lock.</summary>
+    private const double Stick = 1, StickReach = 0.25, TrustUp = 0.0125, TrustDown = 0.02;
+    private double _trust;
+    private static double Mod2(double a, double m) => ((a % m) + m) % m;
     /// <summary>The phase search looks at the last this-many beats, each older one counting <see cref="CombDecay"/> times less.</summary>
     private const int CombBeats = 24;
     private const double CombDecay = 0.93;
@@ -310,9 +319,11 @@ internal sealed class BeatTracker
         for (int i = 0; i < n; i++)
             smooth[i] = (float)(0.25 * _phaseSignal[Math.Max(0, i - 1)] + 0.5 * _phaseSignal[i] + 0.25 * _phaseSignal[Math.Min(n - 1, i + 1)]);
 
-        double bestScore = double.NegativeInfinity, bestPhi = 0, sum = 0;
-        int count = 0;
-        for (double phi = 0; phi < pf; phi += 0.25)
+        // Comb score at every offset (quarter-frame steps), phi = frames before the end of the window.
+        double[] raw = new double[(int)Math.Ceiling(pf / 0.25) + 1];
+        double rawMax = 0, rawSum = 0;
+        int ri = 0;
+        for (double phi = 0; phi < pf; phi += 0.25, ri++)
         {
             double s = 0, w = 1;
             for (int k = 0; k < beats; k++, w *= CombDecay)
@@ -323,11 +334,37 @@ internal sealed class BeatTracker
                 double f = p - i;
                 s += w * (smooth[i] * (1 - f) + smooth[Math.Min(n - 1, i + 1)] * f);
             }
-            sum += s; count++;
-            if (s > bestScore) { bestScore = s; bestPhi = phi; }
+            raw[ri] = s; rawSum += s; if (s > rawMax) rawMax = s;
         }
-        PhaseConfidence = bestScore > 0 ? (bestScore - sum / count) / bestScore : 0;
+        double rawMean = rawSum / ri;
 
+        // Stickiness: offsets near where the current grid already puts its beats get a bonus that grows with the
+        // grid's earned trust, so a break or a kickless stretch (where the off-beat hats and the bass line out-score
+        // the missing kick) doesn't pull a grid that has been right for a while off the beat.
+        bool known = _hasGrid && !restart;
+        double gridPhi = known ? Mod2(_lastTime - _anchor, 60 / Bpm) / _hop : double.NaN;
+        double reach = StickReach * pf, bestAdj = double.NegativeInfinity, bestPhi = 0, bestRaw = 0;
+        int rawBest = 0;
+        for (int q = 0; q < ri; q++)
+        {
+            double adj = raw[q];
+            if (raw[q] > raw[rawBest]) rawBest = q;
+            if (known)
+            {
+                double d = Math.Abs(q * 0.25 - gridPhi); d = Math.Min(d, pf - d);
+                if (d < reach) adj += Stick * _trust * (rawMax - rawMean) * (1 - d / reach);
+            }
+            if (adj > bestAdj) { bestAdj = adj; bestPhi = q * 0.25; bestRaw = raw[q]; }
+        }
+        PhaseConfidence = bestRaw > 0 ? (bestRaw - rawMean) / bestRaw : 0;
+
+        // Trust grows slowly while the plain evidence agrees with the grid and drains faster while it doesn't.
+        if (!known) _trust = 0;
+        else
+        {
+            double d = Math.Abs(rawBest * 0.25 - gridPhi); d = Math.Min(d, pf - d);
+            _trust = d < reach ? Math.Min(1, _trust + TrustUp) : Math.Max(0, _trust - TrustDown);
+        }
         double newAnchor = _lastTime - bestPhi * _hop;
         double period = 60 / Bpm;
         if (!_hasGrid || restart)

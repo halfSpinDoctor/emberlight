@@ -74,6 +74,17 @@ music** (the user listens on wired speakers, mostly electronic music with the be
   autocorrelation), but only that exact setting (6 s window, ratio 0.6, min score 0.3, 2 updates) was neutral: every neighbour
   (5/7/8 s, ratio 0.4/0.8, min score 0.2, 1 or 4 updates) lost 4-10 points of F on boutine from false switches, and the gain
   itself (tempo agreement 0.940 -> 0.952) is inside the metric's noise. Not worth the fragility without more test tracks.
+- **EDM test set and phase stickiness** (2026-12-03): 15 steady 4-on-the-floor tracks (the user's, in `tools/examples/edm/*.wav`, not in git;
+  madmom references in `tools/pycompare/refs/`, made with `pycompare/make_refs.py`). Baseline mean F 0.861, tempo 0.979: tempo is
+  already right, the loss was in *phase*. Cause (checked on coastlines at 65-95 s): in a kickless stretch the bass sits on 16ths and
+  the hats on the off-beat, so the comb picks the off-beat and holds it for 30 s. Fix: **stickiness** in `UpdatePhase` - offsets within
+  a quarter beat of the grid's own get a bonus (1x the comb's best-minus-mean spread) scaled by a trust that rises 0.0125 per update
+  while the plain best offset agrees with the grid and falls 0.02 while it doesn't (0 after any restart). Mean F 0.861 -> 0.926 (worst
+  track 0.69 -> 0.79), boutine 0.910 -> 0.920, test.m4a unchanged. It is a sharp-ish optimum: stick 0.7 -> 0.887, 1.4 -> 0.843, and
+  too strong a grip or fast trust growth keeps a wrong initial lock (F 0 on see my love). Not helped by: bass share (PhaseBass 15-100
+  identical, band 0 alone worse), comb length/decay, grid pull. Remaining misses (all pine, coastlines, place of paths, Forbidden
+  Temple) are mostly kickless sections where madmom itself is a guess. Tempo lag was not visible on these tracks (steady tempo).
+  Tuning harness (scratchpad, not in repo): beatlab `--beats` per track, scored by mir_eval F/CMLt/tempo.
   Next idea if the lag matters: track the beat period continuously (a phase-locked loop on the comb error) instead of
   re-electing a tempo. **Still open:** the tempo itself follows a change 9-13 s late (the old tempo keeps the top score while the window
   is mostly old audio) and the first ~20 s of boutine read as half the reference's 176 BPM; only two tracks tested, so the

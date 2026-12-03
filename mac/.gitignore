@@ -1,3 +1,5 @@
 # audio used for beat tuning: not for the repo
 tools/examples/*.m4a
 tools/test.m4a
+tools/examples/**/*.wav
+tools/examples/**/*.mp3
