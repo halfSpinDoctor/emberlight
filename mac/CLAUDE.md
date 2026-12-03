@@ -160,6 +160,8 @@ thumbnail selects just it, inside a selection keeps the selection).
 - **Slideshow Delete key** (`SlideshowWindowController.DeleteCurrent`): asks first (Yes/No), trashes the slide on screen and shows the
   next one; auto-advance is held while asking. The slideshow window's level is lowered to normal while the alert is up (at screen-saver
   level it would hide the alert), then restored. A failure shows `DisplayText.RecycleFailed` in the message overlay.
+- **Show in Finder** (Mac only, 2026-12-03; File menu and right-click menu, after Rename, no shortcut because Cmd+R is Random):
+  `ShowSelectedInFinder` calls `NSWorkspace.ActivateFileViewer` with the selected files (several are all highlighted in one window).
 - **Image menu** (Rotate Left / Rotate Right (EXIF tag), Reset Orientation Tag; no shortcuts, not in the right-click menu, as on
   Windows): `MainWindowController.RotateSelected` calls Core's `OrientationEditor.Rotate` (honours `PreserveModifiedDateOnEdit`), then
   resets those thumbnails and clears them from the slideshow preload cache (with "keep the modified date" on, the cache would

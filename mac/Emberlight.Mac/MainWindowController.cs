@@ -291,7 +291,7 @@ internal sealed class MainWindowController : NSWindowController
         return new NSMenuItem("File") { Submenu = menu };
     }
 
-    /// <summary>Copy To, Move To, Rename and Move to Trash, in that order. The File menu and the thumbnails' right-click menu each
+    /// <summary>Copy To, Move To, Rename, Show in Finder and Move to Trash, in that order. The File menu and the thumbnails' right-click menu each
     /// get their own set (an NSMenuItem can only be in one menu) with the same names, shortcut and handlers.</summary>
     private NSMenuItem[] BuildFileOperationItems()
     {
@@ -302,10 +302,13 @@ internal sealed class MainWindowController : NSWindowController
         // F2 (the same key as on Windows; Return is taken by Start Slideshow). Needs exactly one file selected.
         var rename = new NSMenuItem("Rename…") { KeyEquivalent = ((char)0xF705).ToString(), KeyEquivalentModifierMask = 0 };
         rename.Activated += (_, _) => RenameSelected();
+        // Mac only (Windows has no counterpart): reveals the selected files in a Finder window. No shortcut: Cmd+R is Random.
+        var reveal = new NSMenuItem("Show in Finder");
+        reveal.Activated += (_, _) => ShowSelectedInFinder();
         // Cmd+Delete, as in Finder. (A plain Delete/Backspace press while the grid has focus does the same; see the key monitor.)
         var trash = new NSMenuItem("Move to Trash") { KeyEquivalent = "\b" };
         trash.Activated += (_, _) => TrashSelected();
-        return [copy, move, rename, trash];
+        return [copy, move, rename, reveal, trash];
     }
 
     /// <summary>The thumbnails' right-click menu: only items that are also in the File menu. It only opens over a
@@ -318,8 +321,9 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(items[0]);
         menu.AddItem(items[1]);
         menu.AddItem(items[2]);
-        menu.AddItem(NSMenuItem.SeparatorItem);
         menu.AddItem(items[3]);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        menu.AddItem(items[4]);
         menu.Delegate = new ThumbnailMenuDelegate(this, items[2]);
         return menu;
     }
@@ -370,6 +374,13 @@ internal sealed class MainWindowController : NSWindowController
             _grid.ScrollIntoView(renamed);
         }
         AfterFileChange();
+    }
+
+    /// <summary>File > Show in Finder: opens a Finder window with the selected files highlighted.</summary>
+    private void ShowSelectedInFinder()
+    {
+        var urls = _grid.SelectedItems().Select(i => NSUrl.FromFilename(i.Path)).ToArray();
+        if (urls.Length > 0) NSWorkspace.SharedWorkspace.ActivateFileViewer(urls);
     }
 
     /// <summary>File > Move to Trash: asks first, every time (Yes/No, in Core's wording), then trashes the selection and
