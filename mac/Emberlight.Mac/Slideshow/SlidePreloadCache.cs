@@ -31,6 +31,7 @@ internal sealed class SlidePreloadCache
     public bool TryGet(string path, out LoadedImage image) => _cache.TryGet(path, out image);
     public bool ContainsKey(string path) => _cache.ContainsKey(path);
     public void Set(string path, LoadedImage image) => _cache.Set(path, image);
+    public void Remove(string path) => _cache.Remove(path);
 
     /// <summary>Decodes the slides <see cref="SlidePreload.Candidates{T}"/> wants around <paramref name="current"/>
     /// in the background, skipping any already cached or already being decoded by an earlier call.</summary>

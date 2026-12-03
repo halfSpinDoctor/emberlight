@@ -15,8 +15,8 @@ rules.
 - Mac conventions (Cmd, top menu bar, Trash, Finder), the Windows app's layout and command names.
 - Personal build only: no signing, packaging or release workflow.
 - **File commands:** the user first decided (2026-10-17) to leave them out, then asked for them on 2026-12-03, so
-  **Copy To, Move To and Move to Trash are ported** (see "File operations" below). Rename and EXIF Rotate are still not
-  ported; don't propose them unprompted. Drag and drop is also still out.
+  **Copy To, Move To, Rename and Move to Trash are ported**, and the slideshow's Delete key (see "File operations" below).
+  EXIF Rotate and drag and drop are still not ported; don't propose them unprompted.
 
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
@@ -141,8 +141,8 @@ here, and the slideshow quits with `/` (not `.`) on Mac; Core and Windows are un
 the Mac side is key map, help keys and glue. Built and unit tested; **not yet run by hand** (Ctrl+Left/Right folder
 jumps are free on the user's Macs).
 
-## File operations (Copy To, Move To, Move to Trash) - added 2026-12-03
-In the File menu (after Start Slideshow) and the thumbnails' right-click menu (Copy To…, Move To…, then Move to Trash), same
+## File operations (Copy To, Move To, Rename, Move to Trash) - added 2026-12-03
+In the File menu (after Start Slideshow) and the thumbnails' right-click menu (Copy To…, Move To…, Rename…, then Move to Trash), same
 names and handlers as Windows' menu, as the root CLAUDE.md's design rule requires. Core does the work (`FileTransfer.TransferAll`,
 `FileDeletion`, never overwriting, "(2)" for a taken name, moving into the same folder leaves the file); the Mac side is glue in
 `MainWindowController` (`TransferSelected`, `TrashSelected`, `BuildFileOperationItems`), `MacTrash` (`IRecycleBin` via
@@ -152,8 +152,16 @@ thumbnail selects just it, inside a selection keeps the selection).
   Shortcut **Cmd+Delete**; a plain Delete or forward-Delete press while the grid has focus does the same (key monitor).
 - Copy/Move use an `NSOpenPanel` (folders only, can create a folder). The status bar shows `TransferResult.Summary`.
 - The File menu has `AutoEnablesItems = false`: its file commands are greyed by `SyncFileMenu` (from `UpdateStatus`) while nothing is selected.
-- Not done: the slideshow's Delete key (still `// Delete: Round 6` in `SlideshowWindowController`), Rename (F2), drag and drop.
-- Built, Mac tests pass; **not yet run by hand** (nothing here is covered by unit tests: it is all AppKit glue over tested Core code).
+- **Rename…** (F2 as a menu key equivalent, one file at a time, greyed out otherwise; F2 with nothing/several selected says so in the
+  status bar): `Browser/RenameWindow` (an `NSWindow` run modally, like `PinNameWindow`) checks the name as it is typed with Core's
+  `FileRename.Problem` and Mac rules (`RenameWindow.Rules`: no `/` or `:`, 255 UTF-8 bytes, no reserved names), selects the name
+  without its extension, and asks Yes/No before changing the extension. The file goes back in the grid under its new name, selected.
+- **Slideshow Delete key** (`SlideshowWindowController.DeleteCurrent`): asks first (Yes/No), trashes the slide on screen and shows the
+  next one; auto-advance is held while asking. The slideshow window's level is lowered to normal while the alert is up (at screen-saver
+  level it would hide the alert), then restored. A failure shows `DisplayText.RecycleFailed` in the message overlay.
+- Not done: drag and drop.
+- Built, Mac tests pass; **not yet run by hand** (nothing here is covered by unit tests: it is all AppKit glue over tested Core code). In particular check the slideshow's alert
+  appears in front in full-screen mode, in the own-Space mode, and with "Above everything" stacking.
 
 ## Group by Folder (from `main` v0.2.3) - added 2026-12-03
 View > Group by Folder (off by default, greyed out unless Include Subfolders is on; saved in the shared `AppSettings.GroupByFolder`).

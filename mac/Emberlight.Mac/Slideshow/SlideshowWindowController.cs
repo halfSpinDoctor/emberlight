@@ -15,7 +15,7 @@ namespace Emberlight.Mac;
 /// (<see cref="SlidePreloadCache"/>, shared with <see cref="MainWindowController"/> so the browser can start
 /// warming it up before a slideshow even exists), folder jumps (<see cref="FolderJumper"/>, Ctrl+Right/Ctrl+Left),
 /// and the <see cref="FolderJumped"/> event the browser listens to so it can follow along. Still to come:
-/// delete - its key is already mapped but <see cref="Execute"/> doesn't act on it yet.
+/// delete (Delete key, <see cref="DeleteCurrent"/>).
 /// </summary>
 internal sealed class SlideshowWindowController : NSWindowController
 {
@@ -257,7 +257,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.PreviousFolder: _ = JumpToSiblingFolderAsync(-1); break;
             case SlideshowCommand.NextSubfolder: JumpToSubfolder(+1); break;
             case SlideshowCommand.PreviousSubfolder: JumpToSubfolder(-1); break;
-            // Delete: Round 6.
+            case SlideshowCommand.Delete: DeleteCurrent(); break;
         }
     }
 
@@ -336,6 +336,47 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     private ImageOrientation DefaultOrientation()
         => _current != null && _settings.AutoRotateByOrientationTag ? _current.Info.ExifOrientation : ImageOrientation.Identity;
+
+    // ============================================================================================
+    // Delete
+    // ============================================================================================
+
+    /// <summary>Delete key: asks first (every time, Yes/No), then moves the slide on screen to the Trash and carries on
+    /// with the next one; the browser's folder watcher drops it from the grid. Auto-advance is held while asking.</summary>
+    private void DeleteCurrent()
+    {
+        if (_state.CurrentFile is not { } path) return;
+        _timer?.Invalidate();
+        _timer = null;
+
+        // The slideshow window can sit above everything (screen-saver level), which would hide the alert behind it.
+        var level = _window.Level;
+        _window.Level = NSWindowLevel.Normal;
+        var alert = new NSAlert
+        {
+            AlertStyle = NSAlertStyle.Informational,
+            MessageText = FileDeletion.ConfirmationText([path], "Trash")!,
+        };
+        alert.AddButton("Yes");
+        alert.AddButton("No");
+        bool yes = alert.RunModal() == (nint)NSAlertButtonReturn.First;
+        _window.Level = level;
+        _window.MakeKeyAndOrderFront(null);
+        if (!yes)
+        {
+            RestartTimer();
+            return;
+        }
+
+        if (!MacTrash.Instance.TryDelete(path, out string? error))
+        {
+            _messagePanel.Show(DisplayText.RecycleFailed(error, "Trash"), null, _window.ContentView!.Bounds);
+            RestartTimer();
+            return;
+        }
+        _preloadCache.Remove(path);
+        _state.RemoveFile(path);    // raises CurrentChanged if that was the slide on screen
+    }
 
     // ============================================================================================
     // Auto-advance / random (this slideshow session only - neither touches AppSettings)

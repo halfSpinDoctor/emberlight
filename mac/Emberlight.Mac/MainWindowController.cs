@@ -62,6 +62,7 @@ internal sealed class MainWindowController : NSWindowController
     private NSMenu? _pinnedMenu;
     private NSMenuItem? _pinCurrentItem;
     private readonly List<NSMenuItem> _selectionItems = new();   // File menu items that need a selection
+    private NSMenuItem? _fileRenameItem;                          // ...Rename needs exactly one
     private NSScrollView? _pinScrollView;
     private NSView? _pinDivider;
     private NSScrollView? _treeScrollView;
@@ -245,7 +246,7 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>The File menu: Open Folder, Pinned Folders, Start Slideshow, then Copy To, Move To and Move to Trash
-    /// (Rename is not ported; see mac/CLAUDE.md).</summary>
+    /// and Rename (one file at a time).</summary>
     public NSMenuItem BuildFileMenu()
     {
         // Items are enabled by hand (the file commands follow the selection, see SyncFileMenu), not by AppKit validation.
@@ -270,12 +271,14 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(start);
         menu.AddItem(NSMenuItem.SeparatorItem);
 
-        foreach (var item in BuildFileOperationItems()) { menu.AddItem(item); _selectionItems.Add(item); }
+        var fileItems = BuildFileOperationItems();
+        _fileRenameItem = fileItems[2];
+        foreach (var item in fileItems) { menu.AddItem(item); _selectionItems.Add(item); }
         SyncFileMenu(_grid.SelectedItems().Count());
         return new NSMenuItem("File") { Submenu = menu };
     }
 
-    /// <summary>Copy To, Move To and Move to Trash, in that order. The File menu and the thumbnails' right-click menu each
+    /// <summary>Copy To, Move To, Rename and Move to Trash, in that order. The File menu and the thumbnails' right-click menu each
     /// get their own set (an NSMenuItem can only be in one menu) with the same names, shortcut and handlers.</summary>
     private NSMenuItem[] BuildFileOperationItems()
     {
@@ -283,22 +286,28 @@ internal sealed class MainWindowController : NSWindowController
         copy.Activated += (_, _) => TransferSelected(move: false);
         var move = new NSMenuItem("Move To…");
         move.Activated += (_, _) => TransferSelected(move: true);
+        // F2 (the same key as on Windows; Return is taken by Start Slideshow). Needs exactly one file selected.
+        var rename = new NSMenuItem("Rename…") { KeyEquivalent = ((char)0xF705).ToString(), KeyEquivalentModifierMask = 0 };
+        rename.Activated += (_, _) => RenameSelected();
         // Cmd+Delete, as in Finder. (A plain Delete/Backspace press while the grid has focus does the same; see the key monitor.)
         var trash = new NSMenuItem("Move to Trash") { KeyEquivalent = "\b" };
         trash.Activated += (_, _) => TrashSelected();
-        return [copy, move, trash];
+        return [copy, move, rename, trash];
     }
 
     /// <summary>The thumbnails' right-click menu: only items that are also in the File menu. It only opens over a
-    /// thumbnail, so there is always a selection and the items stay enabled.</summary>
+    /// thumbnail, so there is always a selection; only Rename depends on how many files it is.</summary>
     private NSMenu BuildThumbnailContextMenu()
     {
         var menu = new NSMenu("Thumbnail");
         var items = BuildFileOperationItems();
+        menu.AutoEnablesItems = false;
         menu.AddItem(items[0]);
         menu.AddItem(items[1]);
-        menu.AddItem(NSMenuItem.SeparatorItem);
         menu.AddItem(items[2]);
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        menu.AddItem(items[3]);
+        menu.Delegate = new ThumbnailMenuDelegate(this, items[2]);
         return menu;
     }
 
@@ -307,6 +316,47 @@ internal sealed class MainWindowController : NSWindowController
     private void SyncFileMenu(int selectedCount)
     {
         foreach (var item in _selectionItems) item.Enabled = selectedCount > 0;
+        if (_fileRenameItem != null) _fileRenameItem.Enabled = selectedCount == 1;
+    }
+
+    private sealed class ThumbnailMenuDelegate : NSMenuDelegate
+    {
+        private readonly MainWindowController _owner;
+        private readonly NSMenuItem _rename;
+        public ThumbnailMenuDelegate(MainWindowController owner, NSMenuItem rename) { _owner = owner; _rename = rename; }
+        public override void MenuWillOpen(NSMenu menu) => _rename.Enabled = _owner._grid.SelectedItems().Count() == 1;
+    }
+
+    /// <summary>File > Rename (F2): one file at a time, through <see cref="RenameWindow"/>. The renamed file goes back in
+    /// the grid under its new name (in its sorted place), still selected; a name the browser doesn't show takes it out.</summary>
+    private void RenameSelected()
+    {
+        var selected = _grid.SelectedItems().ToList();
+        if (selected.Count != 1)
+        {
+            _statusBar.SetStatusText(FileRename.SelectOneFile);
+            return;
+        }
+        string path = selected[0].Path;
+        if (RenameWindow.Show(Window!, path, name => _types.IsSupportedFile(name)) is not { } typed
+            || FileRename.IsUnchanged(path, typed)) return;
+
+        var result = FileRename.Rename(path, typed, RenameWindow.Rules);
+        if (result.NewPath is not { } newPath)
+        {
+            _statusBar.SetStatusText(result.FailureText!);
+            return;
+        }
+        RemoveFromGrid(path);
+        ThumbnailItem? renamed = null;
+        if (_types.IsSupportedFile(newPath)) _listing.Upsert(newPath, out renamed);
+        _grid.View.ReloadData();
+        if (renamed != null)
+        {
+            _grid.Select([renamed]);
+            _grid.ScrollIntoView(renamed);
+        }
+        AfterFileChange();
     }
 
     /// <summary>File > Move to Trash: asks first, every time (Yes/No, in Core's wording), then trashes the selection and
