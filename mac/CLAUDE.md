@@ -154,7 +154,7 @@ thumbnail selects just it, inside a selection keeps the selection).
 - **Volumes without a Trash (network shares), fixed 2026-12-03 after the user's test:** `NSFileManager.TrashItem` fails there, which first
   only showed "N file(s) couldn't be deleted". Now `MacTrash.TrashOrDelete` does what Finder does: files the Trash can't take
   are listed in one warning with the system's reason ("Delete Immediately" / Cancel, Cancel is the default; it can't be undone),
-  and are deleted for good only if confirmed. Used by the browser and the slideshow Delete key. Not run against a real share by me.
+  and are deleted for good only if confirmed. Used by the browser and the slideshow Delete key. The user tested the fix on a network volume on 2026-12-03 and confirmed it works.
 - Copy/Move use an `NSOpenPanel` (folders only, can create a folder). The status bar shows `TransferResult.Summary`.
 - The File menu has `AutoEnablesItems = false`: its file commands are greyed by `SyncFileMenu` (from `UpdateStatus`) while nothing is selected.
 - **Rename…** (F2 as a menu key equivalent, one file at a time, greyed out otherwise; F2 with nothing/several selected says so in the
@@ -173,15 +173,16 @@ thumbnail selects just it, inside a selection keeps the selection).
 - **Drag and drop** (`Browser/DropTargetView`, the window's content view): dropping files or folders from Finder opens the first item,
   as on Windows: a folder opens as is, a file opens its folder with the file selected (`OpenDropped`). The grid and tree don't register
   for drags themselves, so AppKit hands the drop to this ancestor. There is no dragging *out* of the app (Windows has none either).
-- Built, Mac tests pass; **not yet run by hand** (nothing here is covered by unit tests: it is all AppKit glue over tested Core code). In particular check the slideshow's alert
-  appears in front in full-screen mode, in the own-Space mode, and with "Above everything" stacking.
+- **Tested by the user, 2026-12-03:** they built and tried the latest Mac build (all of the above plus Image menu, drag and drop and Show in
+  Finder). The only problem reported was the network-volume Trash case, fixed and confirmed (see above). They did not list which features
+  they exercised one by one. Nothing here is covered by unit tests: it is AppKit glue over tested Core code.
 
 ## Group by Folder (from `main` v0.2.3) - added 2026-12-03
 View > Group by Folder (off by default, greyed out unless Include Subfolders is on; saved in the shared `AppSettings.GroupByFolder`).
 Core does the ordering (`FolderGroups`, `FileListing.SetGrouping`); the Mac side is glue, mirroring Windows: `MainWindowController.ApplyGrouping`
 (called in `NavigateAsync` before the comparer is read, and when the menu item is toggled, which re-sorts without a rescan) sets
 `ThumbnailGridController.GroupLabeler`, and `ThumbnailCollectionItem.Configure` draws the marker on the first image of each subfolder
-(a 3 pt gray bar down the left edge plus a small dark label with the folder name). Built, Core tests pass; **not yet run by hand**.
+(a 3 pt gray bar down the left edge plus a small dark label with the folder name). Built, Core tests pass; the user tried it on 2026-12-03 ("looks great").
 The browser grid only: like Windows, the slideshow does not use the grouping.
 
 ## Toolchain: `net10.0-macos`, minimum macOS 15 - changed 2026-11-25
