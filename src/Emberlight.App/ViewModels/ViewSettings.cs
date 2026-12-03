@@ -46,7 +46,17 @@ public sealed class ViewSettings : INotifyPropertyChanged
         }
     }
 
-    public double CellHeight => ThumbnailGridMath.CellHeight(_cellWidth, _showFilenames);
+    private Func<int, string?>? _groupLabeler;
+
+    /// <summary>For Group by Folder: the marker label for the item at an index (null for none). Null while grouping
+    /// is off. Give it a new function when what it reads changes, so the grid redraws its markers.</summary>
+    public Func<int, string?>? GroupLabeler
+    {
+        get => _groupLabeler;
+        set { _groupLabeler = value; Raise(nameof(GroupLabeler)); }
+    }
+
+    public double CellHeight =>ThumbnailGridMath.CellHeight(_cellWidth, _showFilenames);
     public Visibility FilenameVisibility => _showFilenames ? Visibility.Visible : Visibility.Collapsed;
 
     public double OuterCellWidth => ThumbnailGridMath.OuterSize(_cellWidth);

@@ -70,6 +70,9 @@ public sealed class AppSettings
     public bool IncludeSubfolders { get; set; }
     public SubfolderMode IncludeSubfoldersMode { get; set; } = SubfolderMode.ResetOnNewTree;
     public bool InfoPanelMoreExif { get; set; }
+    /// <summary>With Include subfolders on, keep each subfolder's images together and mark where each begins
+    /// (View &gt; Group by Folder; see <see cref="FolderGroups"/>).</summary>
+    public bool GroupByFolder { get; set; }
 
     public List<string> IgnoredFileTypes { get; set; } = new();
     /// <summary>Folder-tree roots to hide (<see cref="FolderTreeRoots.FilterIgnored"/>), e.g. a Mac's hidden

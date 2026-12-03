@@ -74,6 +74,7 @@
             <Border Margin="{x:Static vm:ViewSettings.CellMarginThickness}" Background="Transparent" ToolTip="{Binding ToolTipText}"
                     Width="{Binding DataContext.CellWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
                     Height="{Binding DataContext.CellHeight, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}">
+                <Grid>
                 <DockPanel LastChildFill="True">
                     <TextBlock DockPanel.Dock="Bottom" Height="{x:Static core:ThumbnailGridMath.CaptionHeight}" Padding="2,2,2,0"
                                Text="{Binding FileName}" TextTrimming="CharacterEllipsis" TextAlignment="Center"
@@ -82,6 +83,35 @@
                            LayoutTransform="{Binding OrientationTransform}"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                 </DockPanel>
+                <!-- Group by Folder: the first image of each subfolder gets a gray bar down its left edge and the
+                     folder's name (the label is set on the container by the grid panel). -->
+                <Border Width="3" HorizontalAlignment="Left" Background="{DynamicResource TextFillColorSecondaryBrush}"
+                        IsHitTestVisible="False">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Path=(ctl:VirtualizingGridPanel.GroupLabel), RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                </Border>
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,3,0,0" Padding="4,1" CornerRadius="3"
+                        Background="#B3000000" IsHitTestVisible="False" MaxWidth="{Binding DataContext.CellWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Path=(ctl:VirtualizingGridPanel.GroupLabel), RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding Path=(ctl:VirtualizingGridPanel.GroupLabel), RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}"
+                               Foreground="#FFDDDDDD" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                </Border>
+                </Grid>
             </Border>
         </DataTemplate>
     </Window.Resources>
@@ -116,6 +146,7 @@
                 <MenuItem x:Name="SortMenu" Header="_Sort By"/>
                 <MenuItem x:Name="MenuShowFilenames" Header="Show _Filenames" IsCheckable="True" Click="OnToggleFilenames"/>
                 <MenuItem x:Name="MenuSubfolders" Header="Include S_ubfolders" InputGestureText="Ctrl+F" IsCheckable="True" Click="OnToggleSubfolders"/>
+                <MenuItem x:Name="MenuGroupByFolder" Header="_Group by Folder" IsCheckable="True" Click="OnToggleGroupByFolder"/>
                 <MenuItem x:Name="MenuNextSubfolder" Header="_Next Subfolder" InputGestureText="Ctrl+Down" Click="OnNextSubfolder"/>
                 <MenuItem x:Name="MenuPreviousSubfolder" Header="_Previous Subfolder" InputGestureText="Ctrl+Up" Click="OnPreviousSubfolder"/>
                 <Separator/>
@@ -275,7 +306,8 @@
                              ViewSettings that sizes the item template, so the two always agree. -->
                         <ctl:VirtualizingGridPanel
                             ItemWidth="{Binding DataContext.OuterCellWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                            ItemHeight="{Binding DataContext.OuterCellHeight, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"/>
+                            ItemHeight="{Binding DataContext.OuterCellHeight, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                            GroupLabeler="{Binding DataContext.GroupLabeler, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"/>
                     </ItemsPanelTemplate>
                 </ListBox.ItemsPanel>
             </ListBox>

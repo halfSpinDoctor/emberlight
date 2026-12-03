@@ -58,6 +58,10 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
   `Ctrl+Down` / `Ctrl+Up` (View > Next / Previous Subfolder) select the first image of the next or previous folder:
   the top folder first, then each subfolder in natural name order (a subfolder's own subfolders right after it),
   whatever the sort order. No wrap-around (a beep and a message at the ends).
+* **Group by Folder** (View menu, available while Include subfolders is on) - keeps each subfolder's images together
+  (the folder's own images first, then its subfolders in name order; images deeper down belong to their top-level
+  subfolder) with your sort order inside each group. The first image of each subfolder gets a gray bar down its left
+  edge and the subfolder's name in a small label.
 * **Folder tree** - clicking a folder's name expands it, and clicking elsewhere collapses what earlier clicks opened
   (folders opened with the arrow or the keyboard stay open). Folders are read in the background, so a slow disk or
   network share doesn't freeze the window, and a network share without a drive letter (`\\server\share`) gets its own

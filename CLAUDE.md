@@ -49,7 +49,7 @@ first use. WPF can't be trimmed; don't enable PublishTrimmed.
 drop). When adding a feature, write the logic in Core with tests first and keep the WPF side to glue.
 Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (folders only, no sub-namespaces):
 - **Browser/** - `FileListing` (sorted grid items, `Reconcile`), `SubfolderScope`, `BrowserCommands` (keys as
-  commands), `SubfolderJumper`, `PinnedFolders`, `FolderTreeRoots`/`TreeChildren`, `ClickExpandTracker`, `ThumbnailGridMath`, `ThumbnailScheduler`.
+  commands), `SubfolderJumper`, `FolderGroups`, `PinnedFolders`, `FolderTreeRoots`/`TreeChildren`, `ClickExpandTracker`, `ThumbnailGridMath`, `ThumbnailScheduler`.
 - **Slideshow/** - `SlideshowState` (navigation), `SlideshowCommands`, `KeyHelp`/`SlideshowHelp`, `FolderJumper`
   (Ctrl+Right/Left), `SlideshowFollow`, `SlidePreload`, `WindowFit`, `WheelStepper`.
 - **Imaging/** - `ExifReader`/`ExifData`, `ImageOrientation`, `ImageInfo`, `DecodePolicy`, `GifAnimation`
@@ -194,6 +194,16 @@ are timing based and could be flaky on a loaded CI machine.
   keyboard navigation neither auto-expands nor auto-collapses. A folder's subfolders are re-read every time it is
   expanded, and live for the folder on screen (the watcher's `FoldersChanged`) and on F5; the update adds and removes
   entries in place (`TreeChildren.Compare`), so open folders stay open.
+- **Group by Folder** (View menu, `AppSettings.GroupByFolder`, off by default, enabled only with Include subfolders;
+  `FolderGroups` in `Browser/`) is an *experiment* the user wanted to try before deciding whether to keep it: the
+  listing's comparer puts the folder's own images first, then each top-level subfolder's images (natural order, deeper
+  folders belong to their top-level one) with the chosen sort inside each (`FileListing.SetGrouping`, applied at every
+  rescan by `MainWindow.ApplyGrouping`). The marker is the light version: the first image of each subfolder gets a gray
+  bar on its left edge and a small name label, drawn by the item template from `VirtualizingGridPanel.GroupLabel`,
+  which the panel sets on each visible container from `ViewSettings.GroupLabeler` (so no per-item state, and the grid
+  geometry is unchanged). The full version (a real break/rule between groups) would need row-aware grid maths and was
+  not built. Known loose end: a slideshow started from the grid follows the grouped order, but files it adds later are
+  placed with the plain sort comparer. Not yet run on Windows.
 - **Ctrl+Down / Ctrl+Up (subfolder jump)**, browser (View > Next/Previous Subfolder, greyed out unless Include
   subfolders is on) and slideshow: select/show the first image of the next/previous folder among the listed images
   (`SubfolderJumper` in `Browser/`: top folder first, then a depth-first walk in natural name order, so a folder is

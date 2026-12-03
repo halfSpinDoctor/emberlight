@@ -20,6 +20,72 @@ internal static class CommandTests
         KeyHelpTests();
         FolderJumperTests();
         SubfolderJumperTests();
+        FolderGroupsTests();
+    }
+
+    static void FolderGroupsTests()
+    {
+        T.Group("FolderGroups");
+        string root = Full(@"C:\p".Replace('\\', Path.DirectorySeparatorChar));
+        string[] all = Ps(@"C:\p\a.jpg", @"C:\p\b\z.jpg", @"C:\p\b\d\y.jpg", @"C:\p\c.jpg", @"C:\p\B2\a.jpg", @"C:\p\a2\q.jpg");
+
+        T.Run("an image belongs to the folder itself or to the subfolder of it that it is inside, one level deep", () =>
+        {
+            T.True(FolderGroups.GroupOf(all[0], root) == null);
+            T.Eq<string?>("b", FolderGroups.GroupOf(all[1], root));
+            T.Eq<string?>("b", FolderGroups.GroupOf(all[2], root), "deeper folders belong to the top-level subfolder");
+            T.True(FolderGroups.GroupOf(all[0], root + Path.DirectorySeparatorChar) == null, "a trailing separator on the root is fine");
+            T.True(FolderGroups.GroupOf(Ps(@"C:\other\x.jpg")[0], root) == null, "outside the root: no group");
+        });
+
+        T.Run("the marker label is the subfolder's name on the first image of its group only", () =>
+        {
+            T.True(FolderGroups.StartLabel(null, all[0], root) == null, "the folder's own images need none");
+            T.Eq<string?>("b", FolderGroups.StartLabel(all[0], all[1], root));
+            T.True(FolderGroups.StartLabel(all[1], all[2], root) == null, "same group, even a deeper folder");
+            T.Eq<string?>("B2", FolderGroups.StartLabel(all[2], all[4], root), "next group, named as on disk");
+            T.Eq<string?>("b", FolderGroups.StartLabel(null, all[1], root), "a first image that starts in a subfolder gets one");
+            T.True(FolderGroups.StartLabel(all[1], all[3], root) == null, "back in the folder itself: none");
+        });
+
+        T.Run("grouped order: the folder's own images, then each subfolder in natural order, the sort order inside each", () =>
+        {
+            var list = new List<string>();
+            var l = new FileListing<string>(list, p => p, p => p, SortOrder.Default);
+            l.SetGrouping(root);
+            l.Populate(all.Order(l.Comparer));
+            T.SeqEq(Ps(@"C:\p\a.jpg", @"C:\p\c.jpg", @"C:\p\a2\q.jpg", @"C:\p\b\d\y.jpg", @"C:\p\b\z.jpg", @"C:\p\B2\a.jpg"), list);
+            l.SetGrouping(null);
+            var ungrouped = all.Order(l.Comparer).ToList();
+            T.Eq(all.Length, ungrouped.Count);
+            T.True(!ungrouped.SequenceEqual(list), "without grouping the folders mix by name");
+        });
+
+        T.Run("a descending sort reverses the order inside each group, not the groups", () =>
+        {
+            var l = new FileListing<string>(new List<string>(), p => p, p => p, SortOrder.Default.Select(SortField.Name));
+            l.SetGrouping(root);
+            var sorted = all.Order(l.Comparer).ToList();
+            T.Eq(all[3], sorted[0], "the folder's own images stay first, c before a");
+            T.Eq(all[0], sorted[1]);
+            T.Eq(all[5], sorted[2], "a2 is still the first subfolder");
+            T.Eq(all[1], sorted[3], "z before y inside b");
+            T.Eq(all[2], sorted[4]);
+        });
+
+        T.Run("a new file is inserted into its group", () =>
+        {
+            var list = new List<string>();
+            var l = new FileListing<string>(list, p => p, p => p, SortOrder.Default);
+            l.SetGrouping(root);
+            l.Populate(all.Order(l.Comparer));
+            string added = Ps(@"C:\p\b\a.jpg")[0];
+            l.Upsert(added, out _);
+            int at = list.IndexOf(added);
+            T.Eq<string?>("b", FolderGroups.GroupOf(list[at], root));
+            T.Eq<string?>("b", FolderGroups.GroupOf(list[at + 1], root), "followed by the rest of b");
+            T.Eq<string?>("a2", FolderGroups.GroupOf(list[at - 1], root), "after the previous group");
+        });
     }
 
     static void SubfolderJumperTests()
