@@ -1,0 +1,215 @@
+using Emberlight.Mac;
+
+namespace Emberlight.Mac.Tests;
+
+internal static class UpscaleTests
+{
+    public static void Run()
+    {
+        T.Group("UpscalePlan.Evaluate");
+        // A 1512x982 point view on a Retina screen (backing scale 2) is 3024x1964 display pixels.
+        UpscaleVerdict V(int w, int h, bool scaleUp = true, bool actual = false, bool animated = false, double maxPixels = 4_000_000, double minGain = 1.4)
+            => UpscalePlan.Evaluate(w, h, 1512, 982, 2, scaleUp, actual, animated, maxPixels, minGain);
+        T.Run("a picture well below the display in pixels is upscaled", () => T.Eq(UpscaleVerdict.Yes, V(1280, 720)));
+        T.Run("Retina counts display pixels, not points: 1600x1000 fits in 1512x982 points but needs 1.89x in pixels", () =>
+            T.Eq(UpscaleVerdict.Yes, V(1600, 1000)));
+        T.Run("pictures as big as, or bigger than, the display are left alone", () =>
+        {
+            T.Eq(UpscaleVerdict.TooLittleGain, V(3024, 1964, maxPixels: 1e9));
+            T.Eq(UpscaleVerdict.TooLittleGain, V(4000, 3000, maxPixels: 1e9));
+        });
+        T.Run("the minimum gain decides: 1.4 by default", () =>
+        {
+            T.Eq(UpscaleVerdict.TooLittleGain, V(2300, 1500, maxPixels: 1e9));                  // 1.31x
+            T.Eq(UpscaleVerdict.Yes, V(2100, 1400, maxPixels: 1e9));                            // 1.40x (1964/1400 = 1.403)
+            T.Eq(UpscaleVerdict.Yes, V(2300, 1500, maxPixels: 1e9, minGain: 1.3));              // lowering the setting lets it through
+            T.Eq(UpscaleVerdict.TooLittleGain, V(1280, 720, minGain: 4));                       // 2.73x < 4
+        });
+        T.Run("the limiting side decides: a tall picture on a wide screen", () =>
+        {
+            T.Eq(UpscaleVerdict.TooLittleGain, V(800, 1800, maxPixels: 1e9));   // height 1964/1800 = 1.09x
+            T.Eq(UpscaleVerdict.Yes, V(800, 1000));
+        });
+        T.Run("not when small pictures aren't scaled up, at actual size, or for animated pictures (animated first)", () =>
+        {
+            T.Eq(UpscaleVerdict.SmallImagesNotScaledUp, V(1280, 720, scaleUp: false));
+            T.Eq(UpscaleVerdict.ActualSize, V(1280, 720, actual: true));
+            T.Eq(UpscaleVerdict.Animated, V(1280, 720, animated: true));
+            T.Eq(UpscaleVerdict.Animated, V(1280, 720, scaleUp: false, actual: true, animated: true));
+        });
+        T.Run("not when the source is over the megapixel limit (exactly at the limit is fine)", () =>
+        {
+            T.Eq(UpscaleVerdict.Yes, V(2000, 1000, maxPixels: 2_000_000));
+            T.Eq(UpscaleVerdict.TooManyPixels, V(2000, 1000, maxPixels: 1_999_999));
+        });
+        T.Run("a 1080p picture on a Retina display is upscaled with the default limit of 2.5 megapixels", () =>
+            T.Eq(UpscaleVerdict.Yes, V(1920, 1080, maxPixels: new MacSettings().UpscaleMaxMegapixels * 1_000_000)));
+        T.Run("empty or negative sizes are never upscaled", () =>
+        {
+            T.True(V(0, 720) != UpscaleVerdict.Yes);
+            T.True(V(1280, -1) != UpscaleVerdict.Yes);
+        });
+        T.Run("ShouldUpscale is just Evaluate == Yes", () =>
+        {
+            T.True(UpscalePlan.ShouldUpscale(1280, 720, 1512, 982, 2, true, false, false, 4e6, 1.4));
+            T.True(!UpscalePlan.ShouldUpscale(1280, 720, 1512, 982, 2, false, false, false, 4e6, 1.4));
+        });
+        T.Run("every refusal has an explanation for the info overlay, and Yes has none", () =>
+        {
+            foreach (UpscaleVerdict v in Enum.GetValues<UpscaleVerdict>())
+                T.Eq(v != UpscaleVerdict.Yes, UpscalePlan.Explain(v, 1.4, 2.5).Length > 0, v.ToString());
+            T.True(UpscalePlan.Explain(UpscaleVerdict.TooLittleGain, 1.4, 2.5).Contains("1.4"));
+            T.True(UpscalePlan.Explain(UpscaleVerdict.TooManyPixels, 1.4, 2.5).Contains("2.5"));
+        });
+
+        T.Group("UpscalePlan.Tiles");
+        T.Run("a picture no bigger than one window is a single, padded window", () =>
+        {
+            T.SeqEq(new[] { new UpscalePlan.Tile(0, 0, 0, 0, 100, 80) }, UpscalePlan.Tiles(100, 80, 512, 8));
+            T.SeqEq(new[] { new UpscalePlan.Span(0, 0, 512) }, UpscalePlan.Axis(512, 512, 8));
+        });
+        T.Run("window counts: as few as keep the margin", () =>
+        {
+            T.Eq(6, UpscalePlan.Tiles(1280, 720, 512, 8).Count);     // 3 x 2
+            T.Eq(12, UpscalePlan.Tiles(1920, 1080, 512, 8).Count);   // 4 x 3 (the old fixed-stride layout needed 15)
+            T.Eq(12, UpscalePlan.Tiles(2000, 1500, 512, 8).Count);   // 4 x 3 (it needed 20)
+            T.Eq(2, UpscalePlan.Axis(1000, 512, 8).Count);
+            T.Eq(2, UpscalePlan.Axis(1008, 512, 8).Count);   // two windows overlapping by exactly 2 x margin
+            T.Eq(3, UpscalePlan.Axis(1009, 512, 8).Count);   // one pixel more needs a third
+        });
+        T.Run("windows stay inside a picture that is at least one window big; first at the start, last at the end", () =>
+        {
+            foreach (int len in new[] { 512, 513, 700, 1000, 1280, 1920, 2000, 3000, 4000 })
+            {
+                var a = UpscalePlan.Axis(len, 512, 8);
+                T.Eq(0, a[0].Window);
+                T.Eq(len - 512, a[^1].Window);
+                T.True(a.All(s => s.Window >= 0 && s.Window + 512 <= len), $"{len}: window outside");
+            }
+        });
+        T.Run("kept parts cover every pixel exactly once and each kept pixel has the margin inside its window (except at the picture edge)", () =>
+        {
+            foreach (int len in new[] { 1, 100, 511, 512, 513, 700, 1000, 1001, 1280, 1920, 2000, 2047, 2048, 4000 })
+            {
+                var a = UpscalePlan.Axis(len, 512, 8);
+                int next = 0;
+                foreach (var s in a)
+                {
+                    T.Eq(next, s.Keep, $"{len}: gap or overlap in what is kept");
+                    T.True(s.KeepLength > 0, $"{len}: empty keep");
+                    next = s.Keep + s.KeepLength;
+                    if (len > 512)
+                    {
+                        T.True(s.Keep == 0 || s.Keep - s.Window >= 8, $"{len}: kept part starts {s.Keep - s.Window} px into its window");
+                        T.True(s.Keep + s.KeepLength == len || s.Window + 512 - (s.Keep + s.KeepLength) >= 8, $"{len}: kept part ends too near its window's end");
+                    }
+                }
+                T.Eq(len, next, $"{len}: not covered to the end");
+            }
+        });
+        T.Run("2D: every pixel kept exactly once", () =>
+        {
+            foreach (var (w, h) in new[] { (1, 1), (448, 448), (700, 1000), (1280, 720), (600, 1000), (2000, 17), (1920, 1080) })
+            {
+                var seen = new int[w * h];
+                foreach (var t in UpscalePlan.Tiles(w, h, 512, 8))
+                    for (int y = t.KeepY; y < t.KeepY + t.KeepHeight; y++) for (int x = t.KeepX; x < t.KeepX + t.KeepWidth; x++) seen[y * w + x]++;
+                T.True(seen.All(n => n == 1), $"{w}x{h}: some pixel kept 0 or 2+ times");
+            }
+        });
+        T.Run("a margin that leaves no room is refused", () => T.Throws<ArgumentException>(() => UpscalePlan.Axis(100, 64, 32)));
+
+        T.Group("SizeBudgetLru");
+        T.Run("nothing is evicted while under the limit", () =>
+        {
+            var l = new SizeBudgetLru(100);
+            T.Eq(0, l.Add("a", 40).Count);
+            T.Eq(0, l.Add("b", 60).Count);
+            T.Eq(100L, l.TotalBytes);
+        });
+        T.Run("the least recently used go first", () =>
+        {
+            var l = new SizeBudgetLru(100);
+            l.Add("a", 40); l.Add("b", 40); l.Touch("a");        // order: b, a
+            T.SeqEq(new[] { "b" }, l.Add("c", 40));
+            T.True(l.Contains("a") && l.Contains("c") && !l.Contains("b"));
+            T.Eq(80L, l.TotalBytes);
+        });
+        T.Run("several are evicted when one big entry arrives, oldest first", () =>
+        {
+            var l = new SizeBudgetLru(100);
+            l.Add("a", 30); l.Add("b", 30); l.Add("c", 30);
+            T.SeqEq(new[] { "a", "b", "c" }, l.Add("big", 100));
+            T.Eq(100L, l.TotalBytes);
+        });
+        T.Run("an entry bigger than the whole limit is still kept", () =>
+        {
+            var l = new SizeBudgetLru(10);
+            T.Eq(0, l.Add("huge", 50).Count);
+            T.True(l.Contains("huge"));
+        });
+        T.Run("re-adding a key replaces its size", () =>
+        {
+            var l = new SizeBudgetLru(100);
+            l.Add("a", 40); l.Add("a", 70);
+            T.Eq(70L, l.TotalBytes);
+            T.Eq(1, l.Count);
+        });
+        T.Run("remove and touch of unknown keys are harmless", () =>
+        {
+            var l = new SizeBudgetLru(100);
+            l.Touch("nope");
+            T.True(!l.Remove("nope"));
+            l.Add("a", 10);
+            T.True(l.Remove("a"));
+            T.Eq(0L, l.TotalBytes);
+        });
+
+        T.Group("MacSettings upscale defaults");
+        T.Run("defaults: on, fade, 1.4x minimum gain, 2.5 megapixel cap", () =>
+        {
+            var d = new MacSettings();
+            T.True(d.UpscaleEnabled);
+            T.Eq(UpscaleMode.FadeIn, d.UpscaleMode);
+            T.Eq(1.4, d.UpscaleMinGain);
+            T.Eq(2.5, d.UpscaleMaxMegapixels);
+            T.Eq(UpscalePlan.DefaultMinGain, d.UpscaleMinGain);
+        });
+        T.Run("bad values are sanitised back to sane ones", () =>
+        {
+            var s = new MacSettings { UpscaleMode = (UpscaleMode)9, UpscaleMinGain = 0.5, UpscaleAhead = -3, UpscaleCacheMegabytes = 1, UpscaleFadeMs = -1, UpscaleWaitMs = 999999, UpscaleMaxMegapixels = 0 };
+            s.Sanitize();
+            T.Eq(UpscaleMode.FadeIn, s.UpscaleMode);
+            T.Eq(1.4, s.UpscaleMinGain);
+            T.Eq(3, s.UpscaleAhead);
+            T.Eq(1024, s.UpscaleCacheMegabytes);
+            T.Eq(400, s.UpscaleFadeMs);
+            T.Eq(2000, s.UpscaleWaitMs);
+            T.Eq(2.5, s.UpscaleMaxMegapixels);
+            T.True(s.UpscaleEnabled, "an invalid mode alone doesn't switch upscaling off");
+        });
+        T.Run("the old 'Off' mode (0) becomes the switch being off", () =>
+        {
+            var s = new MacSettings { UpscaleMode = (UpscaleMode)0 };
+            s.Sanitize();
+            T.True(!s.UpscaleEnabled);
+            T.Eq(UpscaleMode.FadeIn, s.UpscaleMode);
+        });
+        T.Run("upscale settings survive a save and load", () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), "emberlight-upscale-settings-" + Guid.NewGuid().ToString("N"), "m.json");
+            try
+            {
+                T.True(MacSettings.Save(new MacSettings { UpscaleEnabled = false, UpscaleMode = UpscaleMode.WaitForIt, UpscaleMinGain = 1.75, UpscaleMaxMegapixels = 3.5, UpscaleAhead = 7, UpscaleCacheMegabytes = 512 }, path));
+                var r = MacSettings.Load(path);
+                T.True(!r.UpscaleEnabled);
+                T.Eq(UpscaleMode.WaitForIt, r.UpscaleMode);
+                T.Eq(1.75, r.UpscaleMinGain);
+                T.Eq(3.5, r.UpscaleMaxMegapixels);
+                T.Eq(7, r.UpscaleAhead);
+                T.Eq(512, r.UpscaleCacheMegabytes);
+            }
+            finally { try { Directory.Delete(Path.GetDirectoryName(path)!, true); } catch (IOException) { } }
+        });
+    }
+}

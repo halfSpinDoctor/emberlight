@@ -90,6 +90,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     private bool _closed;
     private LoadedImage? _current;
     private GifPlayer? _gifPlayer;
+    /// <summary>What happened with AI upscaling for the slide on screen, for the info overlay (see <see cref="UpscaleDebugText"/>).</summary>
+    private string _upscaleState = "";
 
     /// <summary>The slideshow jumped to another folder (Ctrl+Right/Ctrl+Left) - the browser follows along in the
     /// background (<see cref="MainWindowController"/>'s own debounce, matching Windows' SlideshowFollow).</summary>
@@ -183,6 +185,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     public void Show()
     {
+        UpscaleService.WarmUpIfEnabled();
         _ownSpace = AppDelegate.MacSettings.SlideshowInOwnSpace;
         _occlusionObserver = NSNotificationCenter.DefaultCenter.AddObserver(
             new NSString("NSWindowDidChangeOcclusionStateNotification"), _ => OnOcclusionChanged(), _window);
@@ -567,7 +570,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         string? info = _overlay.ShowsInfo
             ? DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info,
-                _imageView.Viewport.Scale, _imageView.Orientation) + BeatDebugText()
+                _imageView.Viewport.Scale, _imageView.Orientation) + BeatDebugText() + UpscaleDebugText()
             : null;
         _infoPanel.Show(info, ExifOverlayText(), _window.ContentView!.Bounds);
     }
@@ -630,10 +633,38 @@ internal sealed class SlideshowWindowController : NSWindowController
             return;
         }
 
-        _messagePanel.Hidden = true;
         _state.TryGetViewState(path, out var saved);
         var orientation = saved?.Orientation ?? DefaultOrientation();
-        _imageView.SetImage(loaded.Bitmap, loaded.Info, orientation);
+
+        // AI upscale (only for a still picture smaller than the display): use the cached one from the start if there is one;
+        // in WaitForIt mode hold the slide back for it; otherwise show the ordinary picture now and fade to the upscale later.
+        var bitmap = loaded.Bitmap;
+        bool upscalePending = false;
+        long upscaleStart = Environment.TickCount64;
+        if (WantsUpscale(path, loaded.Info, orientation))
+        {
+            var mac = AppDelegate.MacSettings;
+            var svc = UpscaleService.Shared;
+            string? file = svc.TryGetCached(path);
+            string how = file != null ? "cached" : "";
+            if (file == null && mac.UpscaleMode == UpscaleMode.WaitForIt)
+            {
+                file = await WaitForUpscaleAsync(path, mac.UpscaleWaitMs);
+                if (version != _displayVersion) return;
+                how = file != null ? $"waited {Environment.TickCount64 - upscaleStart} ms" : "";
+            }
+            if (file != null)
+            {
+                var up = await Task.Run(() => UpscaleCache.Read(file));
+                if (version != _displayVersion) return;
+                if (up != null) { bitmap = up; _upscaleState = $"shown ({how})"; }
+            }
+            if (bitmap == loaded.Bitmap) { upscalePending = true; _upscaleState = "pending..."; }
+        }
+        else _upscaleState = UpscaleSkipReason(path, loaded.Info, orientation);
+
+        _messagePanel.Hidden = true;
+        _imageView.SetImage(bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
         if (_settings.SlideshowPlayGifs && loaded.Info.Animation is { } animation)
@@ -644,6 +675,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         UpdateInfo();
         RestartTimer();
 
+        if (upscalePending) _ = FadeToUpscaleAsync(path, version, upscaleStart);
         _ = EnsureFullResolutionIfNeededAsync();
         Preload();
     }
@@ -660,9 +692,127 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// in between gets thrown away unseen.</summary>
     private void Preload()
     {
+        DropStaleUpscales();
         if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
         int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
         _preloadCache.Preload(_state.Files, _state.CurrentIndex, decodeTarget, SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
+        PreloadUpscales();
+    }
+
+    // ---- AI upscaling (Imaging/ImageUpscaler.cs, UpscaleService) ------------------------------------------------------
+
+    private bool UpscaleActive => AppDelegate.MacSettings.UpscaleEnabled && UpscaleService.Shared.IsAvailable;
+
+    /// <summary>Whether this picture should get an AI upscale. <paramref name="orientation"/> is how it is displayed (rotation
+    /// swaps width and height, which changes how much it has to be enlarged).</summary>
+    private bool WantsUpscale(string path, ImageInfo info, ImageOrientation orientation)
+    {
+        if (!UpscaleActive) return false;
+        var (ow, oh) = orientation.ApplyToSize(info.PixelWidth, info.PixelHeight);
+        var b = _window.ContentView!.Bounds;
+        var mac = AppDelegate.MacSettings;
+        return UpscalePlan.ShouldUpscale(ow, oh, b.Width, b.Height, _window.BackingScaleFactor,
+            _settings.SlideshowScaleUp, _settings.SlideshowActualSize,
+            info.Animation != null || ImageFileTypes.IsGif(path), mac.UpscaleMaxMegapixels * 1_000_000, mac.UpscaleMinGain);
+    }
+
+    /// <summary>The same decision for a file not yet decoded (reads only its header and EXIF orientation); call off the main
+    /// thread. The window measurements are passed in because AppKit objects belong to the main thread.</summary>
+    private bool WantsUpscaleFile(string path, double viewWidth, double viewHeight, double backingScale, bool scaleUp, bool actualSize)
+    {
+        if (ImageFileTypes.IsGif(path)) return false;
+        using var source = ImageIO.CGImageSource.FromUrl(NSUrl.FromFilename(path));
+        if (source == null || !ImageIOHelpers.TryReadSize(source, out int w, out int h)) return false;
+        var orientation = ImageOrientation.FromExif(ExifReader.GetOrientation(path));
+        var (ow, oh) = orientation.ApplyToSize(w, h);
+        var mac = AppDelegate.MacSettings;
+        return UpscalePlan.ShouldUpscale(ow, oh, viewWidth, viewHeight, backingScale, scaleUp, actualSize, false,
+            mac.UpscaleMaxMegapixels * 1_000_000, mac.UpscaleMinGain);
+    }
+
+    private string UpscaleSkipReason(string path, ImageInfo info, ImageOrientation orientation)
+    {
+        var mac = AppDelegate.MacSettings;
+        if (!mac.UpscaleEnabled) return "off";
+        if (!UpscaleService.Shared.IsAvailable) return "model missing (" + AppPaths.UpscaleModelPath + ")";
+        var (ow, oh) = orientation.ApplyToSize(info.PixelWidth, info.PixelHeight);
+        var b = _window.ContentView!.Bounds;
+        var verdict = UpscalePlan.Evaluate(ow, oh, b.Width, b.Height, _window.BackingScaleFactor, _settings.SlideshowScaleUp,
+            _settings.SlideshowActualSize, info.Animation != null || ImageFileTypes.IsGif(path), mac.UpscaleMaxMegapixels * 1_000_000, mac.UpscaleMinGain);
+        return UpscalePlan.Explain(verdict, mac.UpscaleMinGain, mac.UpscaleMaxMegapixels);
+    }
+
+    /// <summary>WaitForIt mode: asks for the upscale at top priority and waits for it, for at most <paramref name="maxMs"/>.
+    /// Returns the cache file, or null if it wasn't ready in time (the job carries on; see <see cref="FadeToUpscaleAsync"/>).</summary>
+    private static async Task<string?> WaitForUpscaleAsync(string path, int maxMs)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        UpscaleService.Shared.Request(path, 0, f => tcs.TrySetResult(f));
+        var finished = await Task.WhenAny(tcs.Task, Task.Delay(maxMs));
+        return finished == tcs.Task ? tcs.Task.Result : null;
+    }
+
+    /// <summary>The ordinary picture is on screen: gets the upscale made (at top priority) and cross-fades to it when ready,
+    /// unless the user has moved on by then.</summary>
+    private async Task FadeToUpscaleAsync(string path, int version, long startTicks)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        UpscaleService.Shared.Request(path, 0, f => tcs.TrySetResult(f));
+        string? file = await tcs.Task;
+        if (version != _displayVersion) return;
+        if (file == null) { _upscaleState = "failed" + (UpscaleService.Shared.LastError is { } e ? ": " + e : ""); UpdateInfo(); return; }
+        var up = await Task.Run(() => UpscaleCache.Read(file));
+        if (up == null || version != _displayVersion) return;
+        _imageView.CrossfadeTo(up, AppDelegate.MacSettings.UpscaleFadeMs / 1000.0);
+        _upscaleState = $"faded in after {Environment.TickCount64 - startTicks} ms";
+        UpdateInfo();
+    }
+
+    /// <summary>The slides within the upscale look-ahead (plus the one on screen) - jobs for anything else are dropped.</summary>
+    private HashSet<string> UpscaleWindow()
+    {
+        var set = new HashSet<string>(PathUtil.Comparer);
+        if (_state.CurrentFile is { } cur) set.Add(cur);
+        foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex, AppDelegate.MacSettings.UpscaleAhead, 0)) set.Add(p);
+        return set;
+    }
+
+    private void DropStaleUpscales()
+    {
+        if (UpscaleActive) UpscaleService.Shared.Retain(UpscaleWindow());
+    }
+
+    /// <summary>Queues upscales for the next few slides that need one, nearest first, so they are cached before they come up.</summary>
+    private void PreloadUpscales()
+    {
+        if (!UpscaleActive) return;
+        var ahead = SlidePreload.Candidates(_state.Files, _state.CurrentIndex, AppDelegate.MacSettings.UpscaleAhead, 0);
+        if (ahead.Count == 0) return;
+        int version = _displayVersion;
+        var b = _window.ContentView!.Bounds;
+        double bw = b.Width, bh = b.Height, bs = _window.BackingScaleFactor;
+        bool scaleUp = _settings.SlideshowScaleUp, actual = _settings.SlideshowActualSize;
+        Task.Run(() =>
+        {
+            for (int i = 0; i < ahead.Count; i++)
+            {
+                if (version != _displayVersion) return;   // the user moved on; the next Preload takes over
+                if (WantsUpscaleFile(ahead[i], bw, bh, bs, scaleUp, actual)) UpscaleService.Shared.Request(ahead[i], i + 1);
+            }
+        });
+    }
+
+    /// <summary>Info overlay lines about AI upscaling (shown with the file info, I).</summary>
+    private string UpscaleDebugText()
+    {
+        var mac = AppDelegate.MacSettings;
+        if (!mac.UpscaleEnabled) return "";
+        string line = $"\nupscale: {_upscaleState}   mode {mac.UpscaleMode}, {mac.UpscaleAhead} ahead";
+        if (!UpscaleService.Shared.IsAvailable) return line;
+        var svc = UpscaleService.Shared;
+        string last = svc.LastJobName == null ? "none yet" : $"{svc.LastJobMs:0} ms ({svc.LastJobTiles} tiles, {svc.LastJobName})";
+        return line + $"\nupscaler: last {last}   done {svc.JobsDone}, failed {svc.JobsFailed}, queued {svc.Pending}   " +
+               $"cache {svc.CacheCount} files, {svc.CacheBytes / 1048576.0:0} MB";
     }
 
     /// <summary>If the user has zoomed in far enough that the current (possibly scaled) decode would look

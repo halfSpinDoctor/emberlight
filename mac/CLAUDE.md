@@ -19,6 +19,35 @@ rules.
   plus the Image menu's EXIF rotate and dropping files/folders onto the window (ported 2026-12-03, same section). Every
   file command Windows has is now on the Mac.
 
+## AI upscaling of small slides (branch `upscale`, started 2026-12-07) - NOT yet tried in the running app
+Pictures smaller than the display (in display pixels, `UpscalePlan.ShouldUpscale`; still images only, never GIFs, not at
+actual size, not above `UpscaleMaxMegapixels` (2.5), and only when the slideshow would enlarge the picture by at least `UpscaleMinGain` (1.4x, display pixels per picture pixel; `UpscalePlan.Evaluate` returns the reason, shown in the `I` overlay)) are upscaled 2x by Core ML Real-ESRGAN on the Neural Engine and shown instead
+of the plain interpolation. Zoomed-in views just stretch that bitmap (no second upscale). The user chose the RealESRGANx2
+model (Apache-2.0, huggingface.co/hujaber/mixme-photoedit-models) over x4plus (5x slower, painterlier) after benchmarking with
+`mac/tools/coremllab` (M4: ~157 ms per 512 px tile on the Neural Engine, 720p -> 1440p in ~1 s; GPU 4x, CPU 7x slower).
+`mac/tools/upscalelab` tests Apple's VTFrameProcessor super-resolution scalers, which need macOS 26 (never run: dev Mac is on 15).
+- **Model:** not in the repo; put `RealESRGANx2.mlpackage` in `~/Library/Application Support/Emberlight/Models/` (compiled
+  copy `RealESRGANx2.mlmodelc` is made beside it on first use, ~2.7 s). Without it the feature quietly does nothing.
+- **Files:** `Imaging/ImageUpscaler.cs` (512 px windows laid out by `UpscalePlan.Axis`: as few as keep >= 8 px of margin, spread evenly inside the picture; the model is ~94% of the time, ~160 ms per window), `Imaging/UpscaleCache.cs`
+  (PNGs in `$TMPDIR/Emberlight-upscale/pid-N`, deleted at quit, orphans of crashed runs swept at start, size limit via
+  `SizeBudgetLru`, default 1 GB, key = path + mtime + size), `Slideshow/UpscaleService.cs` (one worker thread, priority queue,
+  `Retain` drops jobs for slides the user left), hooks in `SlideshowWindowController.DisplayCurrentAsync`/`Preload`,
+  `SlideImageView.CrossfadeTo`. Pure logic is unit tested (`UpscaleTests`); the Core ML and UI parts are not.
+- **Settings:** everything is in **Preferences > Upscaling** (global on/off `UpscaleEnabled`, min gain, megapixel cap, fade vs wait + their
+  times, look-ahead, cache size, and the model credit with a link to huggingface.co/hujaber/mixme-photoedit-models); the Slideshow menu
+  keeps three quick items (on/off, how it appears, look-ahead). Saved in mac-settings.json. The cache size is read at start-up only.
+- **Modes** (`UpscaleMode`): "Show Now, Fade to Upscaled" (plain picture first, cross-fade when ready, `UpscaleFadeMs`; a cached upscale is
+  shown from the start with no fade); "Wait for Upscaled" (previous slide stays up for at most `UpscaleWaitMs`, then as the fade mode). The
+  user wants to compare both by eye - the fade might look distracting. (The first version had an `Off` mode; `Sanitize` turns a saved 0 into
+  `UpscaleEnabled = false`.)
+- **Look-ahead** (`UpscaleAhead`, default 3): how many slides ahead are upscaled in the
+  background. How far is right is still to be found by trying (an upscale takes 0.3-1+ s; beat sync changes slides every 0.5 s).
+- The `I` overlay shows the upscale state of the slide and the service's last job time, queue and cache size.
+- **Speed (M4, measured 2026-12-07):** ~0.8 s per megapixel of source: 720p 1.1 s, 1080p 1.9 s, 2000x1500 1.9 s (12 windows). Batching and a second
+  Neural Engine instance don't help (ANE already saturated); ANE + GPU together gains only ~13%. The model is warmed up at launch and
+  when a slideshow opens (`UpscaleService.WarmUpIfEnabled`). The compact RealESRGAN-x4v3 (2.2 MB) was benchmarked too and is *not* faster: 91 ms per 256 px tile on the ANE (106 ms GPU) = 2.2 s for 720p->1440p vs 1.0 s for the x2 model, so it was dropped.
+- `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
+
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. **The user tested the rewritten tempo/phase tracker (including the

@@ -13,4 +13,14 @@ internal static class AppPaths
     public static string MacSettingsPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "Emberlight", "mac-settings.json");
+
+    /// <summary>The Core ML upscaling model (not part of the repository; see Imaging/ImageUpscaler.cs).</summary>
+    public static string UpscaleModelPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Library", "Application Support", "Emberlight", "Models", "RealESRGANx2.mlpackage");
+
+    /// <summary>Where the compiled form of that model is kept, so it is compiled only once (and again if the package changes).</summary>
+    public static string UpscaleCompiledModelPath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Library", "Application Support", "Emberlight", "Models", "RealESRGANx2.mlmodelc");
 }

@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <Compile Include="..\Emberlight.Mac\MacSettings.cs" Link="MacSettings.cs" />
+    <Compile Include="..\Emberlight.Mac\Imaging\UpscalePlan.cs" Link="Imaging\UpscalePlan.cs" />
+    <Compile Include="..\Emberlight.Mac\Imaging\SizeBudgetLru.cs" Link="Imaging\SizeBudgetLru.cs" />
     <!-- Beat detection's pure logic (no AppKit/CoreAudio in these); the CoreAudio capture class is not linked. -->
     <Compile Include="..\Emberlight.Mac\Audio\Fft.cs" Link="Audio\Fft.cs" />
     <Compile Include="..\Emberlight.Mac\Audio\OnsetEnvelope.cs" Link="Audio\OnsetEnvelope.cs" />

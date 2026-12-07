@@ -53,8 +53,43 @@ public sealed class MacSettings
     /// <summary>Beat-synced slideshow: show the beat lines (BPM, lock, confidence, level...) in the info overlay (I).</summary>
     public bool BeatShowDebug { get; set; } = true;
 
+    /// <summary>AI upscaling of small slides (Core ML Real-ESRGAN x2 on the Neural Engine) switched on. Needs the model in
+    /// ~/Library/Application Support/Emberlight/Models/RealESRGANx2.mlpackage; without it nothing happens.</summary>
+    public bool UpscaleEnabled { get; set; } = true;
+
+    /// <summary>How an upscaled slide is shown; see <see cref="UpscaleMode"/>.</summary>
+    public UpscaleMode UpscaleMode { get; set; } = UpscaleMode.FadeIn;
+
+    /// <summary>A picture is only upscaled if the slideshow would enlarge it by at least this factor (display pixels per picture pixel).</summary>
+    public double UpscaleMinGain { get; set; } = UpscalePlan.DefaultMinGain;
+
+    /// <summary>Pictures with more megapixels than this are not upscaled: it would take too long (about 0.8 s per megapixel on an M4).
+    /// 2.5 lets a 1920x1200 picture through.</summary>
+    public double UpscaleMaxMegapixels { get; set; } = 2.5;
+
+    /// <summary>How many slides ahead of the one on screen get upscaled in the background (the next one first).</summary>
+    public int UpscaleAhead { get; set; } = 3;
+
+    /// <summary>Size limit (MB) of the temporary folder the upscaled pictures are cached in; it is deleted when the app quits.
+    /// Read when the app starts.</summary>
+    public int UpscaleCacheMegabytes { get; set; } = 1024;
+
+    /// <summary>Length (ms) of the cross-fade from the ordinary picture to the upscaled one.</summary>
+    public int UpscaleFadeMs { get; set; } = 400;
+
+    /// <summary>In <see cref="UpscaleMode.WaitForIt"/>: the longest (ms) a slide is held back for its upscale.</summary>
+    public int UpscaleWaitMs { get; set; } = 2000;
+
     public void Sanitize()
     {
+        if ((int)UpscaleMode == 0) UpscaleEnabled = false;   // the first version had an "Off" mode; it became the UpscaleEnabled switch
+        if (!Enum.IsDefined(UpscaleMode) || (int)UpscaleMode == 0) UpscaleMode = UpscaleMode.FadeIn;
+        if (!(UpscaleMinGain is >= 1 and <= 4)) UpscaleMinGain = UpscalePlan.DefaultMinGain;
+        if (!(UpscaleAhead is >= 0 and <= 30)) UpscaleAhead = 3;
+        if (!(UpscaleCacheMegabytes is >= 50 and <= 20000)) UpscaleCacheMegabytes = 1024;
+        if (!(UpscaleFadeMs is >= 0 and <= 3000)) UpscaleFadeMs = 400;
+        if (!(UpscaleWaitMs is >= 0 and <= 30000)) UpscaleWaitMs = 2000;
+        if (!(UpscaleMaxMegapixels is >= 0.25 and <= 50)) UpscaleMaxMegapixels = 2.5;
         if (!Enum.IsDefined(SlideshowStacking)) SlideshowStacking = SlideshowStacking.AboveEverything;
         if (!(BeatHalveAboveBpm is >= 60 and <= 300)) BeatHalveAboveBpm = 120;
         if (!(BeatWindowSeconds is >= 5 and <= 30)) BeatWindowSeconds = 15;

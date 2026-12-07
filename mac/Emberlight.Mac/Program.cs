@@ -1,11 +1,52 @@
+using System.Diagnostics;
+
 namespace Emberlight.Mac;
 
 internal static class Program
 {
     private static void Main(string[] args)
     {
+        // Developer check of the AI upscaler without the UI: Emberlight --upscale-test in.jpg out.png [runs]
+        if (args.Length >= 3 && args[0] == "--upscale-test") { UpscaleTest(args); return; }
         NSApplication.Init();
         NSApplication.SharedApplication.Delegate = new AppDelegate();
         NSApplication.Main(args);
+    }
+
+    private static void UpscaleTest(string[] args)
+    {
+        var up = new ImageUpscaler();
+        Console.WriteLine($"model available: {up.ModelAvailable}");
+        var loaded = SlideDecoder.Load(args[1], 0);
+        if (loaded == null) { Console.WriteLine("cannot read " + args[1]); return; }
+        Console.WriteLine($"source {loaded.Bitmap.Width}x{loaded.Bitmap.Height}");
+        int runs = args.Length > 3 ? int.Parse(args[3]) : 3;
+        CoreGraphics.CGImage? last = null;
+        for (int i = 0; i < runs; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            last = up.Upscale(loaded.Bitmap, out int tiles);
+            double total = sw.Elapsed.TotalMilliseconds;
+            Console.WriteLine($"run {i}: {total:F0} ms, {tiles} tiles, result {(last == null ? "null (" + up.LoadError + ")" : last.Width + "x" + last.Height)}; model load {up.LastLoadMs:F0} ms");
+            var b = up.LastBreakdown;
+            Console.WriteLine($"       read {b.Read:F0}, fill {b.Fill:F0}, model {b.Predict:F0}, copy {b.Copy:F0}, make image {b.Make:F0}");
+            if (last != null && i == runs - 1)
+            {
+                var tmp = Path.Combine(Path.GetTempPath(), "upscale-test-cache");
+                sw.Restart();
+                string? file = null;
+                try { Directory.CreateDirectory(tmp); file = tmp + "/x.png"; using var d = ImageIO.CGImageDestination.Create(NSUrl.FromFilename(file), "public.png", 1)!; d.AddImage(last); d.Close(); } catch { }
+                double enc = sw.Elapsed.TotalMilliseconds; sw.Restart();
+                var back = file == null ? null : UpscaleCache.Read(file);
+                Console.WriteLine($"       PNG write {enc:F0} ms ({(file == null ? 0 : new FileInfo(file).Length / 1048576.0):F1} MB), PNG read back {sw.Elapsed.TotalMilliseconds:F0} ms ({back?.Width}x{back?.Height})");
+            }
+        }
+        if (last != null)
+        {
+            using var dest = ImageIO.CGImageDestination.Create(NSUrl.FromFilename(args[2]), "public.png", 1)!;
+            dest.AddImage(last);
+            dest.Close();
+            Console.WriteLine("wrote " + args[2]);
+        }
     }
 }

@@ -825,7 +825,42 @@ internal sealed class MainWindowController : NSWindowController
         _actualSizeMenuItem = AddSlideshowToggle(menu, "Show Actual Size", () => _settings.SlideshowActualSize, v => _settings.SlideshowActualSize = v);
         _autoAdvanceMenuItem = AddSlideshowToggle(menu, "Auto-advance", () => _settings.SlideshowAutoAdvance, v => _settings.SlideshowAutoAdvance = v);
         _fullScreenMenuItem = AddSlideshowToggle(menu, "Full Screen by Default", () => _settings.SlideshowDefaultFullScreen, v => _settings.SlideshowDefaultFullScreen = v);
+
+        // AI upscaling of pictures smaller than the display (Mac only; all its settings are in Preferences > Upscaling).
+        // Takes effect from the next slide of a running slideshow.
+        menu.AddItem(NSMenuItem.SeparatorItem);
+        AddSlideshowToggle(menu, "AI Upscale Small Images", () => AppDelegate.MacSettings.UpscaleEnabled, v =>
+        {
+            AppDelegate.MacSettings.UpscaleEnabled = v;
+            if (v) UpscaleService.WarmUpIfEnabled();
+        });
+        menu.AddItem(RadioSubmenu("Upscaled Image Appears",
+            new[] { ("Right Away, Fading to the Upscale", UpscaleMode.FadeIn), ("Once the Upscale Is Ready", UpscaleMode.WaitForIt) },
+            () => AppDelegate.MacSettings.UpscaleMode, v => AppDelegate.MacSettings.UpscaleMode = v));
+        menu.AddItem(RadioSubmenu("Upscale Ahead",
+            new[] { ("Current Slide Only", 0), ("1 Slide", 1), ("2 Slides", 2), ("3 Slides", 3), ("5 Slides", 5), ("8 Slides", 8), ("12 Slides", 12), ("20 Slides", 20) },
+            () => AppDelegate.MacSettings.UpscaleAhead, v => AppDelegate.MacSettings.UpscaleAhead = v));
         return new NSMenuItem("Slideshow") { Submenu = menu };
+    }
+
+    /// <summary>A submenu of mutually exclusive choices, the current one ticked.</summary>
+    private static NSMenuItem RadioSubmenu<T>(string title, (string Title, T Value)[] choices, Func<T> get, Action<T> set) where T : notnull
+    {
+        var sub = new NSMenu(title);
+        var items = new List<NSMenuItem>();
+        foreach (var (name, value) in choices)
+        {
+            var item = new NSMenuItem(name) { State = EqualityComparer<T>.Default.Equals(get(), value) ? NSCellStateValue.On : NSCellStateValue.Off };
+            item.Activated += (_, _) =>
+            {
+                set(value);
+                foreach (var other in items) other.State = NSCellStateValue.Off;
+                item.State = NSCellStateValue.On;
+            };
+            items.Add(item);
+            sub.AddItem(item);
+        }
+        return new NSMenuItem(title) { Submenu = sub };
     }
 
     private static NSMenuItem AddSlideshowToggle(NSMenu menu, string title, Func<bool> get, Action<bool> set, string keyEquivalent = "")

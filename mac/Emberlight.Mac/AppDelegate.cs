@@ -35,6 +35,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         NSApplication.SharedApplication.MainMenu = mainMenu;
 
         _mainWindow.ShowWindow(_pendingOpenPaths);
+        UpscaleService.WarmUpIfEnabled();
     }
 
     public override void WillTerminate(NSNotification notification)
@@ -42,6 +43,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         _mainWindow?.PrepareForQuit();
         SettingsStore.Save(_settings, AppPaths.SettingsPath);
         MacSettings.Save(MacSettings, AppPaths.MacSettingsPath);
+        UpscaleService.ShutdownIfCreated();   // deletes the temporary upscale cache
     }
 
     /// <summary>"Open With", a double-click, or dragging files onto the Dock icon - the Mac equivalent of Windows'

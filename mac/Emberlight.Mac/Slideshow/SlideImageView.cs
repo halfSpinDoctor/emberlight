@@ -92,6 +92,20 @@ internal sealed class SlideImageView : NSView
         CATransaction.Commit();
     }
 
+    /// <summary>Swaps in the AI-upscaled version of the same picture with a cross-fade (none if <paramref name="seconds"/> is 0).
+    /// Bounds, zoom and pan are untouched, like <see cref="SwapBitmap"/>.</summary>
+    public void CrossfadeTo(CGImage bitmap, double seconds)
+    {
+        if (seconds > 0)
+        {
+            var fade = CATransition.CreateAnimation();
+            fade.Type = CATransition.TransitionFade;
+            fade.Duration = seconds;
+            _imageLayer.AddAnimation(fade, "upscaleFade");
+        }
+        SwapBitmap(bitmap);
+    }
+
     public void Clear()
     {
         CATransaction.Begin();

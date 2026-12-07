@@ -23,9 +23,10 @@ internal static class PreferencesWindow
         var viewTab = BuildViewTab(settings, out Func<AppSettings, Action> commitView);
         var slideshowTab = BuildSlideshowTab(settings, out Func<AppSettings, (string? error, Action apply)> commitSlideshow);
         var beatTab = BuildBeatTab(out Func<(string? error, Action apply)> commitBeat);
+        var upscaleTab = BuildUpscalingTab(out Func<(string? error, Action apply)> commitUpscale);
         var fileTypesTab = BuildFileTypesTab(types, out Func<bool> anyFileTypeChanged, out Action<ImageFileTypes> commitFileTypes);
 
-        double tabContentHeight = new[] { generalTab.Height, viewTab.Height, slideshowTab.Height, beatTab.Height, fileTypesTab.Height }.Max();
+        double tabContentHeight = new[] { generalTab.Height, viewTab.Height, slideshowTab.Height, upscaleTab.Height, beatTab.Height, fileTypesTab.Height }.Max();
         const double tabBarHeight = 44, buttonRowHeight = 44;
         double height = tabContentHeight + tabBarHeight + buttonRowHeight;
 
@@ -36,6 +37,7 @@ internal static class PreferencesWindow
         AddTab(tabView, "General", generalTab.View);
         AddTab(tabView, "View", viewTab.View);
         AddTab(tabView, "Slideshow", slideshowTab.View);
+        AddTab(tabView, "Upscaling", upscaleTab.View);
         AddTab(tabView, "Beat", beatTab.View);
         AddTab(tabView, "File Types", fileTypesTab.View);
 
@@ -67,11 +69,14 @@ internal static class PreferencesWindow
             if (slideshowError != null) { ShowError(slideshowError); return; }
             var (beatError, applyBeat) = commitBeat();
             if (beatError != null) { ShowError(beatError); return; }
+            var (upscaleError, applyUpscale) = commitUpscale();
+            if (upscaleError != null) { ShowError(upscaleError); return; }
 
             applyGeneral();
             commitView(settings)();
             applySlideshow();
             applyBeat();
+            applyUpscale();
             bool fileTypesChanged = anyFileTypeChanged();
             commitFileTypes(types);
 
@@ -390,6 +395,96 @@ internal static class PreferencesWindow
         if (ColorConversion.ToNSColor(text) is { } color) well.Color = color;
     }
 
+    // ---- Upscaling tab -------------------------------------------------------------------------------
+
+    private const string ModelPageUrl = "https://huggingface.co/hujaber/mixme-photoedit-models";
+
+    private static (NSView View, double Height) BuildUpscalingTab(out Func<(string? error, Action apply)> commit)
+    {
+        var layout = new TabLayout(Width);
+        var mac = AppDelegate.MacSettings;
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        string Show(double v) => v.ToString("0.##", culture);
+
+        layout.GroupHeader("AI upscaling");
+        var enabled = layout.Checkbox("Upscale small pictures with AI in the slideshow");
+        enabled.State = mac.UpscaleEnabled ? NSCellStateValue.On : NSCellStateValue.Off;
+        layout.Note("A picture smaller than the display is enlarged 2x by a neural network on the Neural Engine instead of plain scaling. " +
+                    "Zooming in doesn't upscale again, and animated GIFs are never upscaled.", 42);
+        layout.Gap(4);
+
+        layout.GroupHeader("Which pictures");
+        var gainBox = layout.NumberRow("Only if enlarged at least:", "times (1 to 4)", out _);
+        gainBox.StringValue = Show(mac.UpscaleMinGain);
+        gainBox.ToolTip = "How much the slideshow must enlarge a picture (display pixels per picture pixel) before it is upscaled. " +
+                          "Pictures that are nearly display size look fine with plain scaling, and they take longest to upscale.";
+        var megapixelBox = layout.NumberRow("Skip pictures larger than:", "megapixels", out _);
+        megapixelBox.StringValue = Show(mac.UpscaleMaxMegapixels);
+        megapixelBox.ToolTip = "Upscaling takes about 0.8 seconds per megapixel on an M4. A 1920 x 1080 picture is 2.1 megapixels.";
+        layout.Gap(8);
+
+        layout.GroupHeader("How it appears");
+        var fadeRadio = layout.Radio("Show the normal picture at once, then fade to the upscaled one");
+        var waitRadio = layout.Radio("Wait for the upscaled picture before showing the slide");
+        fadeRadio.State = mac.UpscaleMode == UpscaleMode.FadeIn ? NSCellStateValue.On : NSCellStateValue.Off;
+        waitRadio.State = mac.UpscaleMode == UpscaleMode.WaitForIt ? NSCellStateValue.On : NSCellStateValue.Off;
+        LinkRadioGroup(fadeRadio, waitRadio);
+        var fadeBox = layout.NumberRow("Fade time:", "ms", out _);
+        fadeBox.StringValue = mac.UpscaleFadeMs.ToString(culture);
+        fadeBox.ToolTip = "Length of the cross-fade (0 swaps at once). A picture that is already upscaled is shown upscaled from the start.";
+        var waitBox = layout.NumberRow("Wait for at most:", "ms", out _);
+        waitBox.StringValue = mac.UpscaleWaitMs.ToString(culture);
+        waitBox.ToolTip = "When waiting: the previous slide stays on screen this long at most; after that the normal picture is shown and fades as above.";
+        layout.Gap(8);
+
+        layout.GroupHeader("Working ahead");
+        var aheadBox = layout.NumberRow("Upscale this many slides ahead:", "slides (0 to 30)", out _);
+        aheadBox.StringValue = mac.UpscaleAhead.ToString(culture);
+        aheadBox.ToolTip = "Slides after the current one are upscaled in the background so they are ready when they come up. 0 = only the slide on screen.";
+        var cacheBox = layout.NumberRow("Cache size limit:", "MB (used from the next start)", out _);
+        cacheBox.StringValue = mac.UpscaleCacheMegabytes.ToString(culture);
+        cacheBox.ToolTip = "Upscaled pictures are kept in a temporary folder, which is deleted when Emberlight quits. The oldest go first when it is full.";
+        layout.Gap(8);
+
+        layout.GroupHeader("Model");
+        layout.Note(new ImageUpscaler().ModelAvailable
+            ? "The model is installed."
+            : "The model is not installed, so nothing is upscaled. Put RealESRGANx2.mlpackage in ~/Library/Application Support/Emberlight/Models/.", 30);
+        layout.Note("Upscaling uses RealESRGAN x2, converted to Core ML by hujaber (Apache-2.0), from Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause).", 30);
+        layout.LinkRow("huggingface.co/hujaber/mixme-photoedit-models", ModelPageUrl);
+
+        commit = () =>
+        {
+            if (!TryBeatNumber(gainBox.StringValue, 1, 4, out double gain))
+                return ("The minimum enlargement must be a number from 1 to 4.", () => { });
+            if (!TryBeatNumber(megapixelBox.StringValue, 0.25, 50, out double megapixels))
+                return ("The megapixel limit must be a number from 0.25 to 50.", () => { });
+            if (!TryBeatNumber(fadeBox.StringValue, 0, 3000, out double fadeMs))
+                return ("The fade time must be from 0 to 3000 ms.", () => { });
+            if (!TryBeatNumber(waitBox.StringValue, 0, 30000, out double waitMs))
+                return ("The longest wait must be from 0 to 30000 ms.", () => { });
+            if (!TryBeatNumber(aheadBox.StringValue, 0, 30, out double ahead))
+                return ("The number of slides to upscale ahead must be from 0 to 30.", () => { });
+            if (!TryBeatNumber(cacheBox.StringValue, 50, 20000, out double cacheMb))
+                return ("The cache size must be from 50 to 20000 MB.", () => { });
+
+            return (null, () =>
+            {
+                mac.UpscaleEnabled = enabled.State == NSCellStateValue.On;
+                mac.UpscaleMinGain = gain;
+                mac.UpscaleMaxMegapixels = megapixels;
+                mac.UpscaleMode = waitRadio.State == NSCellStateValue.On ? UpscaleMode.WaitForIt : UpscaleMode.FadeIn;
+                mac.UpscaleFadeMs = (int)Math.Round(fadeMs);
+                mac.UpscaleWaitMs = (int)Math.Round(waitMs);
+                mac.UpscaleAhead = (int)Math.Round(ahead);
+                mac.UpscaleCacheMegabytes = (int)Math.Round(cacheMb);
+                mac.Sanitize();
+                UpscaleService.WarmUpIfEnabled();
+            });
+        };
+        return layout.Finish();
+    }
+
     // ---- File types tab ------------------------------------------------------------------------------
 
     private static (NSView View, double Height) BuildFileTypesTab(ImageFileTypes types,
@@ -593,6 +688,46 @@ internal static class PreferencesWindow
             _view.AddSubview(unitLabel);
             _y += RowHeight;
             return field;
+        }
+
+        /// <summary>A wrapped, small, grey paragraph.</summary>
+        public NSTextField Note(string text, double height)
+        {
+            var label = new NSTextField(new CGRect(Margin, _y, _width - Margin * 2, height))
+            {
+                StringValue = text,
+                Bordered = false,
+                Editable = false,
+                DrawsBackground = false,
+                Font = NSFont.SystemFontOfSize(11)!,
+                TextColor = NSColor.SecondaryLabel,
+                LineBreakMode = NSLineBreakMode.ByWordWrapping,
+            };
+            _view.AddSubview(label);
+            _y += height;
+            return label;
+        }
+
+        /// <summary>A clickable link (opens in the browser).</summary>
+        public void LinkRow(string text, string url)
+        {
+            var label = new NSTextField(new CGRect(Margin, _y, _width - Margin * 2, 18))
+            {
+                Bordered = false,
+                Editable = false,
+                Selectable = true,
+                DrawsBackground = false,
+                AllowsEditingTextAttributes = true,
+            };
+            var linked = new NSMutableAttributedString(text);
+            var all = new NSRange(0, text.Length);
+            linked.AddAttribute(NSStringAttributeKey.Font, NSFont.SystemFontOfSize(11)!, all);
+            linked.AddAttribute(new NSString("NSLink"), new NSUrl(url), all);   // the binding has no named property for it
+            linked.AddAttribute(NSStringAttributeKey.ForegroundColor, NSColor.Link, all);
+            linked.AddAttribute(NSStringAttributeKey.UnderlineStyle, NSNumber.FromInt32((int)NSUnderlineStyle.Single), all);
+            label.AttributedStringValue = linked;
+            _view.AddSubview(label);
+            _y += 20;
         }
 
         public NSTextField ColorRow(string labelText, out NSColorWell well)
