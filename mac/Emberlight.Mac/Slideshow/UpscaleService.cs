@@ -45,6 +45,9 @@ internal sealed class UpscaleService
 
     private UpscaleService() => _cache = new UpscaleCache((long)AppDelegate.MacSettings.UpscaleCacheMegabytes * 1024 * 1024);
 
+    /// <summary>Raised (on any thread) when the queue or the cache changed: a request, a dropped job, a finished upscale.</summary>
+    public event Action? Changed;
+
     public bool IsAvailable => _upscaler.ModelAvailable;
     public string? LastError => _upscaler.LoadError;
 
@@ -52,6 +55,12 @@ internal sealed class UpscaleService
     public double LastJobMs { get; private set; }
     public int LastJobTiles { get; private set; }
     public string? LastJobName { get; private set; }
+    /// <summary>Upscales actually run this session (cache hits don't count), their total time and tiles, for the average.</summary>
+    public int TimedJobs { get; private set; }
+    private double _totalJobMs;
+    private long _totalTiles;
+    public double AverageJobMs => TimedJobs == 0 ? 0 : _totalJobMs / TimedJobs;
+    public double AverageTileMs => _totalTiles == 0 ? 0 : _totalJobMs / _totalTiles;
     public int JobsDone { get; private set; }
     public int JobsFailed { get; private set; }
     public double ModelLoadMs => _upscaler.LastLoadMs;
@@ -89,6 +98,7 @@ internal sealed class UpscaleService
             }
             Monitor.PulseAll(_lock);
         }
+        Changed?.Invoke();
     }
 
     /// <summary>Drops every queued (not yet running) job whose path isn't in <paramref name="wanted"/>.</summary>
@@ -101,6 +111,7 @@ internal sealed class UpscaleService
             foreach (var j in dropped) _jobs.Remove(j.Path);
         }
         foreach (var j in dropped) foreach (var d in j.Done) d(null);
+        if (dropped.Count > 0) Changed?.Invoke();
     }
 
     private void WorkerLoop()
@@ -124,6 +135,7 @@ internal sealed class UpscaleService
             {
                 try { d(result); } catch (Exception ex) { Debug.WriteLine("upscale callback failed: " + ex); }
             }
+            Changed?.Invoke();
         }
     }
 
@@ -141,6 +153,7 @@ internal sealed class UpscaleService
         string? file = _cache.Store(job.Path, up);
         LastJobMs = sw.Elapsed.TotalMilliseconds;
         LastJobTiles = tiles;
+        _totalJobMs += LastJobMs; _totalTiles += tiles; TimedJobs++;
         LastJobName = System.IO.Path.GetFileName(job.Path);
         return file;
     }

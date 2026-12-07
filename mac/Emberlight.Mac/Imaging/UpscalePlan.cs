@@ -75,6 +75,23 @@ public static class UpscalePlan
         _ => "",
     };
 
+    /// <summary>
+    /// The next <paramref name="count"/> slides after <paramref name="current"/> that <paramref name="wants"/> an upscale, nearest
+    /// first: slides that don't qualify (too big, animated, nearly display size...) are skipped, not counted, so the look-ahead
+    /// reaches as far as it takes to find <paramref name="count"/> real candidates. At most <paramref name="scanLimit"/> slides
+    /// are looked at, so a long run of pictures that don't qualify can't make this scan a whole folder. Doesn't wrap around.
+    /// </summary>
+    public static List<T> LookAhead<T>(IReadOnlyList<T> slides, int current, int count, int scanLimit, Func<T, bool> wants)
+    {
+        var found = new List<T>(Math.Max(count, 0));
+        for (int i = current + 1, scanned = 0; found.Count < count && scanned < scanLimit && i < slides.Count; i++, scanned++)
+        {
+            if (i < 0) continue;
+            if (wants(slides[i])) found.Add(slides[i]);
+        }
+        return found;
+    }
+
     /// <summary>One model run: the <c>tileSize</c> square window fed to the model (top-left at <see cref="WindowX"/>,
     /// <see cref="WindowY"/>; pixels beyond the picture repeat its edge, which only happens when the picture is smaller than
     /// the window) and the part of the result this run is responsible for, in source pixels.</summary>

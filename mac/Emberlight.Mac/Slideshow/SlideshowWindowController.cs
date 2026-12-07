@@ -86,6 +86,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     private NSTimer? _timer;
     private NSTimer? _toastTimer;
     private int _displayVersion;
+    private NSTimer? _preloadTimer;
     private long _lastNavTicks;
     private bool _closed;
     private LoadedImage? _current;
@@ -186,6 +187,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     public void Show()
     {
         UpscaleService.WarmUpIfEnabled();
+        UpscaleService.Shared.Changed += OnUpscaleChanged;
         _ownSpace = AppDelegate.MacSettings.SlideshowInOwnSpace;
         _occlusionObserver = NSNotificationCenter.DefaultCenter.AddObserver(
             new NSString("NSWindowDidChangeOcclusionStateNotification"), _ => OnOcclusionChanged(), _window);
@@ -689,11 +691,26 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// <summary>Decodes the next few slides and the previous one ahead of time (<see cref="SlidePreloadCache.Ahead"/>/
     /// <see cref="SlidePreloadCache.Behind"/>), so advancing feels instant - but not while the user is still
     /// flipping through slides quickly (holding an arrow key, or spinning the wheel), since whatever's decoded
-    /// in between gets thrown away unseen.</summary>
+    /// in between gets thrown away unseen. A slide shown less than <see cref="SlidePreload.SettleMilliseconds"/> after the last
+    /// navigation (which is every slide of an auto-advancing show, as its small pictures display in a few ms) isn't skipped:
+    /// the preload is put off until it has settled, and cancelled if the next navigation comes first. (Until 2026-12-07 it was
+    /// skipped outright, so a slideshow only preloaded when a slide took 200 ms or more to appear.)</summary>
     private void Preload()
     {
-        DropStaleUpscales();
-        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
+        _preloadTimer?.Invalidate();
+        _preloadTimer = null;
+        long wait = SlidePreload.SettleMilliseconds - (Environment.TickCount64 - _lastNavTicks);
+        if (wait > 0)
+        {
+            DropStaleUpscales();   // queued upscales for slides the user has just left would only delay the one on screen
+            int version = _displayVersion;
+            _preloadTimer = NSTimer.CreateScheduledTimer(TimeSpan.FromMilliseconds(wait + 20), _ =>
+            {
+                _preloadTimer = null;
+                if (!_closed && version == _displayVersion) Preload();
+            });
+            return;
+        }
         int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
         _preloadCache.Preload(_state.Files, _state.CurrentIndex, decodeTarget, SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
         PreloadUpscales();
@@ -768,37 +785,66 @@ internal sealed class SlideshowWindowController : NSWindowController
         UpdateInfo();
     }
 
-    /// <summary>The slides within the upscale look-ahead (plus the one on screen) - jobs for anything else are dropped.</summary>
-    private HashSet<string> UpscaleWindow()
-    {
-        var set = new HashSet<string>(PathUtil.Comparer);
-        if (_state.CurrentFile is { } cur) set.Add(cur);
-        foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex, AppDelegate.MacSettings.UpscaleAhead, 0)) set.Add(p);
-        return set;
-    }
-
+    /// <summary>While the user is flipping through slides quickly: drops every queued upscale except the one for the slide on
+    /// screen. <see cref="PreloadUpscales"/> queues the look-ahead again once they settle.</summary>
     private void DropStaleUpscales()
     {
-        if (UpscaleActive) UpscaleService.Shared.Retain(UpscaleWindow());
+        if (!UpscaleActive) return;
+        var keep = new HashSet<string>(PathUtil.Comparer);
+        if (_state.CurrentFile is { } cur) keep.Add(cur);
+        UpscaleService.Shared.Retain(keep);
     }
 
-    /// <summary>Queues upscales for the next few slides that need one, nearest first, so they are cached before they come up.</summary>
+    /// <summary>The upscale look-ahead's answers for files it has already looked at (path -> wants an upscale), valid for the
+    /// view size and settings in <see cref="_wantsSignature"/>; looking at a file means reading its header and EXIF.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _wantsCache = new(PathUtil.Comparer);
+    private string _wantsSignature = "";
+
+    /// <summary>How many slides the look-ahead looks at, at most, to find the ones that need an upscale.</summary>
+    private const int UpscaleScanLimit = 100;
+
+    /// <summary>Queues upscales for the next <see cref="MacSettings.UpscaleAhead"/> slides that qualify - slides that don't (too big,
+    /// nearly display size, animated) are skipped over and don't count - nearest first, so they are cached before they come up.
+    /// Everything else queued is dropped.</summary>
     private void PreloadUpscales()
     {
         if (!UpscaleActive) return;
-        var ahead = SlidePreload.Candidates(_state.Files, _state.CurrentIndex, AppDelegate.MacSettings.UpscaleAhead, 0);
-        if (ahead.Count == 0) return;
+        var mac = AppDelegate.MacSettings;
         int version = _displayVersion;
+        var files = _state.Files;
+        int current = _state.CurrentIndex;
+        string? currentFile = _state.CurrentFile;
         var b = _window.ContentView!.Bounds;
         double bw = b.Width, bh = b.Height, bs = _window.BackingScaleFactor;
         bool scaleUp = _settings.SlideshowScaleUp, actual = _settings.SlideshowActualSize;
+        string signature = $"{bw}x{bh}@{bs}|{scaleUp}|{actual}|{mac.UpscaleMinGain}|{mac.UpscaleMaxMegapixels}";
+        if (signature != _wantsSignature) { _wantsCache.Clear(); _wantsSignature = signature; }
+        int ahead = mac.UpscaleAhead;
+
         Task.Run(() =>
         {
-            for (int i = 0; i < ahead.Count; i++)
-            {
-                if (version != _displayVersion) return;   // the user moved on; the next Preload takes over
-                if (WantsUpscaleFile(ahead[i], bw, bh, bs, scaleUp, actual)) UpscaleService.Shared.Request(ahead[i], i + 1);
-            }
+            var wanted = UpscalePlan.LookAhead(files, current, ahead, UpscaleScanLimit, p =>
+                version == _displayVersion && _wantsCache.GetOrAdd(p, f => WantsUpscaleFile(f, bw, bh, bs, scaleUp, actual)));
+            if (version != _displayVersion) return;   // the user moved on; the next Preload takes over
+            var keep = new HashSet<string>(wanted, PathUtil.Comparer);
+            if (currentFile != null) keep.Add(currentFile);
+            UpscaleService.Shared.Retain(keep);
+            for (int i = 0; i < wanted.Count; i++) UpscaleService.Shared.Request(wanted[i], i + 1);
+        });
+    }
+
+    private int _infoRefreshQueued;
+
+    /// <summary>The upscale queue or cache changed (any thread): refresh the info overlay, once for a burst of changes, so its
+    /// queue and cache numbers aren't stale until the next slide change.</summary>
+    private void OnUpscaleChanged()
+    {
+        if (_closed || !_overlay.ShowsInfo) return;
+        if (Interlocked.Exchange(ref _infoRefreshQueued, 1) != 0) return;
+        BeginInvokeOnMainThread(() =>
+        {
+            _infoRefreshQueued = 0;
+            if (!_closed) UpdateInfo();
         });
     }
 
@@ -811,7 +857,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (!UpscaleService.Shared.IsAvailable) return line;
         var svc = UpscaleService.Shared;
         string last = svc.LastJobName == null ? "none yet" : $"{svc.LastJobMs:0} ms ({svc.LastJobTiles} tiles, {svc.LastJobName})";
-        return line + $"\nupscaler: last {last}   done {svc.JobsDone}, failed {svc.JobsFailed}, queued {svc.Pending}   " +
+        string average = svc.TimedJobs == 0 ? "-" : $"{svc.AverageJobMs:0} ms ({svc.AverageTileMs:0} ms/tile, {svc.TimedJobs} runs)";
+        return line + $"\nupscaler: last {last}   average {average}\n          done {svc.JobsDone}, failed {svc.JobsFailed}, queued {svc.Pending}   " +
                $"cache {svc.CacheCount} files, {svc.CacheBytes / 1048576.0:0} MB";
     }
 
@@ -877,6 +924,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_occlusionObserver != null) NSNotificationCenter.DefaultCenter.RemoveObserver(_occlusionObserver);
         _timer?.Invalidate();
         _toastTimer?.Invalidate();
+        _preloadTimer?.Invalidate();
+        UpscaleService.Shared.Changed -= OnUpscaleChanged;
         CloseVisualizer();
         _beat?.Dispose();
         _beat = null;

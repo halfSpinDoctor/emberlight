@@ -70,6 +70,9 @@ internal sealed class SlideImageView : NSView
 
     public void SetImage(CGImage bitmap, ImageInfo info, ImageOrientation orientation)
     {
+        // A cross-fade to an upscale (CrossfadeTo) may still be running from the previous slide. A transition animates whatever the
+        // layer's contents are while it runs, so left alone it would fade the old slide's picture into this new one.
+        _imageLayer.RemoveAnimation(UpscaleFadeKey);
         Orientation = orientation;
         _rawWidth = info.PixelWidth;
         _rawHeight = info.PixelHeight;
@@ -92,6 +95,8 @@ internal sealed class SlideImageView : NSView
         CATransaction.Commit();
     }
 
+    private const string UpscaleFadeKey = "upscaleFade";
+
     /// <summary>Swaps in the AI-upscaled version of the same picture with a cross-fade (none if <paramref name="seconds"/> is 0).
     /// Bounds, zoom and pan are untouched, like <see cref="SwapBitmap"/>.</summary>
     public void CrossfadeTo(CGImage bitmap, double seconds)
@@ -101,13 +106,14 @@ internal sealed class SlideImageView : NSView
             var fade = CATransition.CreateAnimation();
             fade.Type = CATransition.TransitionFade;
             fade.Duration = seconds;
-            _imageLayer.AddAnimation(fade, "upscaleFade");
+            _imageLayer.AddAnimation(fade, UpscaleFadeKey);
         }
         SwapBitmap(bitmap);
     }
 
     public void Clear()
     {
+        _imageLayer.RemoveAnimation(UpscaleFadeKey);
         CATransaction.Begin();
         CATransaction.DisableActions = true;
         _imageLayer.Contents = null!;

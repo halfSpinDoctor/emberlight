@@ -119,6 +119,44 @@ internal static class UpscaleTests
         });
         T.Run("a margin that leaves no room is refused", () => T.Throws<ArgumentException>(() => UpscalePlan.Axis(100, 64, 32)));
 
+        T.Group("UpscalePlan.LookAhead");
+        // slides "a".."j"; the predicate says which ones qualify
+        var slides = "abcdefghij".Select(c => c.ToString()).ToList();
+        T.Run("takes the next qualifying slides, nearest first, not counting the current one", () =>
+            T.SeqEq(new[] { "b", "c", "d" }, UpscalePlan.LookAhead(slides, 0, 3, 100, _ => true)));
+        T.Run("slides that don't qualify are skipped and don't count towards the number", () =>
+        {
+            var small = new HashSet<string> { "c", "f", "g", "j" };
+            T.SeqEq(new[] { "c", "f", "g" }, UpscalePlan.LookAhead(slides, 0, 3, 100, small.Contains));
+            T.SeqEq(new[] { "f" }, UpscalePlan.LookAhead(slides, 2, 1, 100, small.Contains));   // after "c": the next is "f"
+        });
+        T.Run("fewer qualifying slides than asked for: gives what there is, without wrapping around", () =>
+        {
+            var small = new HashSet<string> { "a", "i" };   // "a" is behind the current slide
+            T.SeqEq(new[] { "i" }, UpscalePlan.LookAhead(slides, 5, 4, 100, small.Contains));
+        });
+        T.Run("the scan limit caps how many slides are looked at", () =>
+        {
+            int looked = 0;
+            var found = UpscalePlan.LookAhead(slides, 0, 3, 4, s => { looked++; return false; });
+            T.Eq(0, found.Count);
+            T.Eq(4, looked);
+            T.SeqEq(new[] { "e" }, UpscalePlan.LookAhead(slides, 0, 3, 4, s => s == "e"));   // 4th one looked at: still found
+            T.Eq(0, UpscalePlan.LookAhead(slides, 0, 3, 3, s => s == "e").Count);            // 5th: out of reach
+        });
+        T.Run("stops looking as soon as it has enough", () =>
+        {
+            int looked = 0;
+            UpscalePlan.LookAhead(slides, 0, 2, 100, s => { looked++; return true; });
+            T.Eq(2, looked);
+        });
+        T.Run("zero look-ahead, the last slide and an empty list give nothing", () =>
+        {
+            T.Eq(0, UpscalePlan.LookAhead(slides, 0, 0, 100, _ => true).Count);
+            T.Eq(0, UpscalePlan.LookAhead(slides, 9, 3, 100, _ => true).Count);
+            T.Eq(0, UpscalePlan.LookAhead(new List<string>(), 0, 3, 100, _ => true).Count);
+        });
+
         T.Group("SizeBudgetLru");
         T.Run("nothing is evicted while under the limit", () =>
         {

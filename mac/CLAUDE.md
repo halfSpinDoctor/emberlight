@@ -40,8 +40,10 @@ model (Apache-2.0, huggingface.co/hujaber/mixme-photoedit-models) over x4plus (5
   shown from the start with no fade); "Wait for Upscaled" (previous slide stays up for at most `UpscaleWaitMs`, then as the fade mode). The
   user wants to compare both by eye - the fade might look distracting. (The first version had an `Off` mode; `Sanitize` turns a saved 0 into
   `UpscaleEnabled = false`.)
-- **Look-ahead** (`UpscaleAhead`, default 3): how many slides ahead are upscaled in the
-  background. How far is right is still to be found by trying (an upscale takes 0.3-1+ s; beat sync changes slides every 0.5 s).
+- **Look-ahead** (`UpscaleAhead`, default 3): how many *qualifying* slides ahead are upscaled in the
+  background (`UpscalePlan.LookAhead`: slides that fail the gain/size/GIF tests are skipped and don't count; at most 100 are looked at; their
+  header checks are cached per view size/settings). While the user flips quickly only the slide on screen stays queued. **Bug found 2026-12-07:** `Preload()` used to *skip* when the slide came up less than 200 ms after `Navigate()` stamped `_lastNavTicks` - which is every slide of an auto-advancing show with small pictures - and the stale-job cleanup on that path emptied the queue each slide, so nothing was ever looked ahead (`queued 0` in the overlay). Now the preload is deferred with a timer until the slide has settled (`_preloadTimer`), which also makes the ordinary decode preload run in auto-advance. The overlay refreshes on `UpscaleService.Changed`. A running cross-fade is removed
+  when the next slide is set (`SlideImageView.SetImage`), otherwise it faded the old picture into the new one. How far is right is still to be found by trying (an upscale takes 0.3-1+ s; beat sync changes slides every 0.5 s).
 - The `I` overlay shows the upscale state of the slide and the service's last job time, queue and cache size.
 - **Speed (M4, measured 2026-12-07):** ~0.8 s per megapixel of source: 720p 1.1 s, 1080p 1.9 s, 2000x1500 1.9 s (12 windows). Batching and a second
   Neural Engine instance don't help (ANE already saturated); ANE + GPU together gains only ~13%. The model is warmed up at launch and
