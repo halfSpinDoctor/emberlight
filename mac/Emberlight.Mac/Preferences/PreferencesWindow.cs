@@ -407,10 +407,9 @@ internal static class PreferencesWindow
         string Show(double v) => v.ToString("0.##", culture);
 
         layout.GroupHeader("AI upscaling");
-        var enabled = layout.Checkbox("Upscale small pictures with AI in the slideshow");
+        var enabled = layout.Checkbox("Upscale small pictures with AI");
         enabled.State = mac.UpscaleEnabled ? NSCellStateValue.On : NSCellStateValue.Off;
-        layout.Note("A picture smaller than the display is enlarged 2x by a neural network on the Neural Engine instead of plain scaling. " +
-                    "Zooming in doesn't upscale again, and animated GIFs are never upscaled.", 42);
+        layout.Note("Still pictures smaller than the display resolution are enlarged 2x by the Neural Engine", 30);
         layout.Gap(4);
 
         layout.GroupHeader("Which pictures");
@@ -441,9 +440,9 @@ internal static class PreferencesWindow
         var aheadBox = layout.NumberRow("Upscale this many slides ahead:", "slides (0 to 30)", out _);
         aheadBox.StringValue = mac.UpscaleAhead.ToString(culture);
         aheadBox.ToolTip = "Slides after the current one are upscaled in the background so they are ready when they come up. 0 = only the slide on screen.";
-        var cacheBox = layout.NumberRow("Cache size limit:", "MB (used from the next start)", out _);
+        var cacheBox = layout.NumberRow("Cache size limit:", "MB", out _);
         cacheBox.StringValue = mac.UpscaleCacheMegabytes.ToString(culture);
-        cacheBox.ToolTip = "Upscaled pictures are kept in a temporary folder, which is deleted when Emberlight quits. The oldest go first when it is full.";
+        cacheBox.ToolTip = "Upscaled pictures are kept in a temporary folder, which is deleted when Emberlight quits. The oldest go first when it is full. A new size applies the next time Emberlight starts.";
         layout.Gap(8);
 
         layout.GroupHeader("Model");
