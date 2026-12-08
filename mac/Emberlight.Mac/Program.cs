@@ -18,11 +18,11 @@ internal static class Program
     private static void IndicatorTest(string prefix)
     {
         NSApplication.Init();
-        var states = new (bool Lit, double Fill)[] { (false, 0), (true, 0), (true, 0.25), (true, 0.5), (false, 0.75), (true, 1) };
+        var states = new (bool Lit, double Fill, bool Waiting)[] { (false, 0, false), (true, 0, false), (true, 0.25, false), (true, 0.5, false), (false, 0.75, false), (true, 1, false), (false, 0.5, true), (false, 1, true), (false, 0, true) };
         var view = new UpscaleIndicator { Hidden = false };
         for (int i = 0; i < states.Length; i++)
         {
-            view.Set(states[i].Lit, states[i].Fill);
+            view.Set(states[i].Lit, states[i].Fill, states[i].Waiting);
             var tile = view.BitmapImageRepForCachingDisplayInRect(view.Bounds)!;
             view.CacheDisplay(view.Bounds, tile);
             File.WriteAllBytes($"{prefix}{i}.png", tile.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png, new NSDictionary())!.ToArray());

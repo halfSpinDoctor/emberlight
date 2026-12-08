@@ -78,6 +78,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     private readonly UpscaleIndicator _upscaleIndicator = new();
     /// <summary>Whether the picture on screen is the AI upscale (not the ordinary one, nor a pending one).</summary>
     private bool _showingUpscale;
+    /// <summary>The slide on screen should get an upscale that isn't there yet (it is being made, or queued): the indicator's ring turns red.</summary>
+    private bool _waitingForUpscale;
     private readonly string _helpText;
     private readonly FolderJumper _jumper;
     private readonly SlidePreloadCache _preloadCache;
@@ -617,6 +619,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         StopGif();
         string? path = _state.CurrentFile;
         if (path != null) LastShownPath = path;
+        _waitingForUpscale = false;
 
         if (path == null)
         {
@@ -674,6 +677,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             var svc = UpscaleService.Shared;
             string? file = svc.TryGetCached(path);
             string how = file != null ? "cached" : "";
+            if (file == null) { _waitingForUpscale = true; UpdateUpscaleIndicator(); }   // in WaitForIt mode the previous slide stays up meanwhile
             if (file == null && mac.UpscaleMode == UpscaleMode.WaitForIt)
             {
                 file = await WaitForUpscaleAsync(path, mac.UpscaleWaitMs);
@@ -692,6 +696,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         _messagePanel.Hidden = true;
         _showingUpscale = !ReferenceEquals(bitmap, loaded.Bitmap);
+        _waitingForUpscale = upscalePending;
         _imageView.SetImage(bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
@@ -769,6 +774,7 @@ internal sealed class SlideshowWindowController : NSWindowController
                 if (WantsUpscale(path, _current.Info, orientation))
                 {
                     _upscaleState = "pending...";
+                    _waitingForUpscale = true;
                     _ = FadeToUpscaleAsync(path, _displayVersion, Environment.TickCount64);
                 }
             }
@@ -778,7 +784,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         {
             UpscaleService.Shared.Retain(new HashSet<string>(PathUtil.Comparer));
             ShowToast("AI upscaling off");
-            if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _showingUpscale = false; _upscaleState = "off"; }
+            if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _showingUpscale = false; _waitingForUpscale = false; _upscaleState = "off"; }
         }
         UpdateInfo();
     }
@@ -842,11 +848,12 @@ internal sealed class SlideshowWindowController : NSWindowController
         UpscaleService.Shared.Request(path, 0, f => tcs.TrySetResult(f));
         string? file = await tcs.Task;
         if (version != _displayVersion || !UpscaleActive) return;
-        if (file == null) { _upscaleState = "failed" + (UpscaleService.Shared.LastError is { } e ? ": " + e : ""); UpdateInfo(); return; }
+        if (file == null) { _waitingForUpscale = false; _upscaleState = "failed" + (UpscaleService.Shared.LastError is { } e ? ": " + e : ""); UpdateInfo(); return; }
         var up = await Task.Run(() => UpscaleCache.Read(file));
-        if (up == null || version != _displayVersion) return;
+        if (up == null || version != _displayVersion) { if (version == _displayVersion) { _waitingForUpscale = false; UpdateUpscaleIndicator(); } return; }
         _imageView.CrossfadeTo(up, AppDelegate.MacSettings.UpscaleFadeMs / 1000.0);
         _showingUpscale = true;
+        _waitingForUpscale = false;
         _upscaleState = $"faded in after {Environment.TickCount64 - startTicks} ms";
         UpdateInfo();
     }
@@ -927,14 +934,15 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     /// <summary>Updates the lower-left badge: hidden unless AI upscaling is on, its model is installed and the user hasn't hidden it (Y).
     /// The pie is how much of the look-ahead is done: full when nothing is waiting for the upscaler, empty when as many pictures are
-    /// waiting (the one being made included) as the look-ahead holds (the slide on screen plus <see cref="MacSettings.UpscaleAhead"/>).</summary>
+    /// waiting (the one being made included) as the look-ahead holds (the slide on screen plus <see cref="MacSettings.UpscaleAhead"/>). The pie's
+    /// outer ring is dark red while the slide on screen is still waiting for its own upscale.</summary>
     private void UpdateUpscaleIndicator()
     {
         var mac = AppDelegate.MacSettings;
         bool visible = !_closed && mac.UpscaleIndicator && UpscaleActive && _state.CurrentFile != null;
         _upscaleIndicator.Hidden = !visible;
         if (!visible) return;
-        _upscaleIndicator.Set(_showingUpscale, 1 - UpscaleService.Shared.Pending / (double)(mac.UpscaleAhead + 1));
+        _upscaleIndicator.Set(_showingUpscale, 1 - UpscaleService.Shared.Pending / (double)(mac.UpscaleAhead + 1), _waitingForUpscale);
     }
 
     /// <summary>Info overlay lines about AI upscaling (shown with the file info, I).</summary>

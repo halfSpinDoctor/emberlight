@@ -11,7 +11,7 @@ internal sealed class UpscaleIndicator : NSView
     public const double Margin = 16;
     private const double BadgeWidth = 62, BadgeHeight = 30, PieRadius = 8.5;
 
-    private bool _upscaled;
+    private bool _upscaled, _waiting;
     private double _fill;
 
     public UpscaleIndicator() : base(new CGRect(Margin, Margin, BadgeWidth, BadgeHeight))
@@ -24,10 +24,12 @@ internal sealed class UpscaleIndicator : NSView
     }
 
     /// <summary>Redraws when something changed. <paramref name="fill"/> is how much of the pie is filled, 0 to 1 (1 = the queue is empty).</summary>
-    public void Set(bool upscaled, double fill)
+    /// <param name="waiting">The slide on screen is still waiting for its upscale: the ring is dark red.</param>
+    public void Set(bool upscaled, double fill, bool waiting = false)
     {
         fill = Math.Clamp(fill, 0, 1);
-        if (upscaled == _upscaled && Math.Abs(fill - _fill) < 1e-6) return;
+        if (upscaled == _upscaled && waiting == _waiting && Math.Abs(fill - _fill) < 1e-6) return;
+        _waiting = waiting;
         _upscaled = upscaled;
         _fill = fill;
         NeedsDisplay = true;
@@ -41,9 +43,9 @@ internal sealed class UpscaleIndicator : NSView
         static NSColor White(double alpha) => NSColor.FromRgba((byte)255, (byte)255, (byte)255, (byte)Math.Round(alpha * 255));
         nfloat cx = centre.X, cy = centre.Y, r = (nfloat)PieRadius, r2 = (nfloat)(PieRadius - 2);
 
-        // the pie: a faint ring, with the filled share from 12 o'clock round clockwise
-        ctx.SetStrokeColor(White(0.45).CGColor);
-        ctx.SetLineWidth(1.5f);
+        // the pie: a faint ring (dark red and a little thicker while the slide on screen waits for its upscale), with the filled share from 12 o'clock round clockwise
+        ctx.SetStrokeColor((_waiting ? NSColor.FromRgba((byte)205, (byte)35, (byte)35, (byte)255) : White(0.45)).CGColor);
+        ctx.SetLineWidth(_waiting ? 2.25f : 1.5f);
         ctx.AddArc(cx, cy, r, 0, (nfloat)(2 * Math.PI), false);
         ctx.StrokePath();
         if (_fill > 0)
