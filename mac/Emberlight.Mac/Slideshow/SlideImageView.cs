@@ -70,9 +70,7 @@ internal sealed class SlideImageView : NSView
 
     public void SetImage(CGImage bitmap, ImageInfo info, ImageOrientation orientation)
     {
-        // A cross-fade to an upscale (CrossfadeTo) may still be running from the previous slide. A transition animates whatever the
-        // layer's contents are while it runs, so left alone it would fade the old slide's picture into this new one.
-        _imageLayer.RemoveAnimation(UpscaleFadeKey);
+        CancelFade();   // a cross-fade to the previous slide's upscale may still be running
         Orientation = orientation;
         _rawWidth = info.PixelWidth;
         _rawHeight = info.PixelHeight;
@@ -95,25 +93,65 @@ internal sealed class SlideImageView : NSView
         CATransaction.Commit();
     }
 
-    private const string UpscaleFadeKey = "upscaleFade";
+    private CALayer? _fadeLayer;
 
     /// <summary>Swaps in the AI-upscaled version of the same picture with a cross-fade (none if <paramref name="seconds"/> is 0).
-    /// Bounds, zoom and pan are untouched, like <see cref="SwapBitmap"/>.</summary>
+    /// Bounds, zoom and pan are untouched, like <see cref="SwapBitmap"/>. The fade is a second layer on top of the picture whose
+    /// opacity goes from 0 to 1 and which is then replaced by the picture itself: unlike a CATransition on the picture's own layer
+    /// (which cross-fades whatever its contents become while it runs, so a slide change at the wrong moment faded the old slide into
+    /// the new one) it belongs to this picture alone, and <see cref="CancelFade"/> removes it at once.</summary>
     public void CrossfadeTo(CGImage bitmap, double seconds)
     {
-        if (seconds > 0)
+        CancelFade();
+        if (seconds <= 0 || _rawWidth == 0) { SwapBitmap(bitmap); return; }
+        var overlay = new CALayer
         {
-            var fade = CATransition.CreateAnimation();
-            fade.Type = CATransition.TransitionFade;
-            fade.Duration = seconds;
-            _imageLayer.AddAnimation(fade, UpscaleFadeKey);
-        }
-        SwapBitmap(bitmap);
+            Frame = new CGRect(0, 0, _rawWidth, _rawHeight),   // the picture layer's own bounds: it follows its zoom, pan and rotation
+            Contents = bitmap,
+            ContentsGravity = "resize",
+            MagnificationFilter = _imageLayer.MagnificationFilter,
+            Opacity = 0,
+        };
+        _fadeLayer = overlay;
+        CATransaction.Begin();
+        CATransaction.DisableActions = true;
+        _imageLayer.AddSublayer(overlay);
+        CATransaction.Commit();
+
+        CATransaction.Begin();
+        CATransaction.AnimationDuration = seconds;
+        CATransaction.CompletionBlock = () =>
+        {
+            if (!ReferenceEquals(_fadeLayer, overlay)) return;   // cancelled: another slide is showing
+            SwapBitmap(bitmap);
+            CancelFade();
+        };
+        var anim = CABasicAnimation.FromKeyPath("opacity");
+        anim.From = NSNumber.FromFloat(0);
+        anim.To = NSNumber.FromFloat(1);
+        anim.Duration = seconds;
+        anim.TimingFunction = CAMediaTimingFunction.FromName(CAMediaTimingFunction.EaseInEaseOut);
+        overlay.AddAnimation(anim, "fade");
+        overlay.Opacity = 1;
+        CATransaction.Commit();
+    }
+
+    /// <summary>Removes a running upscale cross-fade (and its overlay) at once.</summary>
+    private void CancelFade()
+    {
+        var overlay = _fadeLayer;
+        _fadeLayer = null;
+        if (overlay == null) return;
+        CATransaction.Begin();
+        CATransaction.DisableActions = true;
+        overlay.RemoveAllAnimations();
+        overlay.RemoveFromSuperLayer();
+        CATransaction.Commit();
     }
 
     public void Clear()
     {
-        _imageLayer.RemoveAnimation(UpscaleFadeKey);
+        CancelFade();
         CATransaction.Begin();
         CATransaction.DisableActions = true;
         _imageLayer.Contents = null!;
