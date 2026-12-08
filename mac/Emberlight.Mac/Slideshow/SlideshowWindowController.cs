@@ -60,7 +60,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     private const string UpscaleHelp =
         "Upscale: U = AI upscaling of small pictures on or off (same as the Slideshow menu item)\n" +
-        "         Y = show or hide the badge in the lower-left corner (\"AI\" lit = this slide is upscaled; the pie = how full the upscale queue is)";
+        "         Y = show or hide the badge in the lower-left corner (\"AI\" lit = this slide is upscaled; the pie fills as the upscale queue empties)";
 
     private const string MouseHelp =
         "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
@@ -926,15 +926,15 @@ internal sealed class SlideshowWindowController : NSWindowController
     }
 
     /// <summary>Updates the lower-left badge: hidden unless AI upscaling is on, its model is installed and the user hasn't hidden it (Y).
-    /// The pie is how many pictures are waiting for the upscaler (the one being made included) out of as many as the look-ahead holds
-    /// (the slide on screen plus <see cref="MacSettings.UpscaleAhead"/>).</summary>
+    /// The pie is how much of the look-ahead is done: full when nothing is waiting for the upscaler, empty when as many pictures are
+    /// waiting (the one being made included) as the look-ahead holds (the slide on screen plus <see cref="MacSettings.UpscaleAhead"/>).</summary>
     private void UpdateUpscaleIndicator()
     {
         var mac = AppDelegate.MacSettings;
         bool visible = !_closed && mac.UpscaleIndicator && UpscaleActive && _state.CurrentFile != null;
         _upscaleIndicator.Hidden = !visible;
         if (!visible) return;
-        _upscaleIndicator.Set(_showingUpscale, UpscaleService.Shared.Pending / (double)(mac.UpscaleAhead + 1));
+        _upscaleIndicator.Set(_showingUpscale, 1 - UpscaleService.Shared.Pending / (double)(mac.UpscaleAhead + 1));
     }
 
     /// <summary>Info overlay lines about AI upscaling (shown with the file info, I).</summary>
