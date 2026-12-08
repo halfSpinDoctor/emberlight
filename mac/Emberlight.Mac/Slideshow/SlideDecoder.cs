@@ -24,7 +24,7 @@ internal static class SlideDecoder
             ? source.CreateThumbnail(0, new CGImageThumbnailOptions
             {
                 MaxPixelSize = maxDecodeDimension,
-                CreateThumbnailFromImageIfAbsent = true,
+                CreateThumbnailFromImageAlways = true,
                 CreateThumbnailWithTransform = false,
             })
             : source.CreateImage(0, new CGImageOptions());

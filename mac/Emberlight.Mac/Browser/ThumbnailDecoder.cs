@@ -28,7 +28,7 @@ internal static class ThumbnailDecoder
         var options = new CGImageThumbnailOptions
         {
             CreateThumbnailWithTransform = true,
-            CreateThumbnailFromImageIfAbsent = true,
+            CreateThumbnailFromImageAlways = true,
             MaxPixelSize = maxDimension,
         };
         var cgImage = source.CreateThumbnail(0, options);
