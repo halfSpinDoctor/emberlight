@@ -196,6 +196,24 @@ internal sealed class SlideshowWindowController : NSWindowController
         _state.CurrentChanged += () => _ = DisplayCurrentAsync();
     }
 
+    /// <summary>The slideshow is already running and the user asked for another one from the browser (Slideshow
+    /// button, Return, double-click, "Open with"): carry on in this one, showing the new pictures, and bring its
+    /// window (and its Space) to the front instead of opening a second slideshow.</summary>
+    public void Retarget(IReadOnlyList<string> files, int startIndex)
+    {
+        if (_closed) return;
+        if (files.Count > 0) _state.Load(files, startIndex, _state.RandomMode);   // raises CurrentChanged -> shows the slide
+        BringToFront();
+    }
+
+    /// <summary>Switches to the slideshow's window, including its full-screen Space.</summary>
+    public void BringToFront()
+    {
+        if (_closed) return;
+        if (_window.IsMiniaturized) _window.Deminiaturize(null);
+        _window.MakeKeyAndOrderFront(null);
+    }
+
     public void Show()
     {
         UpscaleService.WarmUpIfEnabled();

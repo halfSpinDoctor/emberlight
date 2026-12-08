@@ -625,7 +625,13 @@ internal sealed class MainWindowController : NSWindowController
     /// (<see cref="OnSlideshowFolderJumped"/>), and selects the last image shown once it closes.</summary>
     private void StartSlideshowFrom(StartupTarget target)
     {
-        if (target.Files.Count == 0 || _slideshow != null) return;
+        if (target.Files.Count == 0) return;
+        if (_slideshow != null)
+        {
+            // Already running (perhaps in its own full-screen Space): show the new image/folder there and switch to it.
+            _slideshow.Retarget(target.Files, target.StartIndex);
+            return;
+        }
 
         var show = new SlideshowWindowController(_settings, target.Files, target.StartIndex, _settings.SlideshowRandom,
             _scanner, _listing.Order, _settings.IncludeSubfolders, target.Folder, _preloadCache);
