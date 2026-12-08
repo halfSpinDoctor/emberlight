@@ -66,8 +66,9 @@ internal sealed class ImageUpscaler
                              (Directory.Exists(package) && Directory.GetLastWriteTimeUtc(package) > Directory.GetLastWriteTimeUtc(compiled));
                 if (stale)
                 {
-                    var tmp = MLModel.CompileModel(NSUrl.FromFilename(package), out NSError? cerr);
-                    if (tmp == null) { LoadError = "compile failed: " + cerr?.LocalizedDescription; return null; }
+                    // The synchronous CompileModel is obsolete (macOS 13); this runs on a worker thread, so waiting for the async one is fine.
+                    // A failure throws, and is reported as LoadError below.
+                    var tmp = MLModel.CompileModelAsync(NSUrl.FromFilename(package)).GetAwaiter().GetResult();
                     if (Directory.Exists(compiled)) Directory.Delete(compiled, true);
                     Directory.Move(tmp.Path!, compiled);
                 }
@@ -157,7 +158,7 @@ internal sealed class ImageUpscaler
         return image;
     }
 
-    private static readonly CGColorSpace Srgb = CGColorSpace.CreateSrgb();
+    private static readonly CGColorSpace Srgb = CGColorSpace.CreateSrgb()!;
 
     private static unsafe byte[]? ReadRgba(CGImage image)
     {
