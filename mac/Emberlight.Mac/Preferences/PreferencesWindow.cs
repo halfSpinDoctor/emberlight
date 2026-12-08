@@ -17,6 +17,17 @@ internal static class PreferencesWindow
 {
     private const double Width = 480, Margin = 16, RowHeight = 24, IndentWidth = 20;
 
+    /// <summary>Draws the Upscaling tab to a PNG without opening the window (<c>Emberlight --prefs-test FILE</c>), to look at its layout.</summary>
+    public static void RenderUpscalingTab(string output)
+    {
+        var (view, height) = BuildUpscalingTab(out _);
+        view.Frame = new CGRect(0, 0, Width, height);
+        view.Appearance = NSAppearance.GetAppearance(NSAppearance.NameAqua);   // the render has no window: without this the labels come out white on white
+        var rep = view.BitmapImageRepForCachingDisplayInRect(view.Bounds)!;
+        view.CacheDisplay(view.Bounds, rep);
+        File.WriteAllBytes(output, rep.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png, new NSDictionary())!.ToArray());
+    }
+
     public static PreferencesResult Show(NSWindow owner, AppSettings settings, ImageFileTypes types)
     {
         var generalTab = BuildGeneralTab(settings, out Func<AppSettings, (string? error, Action apply)> commitGeneral);
@@ -447,15 +458,15 @@ internal static class PreferencesWindow
         layout.Gap(8);
 
         layout.GroupHeader("Model");
-        var modelPopup = layout.LabeledPopUp("Upscaling model:", new[]
+        var modelPopup = layout.PopUp(new[]
         {
             "Real-ESRGAN x2plus (sharper, slower)",
             "PiperSR-2x (about 4 times faster, softer)",
-        });
+        }, 320);
         modelPopup.SelectItem((nint)(int)mac.UpscaleModel);
         modelPopup.ToolTip = "Real-ESRGAN gives crisper, higher-contrast edges but smooths fine texture; PiperSR looks like a clean, slightly sharper normal scaling. " +
                              "Pictures already upscaled are kept per model, so switching starts afresh.";
-        var matchColour = layout.Checkbox("Keep the original's colours (Real-ESRGAN only)", indent: true);
+        var matchColour = layout.Checkbox("Colour correct Real-ESRGAN output");
         matchColour.State = mac.UpscaleMatchColour ? NSCellStateValue.On : NSCellStateValue.Off;
         matchColour.ToolTip = "Real-ESRGAN makes colours slightly less saturated and shifts them away from yellow, by different amounts in different pictures. " +
                               "This puts the original's broad colours back after upscaling (detail is untouched) and adds a few percent to the time.";
@@ -463,7 +474,8 @@ internal static class PreferencesWindow
         layout.Note(esrganInstalled && piperInstalled ? "Both models are installed."
             : "Installed: " + (esrganInstalled ? "Real-ESRGAN" : "") + (esrganInstalled && piperInstalled ? ", " : "") + (piperInstalled ? "PiperSR" : "") +
               (!esrganInstalled && !piperInstalled ? "none, so nothing is upscaled" : "") +
-              ". A model that is not installed upscales nothing: put the RealESRGANx2-W8A8-*.mlpackage or PiperSR-2x-256x256.mlpackage files in ~/Library/Application Support/Emberlight/Models/.", 44);
+              ". A model that is not installed upscales nothing: put the RealESRGANx2-W8A8-*.mlpackage or PiperSR-2x-256x256.mlpackage files in ~/Library/Application Support/Emberlight/Models/.",
+            esrganInstalled && piperInstalled ? 18 : 44);
         layout.Note("Real-ESRGAN x2plus by Xintao Wang et al. (BSD-3-Clause), converted to Core ML and quantized to 8 bits for this app.", 30);
         layout.LinkRow("github.com/xinntao/Real-ESRGAN", ModelPageUrl);
         layout.Note("PiperSR-2x by ModelPiper (Apache-2.0), used as published.", 18);
@@ -648,6 +660,16 @@ internal static class PreferencesWindow
             var popup = new NSPopUpButton(new CGRect(x + labelWidth + gap, _y, _width - x - labelWidth - gap - Margin, 22), false);
             popup.AddItems(items.ToArray());
             _view.AddSubview(caption);
+            _view.AddSubview(popup);
+            _y += RowHeight + 2;
+            return popup;
+        }
+
+        /// <summary>A drop-down on its own, left-aligned with the other controls.</summary>
+        public NSPopUpButton PopUp(IReadOnlyList<string> items, double width)
+        {
+            var popup = new NSPopUpButton(new CGRect(Margin, _y, width, 22), false);
+            popup.AddItems(items.ToArray());
             _view.AddSubview(popup);
             _y += RowHeight + 2;
             return popup;

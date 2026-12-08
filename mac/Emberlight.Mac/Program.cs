@@ -9,6 +9,7 @@ internal static class Program
         // Developer check of the AI upscaler without the UI: Emberlight --upscale-test in.jpg out.png [runs]
         if (args.Length >= 3 && args[0] == "--upscale-test") { UpscaleTest(args); return; }
         if (args.Length >= 2 && args[0] == "--indicator-test") { IndicatorTest(args[1]); return; }
+        if (args.Length >= 2 && args[0] == "--prefs-test") { NSApplication.Init(); PreferencesWindow.RenderUpscalingTab(args[1]); Console.WriteLine("wrote " + args[1]); return; }
         NSApplication.Init();
         NSApplication.SharedApplication.Delegate = new AppDelegate();
         NSApplication.Main(args);
