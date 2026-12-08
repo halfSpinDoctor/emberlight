@@ -395,10 +395,6 @@ internal static class PreferencesWindow
         return layout.Finish();
     }
 
-    private static bool TryBeatNumber(string? text, double min, double max, out double value)
-        => double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out value)
-           && value >= min && value <= max;
-
     private static void SyncWellFromText(NSColorWell well, string text)
     {
         if (ColorConversion.ToNSColor(text) is { } color) well.Color = color;
@@ -481,17 +477,17 @@ internal static class PreferencesWindow
 
         commit = () =>
         {
-            if (!TryBeatNumber(gainBox.StringValue, 1, 4, out double gain))
+            if (!PreferencesInput.TryParseInRange(gainBox.StringValue, culture, 1, 4, out double gain))
                 return ("The minimum enlargement must be a number from 1 to 4.", () => { });
-            if (!TryBeatNumber(megapixelBox.StringValue, 0.25, 50, out double megapixels))
+            if (!PreferencesInput.TryParseInRange(megapixelBox.StringValue, culture, 0.25, 50, out double megapixels))
                 return ("The megapixel limit must be a number from 0.25 to 50.", () => { });
-            if (!TryBeatNumber(fadeBox.StringValue, 0, 3000, out double fadeMs))
+            if (!PreferencesInput.TryParseInRange(fadeBox.StringValue, culture, 0, 3000, out double fadeMs))
                 return ("The fade time must be from 0 to 3000 ms.", () => { });
-            if (!TryBeatNumber(waitBox.StringValue, 0, 30000, out double waitMs))
+            if (!PreferencesInput.TryParseInRange(waitBox.StringValue, culture, 0, 30000, out double waitMs))
                 return ("The longest wait must be from 0 to 30000 ms.", () => { });
-            if (!TryBeatNumber(aheadBox.StringValue, 0, 30, out double ahead))
+            if (!PreferencesInput.TryParseInRange(aheadBox.StringValue, culture, 0, 30, out double ahead))
                 return ("The number of slides to upscale ahead must be from 0 to 30.", () => { });
-            if (!TryBeatNumber(cacheBox.StringValue, 50, 20000, out double cacheMb))
+            if (!PreferencesInput.TryParseInRange(cacheBox.StringValue, culture, 50, 20000, out double cacheMb))
                 return ("The cache size must be from 50 to 20000 MB.", () => { });
 
             return (null, () =>
