@@ -978,3 +978,64 @@ Putting an animated GIF together from the decoder's frames.
 - **frames that would need more than the memory limit are refused**: Exactly at the limit is fine; a refused frame
   isn't counted; the default limit is 256 MB.
 - **disposal codes 0-3 map to their meaning; anything else is unspecified**.
+
+### AudioConvert
+Sample-format helpers behind system-audio capture for beat detection.
+
+- **stereo frames are averaged to mono**: Interleaved left/right pairs become one averaged sample each.
+- **one channel passes through; a partial trailing frame is dropped**: Mono input is copied; an incomplete last frame is ignored.
+- **empty input gives empty output**: No samples in, none out.
+
+### StreamResampler
+Converts a stream of mono blocks between sample rates by linear interpolation, carrying position across blocks.
+
+- **same rate returns the input**: At equal rates the samples come out unchanged.
+- **a ramp stays a ramp at another rate, across block boundaries**: Halving the rate of a ramp gives every second value, even when the input arrives in odd-sized blocks.
+- **block size does not change the result**: Splitting the same input into blocks of 1, 7, 480 or 1001 samples gives the same output (within one sample of length).
+
+## Beat detection (`Core/Audio`, ported from the Mac version)
+Synthetic audio (kicks, snares, hats, noise) goes in; tempo, lock state and "advance the slide now" events come out.
+Tuning against real music was done on the Mac with `mac/tools/beatlab`; these tests cover the pieces, not the tuning.
+
+### Fft
+- **a sine on bin 8 peaks at bin 8**: The spectrum of a pure tone has its peak at the expected frequency bin.
+- **non power of two is rejected**: Sizes that aren't a power of two throw.
+
+### Visualiser maths
+Axis maths for the (future) beat debug window, kept apart from drawing.
+- **frequency axis is logarithmic from 20 Hz to 20 kHz**, **tempo, dB and time axes**: Values map to 0-1 positions and clamp at the ends.
+- **NiceMax picks a steady 1-2-5 ceiling**: Graph maximums round to 1, 2 or 5 times a power of ten.
+- **the tempo graph's axis grows at once and shrinks only when the scores fall well below it**: No flicker from small changes.
+- **grid beats are listed with the ones that advance a slide flagged**: With halving, every second beat is marked.
+
+### Beat detection: diagnostics
+- **the spectrum of a kick has its energy at low frequencies**: The band levels shown reflect the sound.
+- **a locked track reports its tempo curve, grid, thresholds and a scrolling envelope**: The snapshot is complete and consistent.
+- **a halved tempo reports a grid that advances on every second beat**, **silence is reported as silent with no grid**.
+
+### Beat detection: lock hysteresis
+- **locks at the lock value, holds down to the release value, releases below it**: Two thresholds stop flapping.
+- **a lock value above any real confidence never locks**, **the default options lock onto a clear beat**.
+
+### Beat detection: tempo
+- **100 BPM kicks: tempo found, not halved, advances on the beats**; **140 BPM is halved to 70 and advances every other beat**;
+  **raising the halving threshold stops the halving**; **70 BPM is not mistaken for 140**.
+- **no kick: snares and hi-hats alone give 120 BPM**; **a syncopated pattern at 100 BPM is not read as 133**; **kicks that never land
+  one beat apart still give 100 BPM, not 133**: The tempo comes from the repeating pattern, not the loudest hits.
+- **tempo is accurate to well under half a BPM (peak refinement)**; **timing jitter of a few milliseconds doesn't spoil the confidence (smoothing)**.
+- **a quiet pulse in one band under loud irregular bursts in another is found (bands judged separately)**; **a bass pulse under loud
+  non-repeating bursts is found with real confidence**; **a kick track under steady noise is still found**.
+- **a long window keeps the tempo through a short drop-out**: A few silent seconds don't lose the tempo.
+
+### Beat detection: phase, lead and silence
+- **advances are released early by the lead**; **with no lead, advances are released just after the beat**: The timing offset works both ways.
+- **the result does not depend on the audio block size**: Feeding the same audio in different block sizes gives the same advances.
+- **silence never locks or advances**; **faint noise never advances**; **the lock is lost when the music stops**.
+
+### BeatEngine and beat settings
+- **audio from the source reaches the tracker: kicks give a tempo, a lock and advances**: A fake audio source feeds 20 s of 100 BPM kicks; the engine finds 100 BPM, locks, raises advance events, and disposes the source with itself.
+- **a source that cannot start gives a message, not an exception, and is disposed**: A source whose Start throws gives no engine, its message, and is disposed.
+- **beat settings out of range fall back to the defaults; release never exceeds lock**: Sanitize repairs bad beat values and keeps good ones.
+- **tracker options come from the settings, with the lead in seconds**: The saved lead of 120 ms becomes 0.12 s.
+- **the info lines say listening, then the tempo and whether it is locked**: The overlay's beat lines for no tempo yet, and for a halved, locked tempo with candidates.
+- **preference numbers must be in range, in the user's number format**: Beat preference fields accept values inside the limits (ends included), reject text, NaN and out-of-range numbers, and read a comma decimal in German format.

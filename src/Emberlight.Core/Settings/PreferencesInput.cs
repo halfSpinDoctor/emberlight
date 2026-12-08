@@ -18,6 +18,16 @@ public static class PreferencesInput
     /// <summary>How the seconds field shows a saved value (up to two decimals, in the user's number format).</summary>
     public static string FormatSeconds(double seconds, IFormatProvider culture) => seconds.ToString("0.##", culture);
 
+    /// <summary>A number in the user's format within <paramref name="min"/>..<paramref name="max"/> (both allowed).</summary>
+    public static bool TryParseInRange(string? text, IFormatProvider culture, double min, double max, out double value)
+        => double.TryParse(text, NumberStyles.Float, culture, out value) && double.IsFinite(value) && value >= min && value <= max;
+
+    /// <summary>The message for a beat-sync field that is out of range.</summary>
+    public static string RangeError(string field, double min, double max, IFormatProvider culture)
+        => $"{field} must be a number from {min.ToString("0.##", culture)} to {max.ToString("0.##", culture)}.";
+
+    public const string BeatConfidenceError = "The release confidence can't be higher than the lock confidence.";
+
     /// <summary>Both colour fields hold colours <see cref="ColorText"/> can read.</summary>
     public static bool ColorsValid(params string?[] colors) => colors.All(ColorText.IsValid);
 }

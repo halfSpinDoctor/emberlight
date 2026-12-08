@@ -159,6 +159,77 @@
                 </StackPanel>
             </TabItem>
 
+            <TabItem Header="Beat">
+                <StackPanel Margin="8">
+                    <GroupBox Header="Tempo">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Halve tempos above:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="A tempo above this changes slides on every second beat (a slide per beat at 140 BPM is frantic)"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="BeatHalve" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="BPM" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="1" Text="Average the tempo over:" VerticalAlignment="Center" Margin="0,0,10,0"
+                                       ToolTip="How much recent music the tempo estimate looks at (5 to 30). Longer is steadier, shorter follows tempo changes sooner"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="BeatWindow" TextAlignment="Right" Margin="0,0,0,0"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="seconds" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </Grid>
+                    </GroupBox>
+                    <GroupBox Header="Timing" Margin="0,8,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Change slides earlier by:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Slides change this long before the beat (-500 to 500). Makes up for the time the next slide takes to appear, or for speakers that delay the sound"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="BeatLead" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="ms (negative = later)" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="1" Text="Without a beat, advance every:" VerticalAlignment="Center" Margin="0,0,10,0"
+                                       ToolTip="While no beat is being tracked (silence, speech, not enough music heard yet), slides change at this interval (0.1 to 30)"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="BeatFallback" TextAlignment="Right" Margin="0,0,0,0"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="seconds" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </Grid>
+                    </GroupBox>
+                    <GroupBox Header="Locking onto the music" Margin="0,8,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Lock when confidence reaches:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Confidence at which the tracker starts following the music"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="BeatLock" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="(0 to 1)" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="1" Text="Release when it drops below:" VerticalAlignment="Center" Margin="0,0,10,0"
+                                       ToolTip="Confidence below which the tracker stops following the music (at most the lock value)"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="BeatRelease" TextAlignment="Right" Margin="0,0,0,0"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="(0 to 1)" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </Grid>
+                    </GroupBox>
+                    <GroupBox Header="Debugging" Margin="0,8,0,0">
+                        <CheckBox x:Name="BeatDebug" Content="Show beat details in the info overlay (I)"/>
+                    </GroupBox>
+                </StackPanel>
+            </TabItem>
+
             <TabItem Header="File types">
                 <DockPanel Margin="8">
                     <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"

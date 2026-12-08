@@ -48,6 +48,23 @@ public sealed class AppSettings
     public bool SlideshowPlayGifs { get; set; } = true;          // animate GIFs in the slideshow (else first frame)
     public bool SlideshowGifsFinish { get; set; } = true;        // auto-advance waits for one full play of a GIF
     public bool SuppressLoopIndicator { get; set; }
+
+    /// <summary>Beat-synced slideshow (B key): a detected tempo above this is halved, so slides change on every
+    /// second beat instead of every one (a slide per beat at 140 BPM is frantic).</summary>
+    public double BeatHalveAboveBpm { get; set; } = 120;
+    /// <summary>Beat-synced slideshow: how many seconds of music the tempo estimate averages over.</summary>
+    public double BeatWindowSeconds { get; set; } = 15;
+    /// <summary>Beat-synced slideshow: while no beat is being tracked (silence, speech, not enough music heard yet)
+    /// slides change at this interval, in seconds.</summary>
+    public double BeatFallbackSeconds { get; set; } = 0.5;
+    /// <summary>Beat-synced slideshow: the tracker locks onto the music when its confidence (0-1) reaches this...</summary>
+    public double BeatLockConfidence { get; set; } = 0.10;
+    /// <summary>...and lets go when it drops below this (never above the lock value).</summary>
+    public double BeatReleaseConfidence { get; set; } = 0.05;
+    /// <summary>Beat-synced slideshow: change slides this many milliseconds before the beat (negative: after it).</summary>
+    public double BeatLeadMs { get; set; } = 100;
+    /// <summary>Beat-synced slideshow: show the beat lines (BPM, lock, confidence, level) in the info overlay (I).</summary>
+    public bool BeatShowDebug { get; set; } = true;
     public string SlideshowBackgroundColor { get; set; } = "#000000";
     public string TransparentImageBackgroundColor { get; set; } = "#FFFFFF";   // white behind transparent areas
 
@@ -113,6 +130,13 @@ public sealed class AppSettings
         PinnedFolderNames = pins.Names.ToDictionary();
         PicturesFolderPath ??= "";
         LastFolderPath ??= "";
+        if (!(BeatHalveAboveBpm is >= 60 and <= 300)) BeatHalveAboveBpm = 120;
+        if (!(BeatWindowSeconds is >= 5 and <= 30)) BeatWindowSeconds = 15;
+        if (!(BeatFallbackSeconds is >= 0.1 and <= 30)) BeatFallbackSeconds = 0.5;
+        if (!(BeatLeadMs is >= -500 and <= 500)) BeatLeadMs = 100;
+        if (!(BeatLockConfidence is > 0 and <= 1)) BeatLockConfidence = 0.10;
+        if (!(BeatReleaseConfidence > 0 && BeatReleaseConfidence <= BeatLockConfidence))
+            BeatReleaseConfidence = Math.Min(0.05, BeatLockConfidence);
         SlideshowBackgroundColor ??= "#000000";
         TransparentImageBackgroundColor ??= "#FFFFFF";
     }

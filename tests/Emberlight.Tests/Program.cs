@@ -13,4 +13,6 @@ InteractionTests.RunAll();
 ColorTests.RunAll();
 CommandTests.RunAll();
 FlowTests.RunAll();
+AudioTests.RunAll();
+BeatTests.RunAll();
 return T.Summary();
