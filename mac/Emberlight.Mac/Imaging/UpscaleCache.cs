@@ -34,13 +34,13 @@ internal sealed class UpscaleCache
     public long TotalBytes { get { lock (_lock) return _lru.TotalBytes; } }
     public int Count { get { lock (_lock) return _lru.Count; } }
 
-    private static string? KeyFor(string path, UpscaleModel model)
+    private static string? KeyFor(string path, string variant)
     {
         try
         {
             var fi = new FileInfo(path);
             if (!fi.Exists) return null;
-            string id = $"{fi.FullName}|{fi.LastWriteTimeUtc.Ticks}|{fi.Length}|x2|{model}";
+            string id = $"{fi.FullName}|{fi.LastWriteTimeUtc.Ticks}|{fi.Length}|x2|{variant}";
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..32];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
@@ -48,10 +48,10 @@ internal sealed class UpscaleCache
 
     private string FileOf(string key) => Path.Combine(_dir, key + ".png");
 
-    /// <summary>The cached file for <paramref name="path"/>'s upscale by <paramref name="model"/>, or null (each model has its own entries).</summary>
-    public string? TryGetFile(string path, UpscaleModel model)
+    /// <summary>The cached file for <paramref name="path"/>'s upscale made as <paramref name="variant"/> (the model and colour setting, see <see cref="UpscaleService"/>), or null (each variant has its own entries).</summary>
+    public string? TryGetFile(string path, string variant)
     {
-        string? key = KeyFor(path, model);
+        string? key = KeyFor(path, variant);
         if (key == null) return null;
         lock (_lock)
         {
@@ -64,9 +64,9 @@ internal sealed class UpscaleCache
     }
 
     /// <summary>Writes the upscaled picture and makes room if the cache is over its limit. Returns the file, or null on failure.</summary>
-    public string? Store(string path, CGImage image, UpscaleModel model)
+    public string? Store(string path, CGImage image, string variant)
     {
-        string? key = KeyFor(path, model);
+        string? key = KeyFor(path, variant);
         if (key == null) return null;
         string file = FileOf(key), tmp = file + ".tmp";
         try

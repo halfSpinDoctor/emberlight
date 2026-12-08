@@ -26,11 +26,11 @@ internal static class Program
         for (int i = 0; i < runs; i++)
         {
             var sw = Stopwatch.StartNew();
-            last = up.Upscale(loaded.Bitmap, model, out int tiles);
+            last = up.Upscale(loaded.Bitmap, model, !args.Contains("nocolour"), out int tiles);
             double total = sw.Elapsed.TotalMilliseconds;
             Console.WriteLine($"run {i}: {total:F0} ms, {tiles} tiles, result {(last == null ? "null (" + up.LoadError + ")" : last.Width + "x" + last.Height)}; model load {up.LastLoadMs:F0} ms");
             var b = up.LastBreakdown;
-            Console.WriteLine($"       read {b.Read:F0}, fill {b.Fill:F0}, model {b.Predict:F0}, copy {b.Copy:F0}, make image {b.Make:F0}");
+            Console.WriteLine($"       read {b.Read:F0}, fill {b.Fill:F0}, model {b.Predict:F0}, copy {b.Copy:F0}, colour {b.Colour:F0}, make image {b.Make:F0}");
             if (last != null && i == runs - 1)
             {
                 var tmp = Path.Combine(Path.GetTempPath(), "upscale-test-cache");

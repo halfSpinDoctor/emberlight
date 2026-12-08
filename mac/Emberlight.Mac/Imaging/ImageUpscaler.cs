@@ -47,8 +47,8 @@ internal sealed class ImageUpscaler
     /// <summary>Milliseconds the last model load (including compiling it the first time) took.</summary>
     public double LastLoadMs { get; private set; }
     /// <summary>Where the last <see cref="Upscale"/> spent its time (ms): reading the pixels, filling the model's inputs,
-    /// the model itself, copying its outputs, and making the result picture.</summary>
-    public (double Read, double Fill, double Predict, double Copy, double Make) LastBreakdown { get; private set; }
+    /// the model itself, copying its outputs, matching the colour, and making the result picture.</summary>
+    public (double Read, double Fill, double Predict, double Copy, double Colour, double Make) LastBreakdown { get; private set; }
     /// <summary>Window shape (pixels) the last <see cref="Upscale"/> used.</summary>
     public (int Width, int Height) LastTileShape { get; private set; }
 
@@ -98,18 +98,18 @@ internal sealed class ImageUpscaler
         {
             var rgba = new byte[tw * th * 4];
             using var blank = MakeImage(rgba, tw, th);
-            using var result = Upscale(blank, model, out int unused);
+            using var result = Upscale(blank, model, false, out int unused);
         }
     }
 
     /// <summary>Upscales <paramref name="source"/> by <see cref="Factor"/>; null if the model can't be used (see <see cref="LoadError"/>).
     /// One at a time (a second caller waits).</summary>
-    public unsafe CGImage? Upscale(CGImage source, UpscaleModel kind, out int tileCount, CancellationToken cancel = default)
+    public unsafe CGImage? Upscale(CGImage source, UpscaleModel kind, bool matchColour, out int tileCount, CancellationToken cancel = default)
     {
-        lock (_runLock) return UpscaleLocked(source, kind, out tileCount, cancel);
+        lock (_runLock) return UpscaleLocked(source, kind, matchColour, out tileCount, cancel);
     }
 
-    private unsafe CGImage? UpscaleLocked(CGImage source, UpscaleModel kind, out int tileCount, CancellationToken cancel)
+    private unsafe CGImage? UpscaleLocked(CGImage source, UpscaleModel kind, bool matchColour, out int tileCount, CancellationToken cancel)
     {
         tileCount = 0;
         var shapes = AvailableShapes(kind);
@@ -117,7 +117,7 @@ internal sealed class ImageUpscaler
         if (shapes.Length == 0) return null;
         int w = (int)source.Width, h = (int)source.Height;
         var sw = Stopwatch.StartNew();
-        double fill = 0, predict = 0, copy = 0;
+        double fill = 0, predict = 0, copy = 0, colour = 0;
         byte[]? src = ReadRgba(source);
         double read = sw.Elapsed.TotalMilliseconds;
         if (src == null) return null;
@@ -153,8 +153,10 @@ internal sealed class ImageUpscaler
             copy += sw.Elapsed.TotalMilliseconds;
         }
         sw.Restart();
+        if (kind == UpscaleModel.RealEsrgan && matchColour) ColourMatch.Apply(dst, src, w, h);
+        colour = sw.Elapsed.TotalMilliseconds; sw.Restart();
         var image = MakeImage(dst, ow, oh);
-        LastBreakdown = (read, fill, predict, copy, sw.Elapsed.TotalMilliseconds);
+        LastBreakdown = (read, fill, predict, copy, colour, sw.Elapsed.TotalMilliseconds);
         return image;
     }
 

@@ -6,6 +6,80 @@ internal static class UpscaleTests
 {
     public static void Run()
     {
+        T.Group("ColourMatch");
+        // original: w x h pixels from f(x, y, channel); the result starts as its nearest-neighbour 2x enlargement
+        byte[] Pic(int w, int h, Func<int, int, int, int> f)
+        {
+            var a = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            { int o = (y * w + x) * 4; for (int c = 0; c < 3; c++) a[o + c] = (byte)f(x, y, c); a[o + 3] = 255; }
+            return a;
+        }
+        byte[] Double(byte[] src, int w, int h, Func<int, int, int, int> add)
+        {
+            var r = new byte[w * 2 * h * 2 * 4];
+            for (int y = 0; y < h * 2; y++) for (int x = 0; x < w * 2; x++)
+            { int o = (y * w * 2 + x) * 4, s0 = ((y / 2) * w + x / 2) * 4; for (int c = 0; c < 3; c++) r[o + c] = (byte)Math.Clamp(src[s0 + c] + add(x, y, c), 0, 255); r[o + 3] = 255; }
+            return r;
+        }
+        int MaxDiff(byte[] a, byte[] b) { int m = 0; for (int i = 0; i < a.Length; i++) m = Math.Max(m, Math.Abs(a[i] - b[i])); return m; }
+        int[] offset = { 12, -7, 5 };
+        Func<int, int, int, int> pic = (x, y, c) => 60 + (x * 7 + y * 5 + c * 40) % 120;   // varied middle values, so nothing clamps
+
+        T.Run("a result that already averages to the original is left as it is", () =>
+        {
+            var o = Pic(9, 7, pic);
+            var r = Double(o, 9, 7, (x, y, c) => 0);
+            var before = (byte[])r.Clone();
+            ColourMatch.Apply(r, o, 9, 7);
+            T.Eq(0, MaxDiff(before, r));
+        });
+        T.Run("fine detail that averages out within each 2x2 block is kept", () =>
+        {
+            var o = Pic(9, 7, pic);
+            var r = Double(o, 9, 7, (x, y, c) => ((x ^ y) & 1) == 0 ? 20 : -20);
+            var before = (byte[])r.Clone();
+            ColourMatch.Apply(r, o, 9, 7);
+            T.Eq(0, MaxDiff(before, r));
+        });
+        T.Run("a colour offset is removed, edges included", () =>
+        {
+            var o = Pic(16, 12, (x, y, c) => 100 + c * 20);   // flat picture: the broad correction is exactly the offset
+            var r = Double(o, 16, 12, (x, y, c) => offset[c]);
+            ColourMatch.Apply(r, o, 16, 12);
+            T.True(MaxDiff(Double(o, 16, 12, (x, y, c) => 0), r) <= 1, "offset not removed");
+        });
+        T.Run("an offset on top of fine detail: the offset goes, the detail stays", () =>
+        {
+            var o = Pic(16, 12, (x, y, c) => 100 + c * 20);
+            Func<int, int, int, int> detail = (x, y, c) => ((x ^ y) & 1) == 0 ? 20 : -20;
+            var r = Double(o, 16, 12, (x, y, c) => offset[c] + detail(x, y, c));
+            ColourMatch.Apply(r, o, 16, 12);
+            T.True(MaxDiff(Double(o, 16, 12, detail), r) <= 1, "offset not removed, or detail changed");
+        });
+        T.Run("the result is clamped, not wrapped", () =>
+        {
+            var o = Pic(4, 4, (x, y, c) => 255);
+            var r = Double(o, 4, 4, (x, y, c) => -15);   // too dark by 15: correcting pushes past 255
+            ColourMatch.Apply(r, o, 4, 4);
+            T.True(r.Where((v, i) => i % 4 != 3).All(v => v >= 254), "values must stay at the top, not wrap round to low numbers");
+            var o2 = Pic(4, 4, (x, y, c) => 3);
+            var r2 = Double(o2, 4, 4, (x, y, c) => 40);
+            ColourMatch.Apply(r2, o2, 4, 4);
+            T.True(r2.Where((v, i) => i % 4 != 3).All(v => v <= 4), "values must stay at the bottom, not wrap round to high numbers");
+        });
+        T.Run("tiny pictures work (1x1, 1x5, 3x1) and the alpha channel is untouched", () =>
+        {
+            foreach (var (w, h) in new[] { (1, 1), (1, 5), (3, 1), (2, 2) })
+            {
+                var o = Pic(w, h, (x, y, c) => 100 + c * 20);
+                var r = Double(o, w, h, (x, y, c) => offset[c]);
+                ColourMatch.Apply(r, o, w, h);
+                T.True(MaxDiff(Double(o, w, h, (x, y, c) => 0), r) <= 1, $"{w}x{h} not corrected");
+                T.True(Enumerable.Range(0, r.Length / 4).All(i => r[i * 4 + 3] == 255), "alpha changed");
+            }
+        });
+
         T.Group("UpscalePlan.Evaluate");
         // A 1512x982 point view on a Retina screen (backing scale 2) is 3024x1964 display pixels.
         UpscaleVerdict V(int w, int h, bool scaleUp = true, bool actual = false, bool animated = false, double maxPixels = 4_000_000, double minGain = 1.4)

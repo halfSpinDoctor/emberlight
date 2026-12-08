@@ -104,3 +104,23 @@ Findings: the error is mostly **desaturation plus a shift away from yellow** (on
 crops), not a global tint. It varies a lot per crop (RGB shift std 1.6-2.0; worst crop 5.8 / 3.5 / 6.6 levels). Roughly half comes from the network itself (fp16)
 and half from quantization; quantization hurts the worst crops most (crop 15: fp16 dE 0.93 -> W8A8 4.57). The app's pipeline adds nothing: the app's output
 for the same 256x256 tiles is bit-identical to Python's. Not checked: Display P3 sources (the sampled test photos lost their profiles).
+
+## Colour fix: back-projection (2026-12-07, `colour_fix_proto.py`; in the app as `Imaging/ColourMatch.cs`)
+
+The correction is not a constant (one fitted per-channel offset changes almost nothing: dE 1.87 -> 1.72), so it has to follow the picture.
+Back-projection adds (original - 2x2 average of the result), blurred and enlarged, to the result. W8A8, 32 held-out crops, clean input, scored against the
+original (mean RGB shift, chroma ratio, colour-only dE mean / worst crop, PSNR, sharpness):
+
+| fix | RGB shift | chroma | dE mean / worst | PSNR | sharp |
+|---|---|---|---|---|---|
+| none | -1.62 -0.23 +1.01 | 0.948 | 1.87 / 4.57 | 27.74 | 0.891 |
+| constant offset | 0 0 0 | 0.988 | 1.72 / 4.29 | 27.79 | 0.890 |
+| exact (no blur) | 0 0 0 | 1.003 | 0.09 / 0.12 | 31.02 | 0.915 |
+| blur 2 source px | 0 0 0 | 1.006 | 0.31 / 0.41 | 28.70 | 0.892 |
+| **half-size field, blur 1 (shipped)** | 0 0 0 | 1.006 | 0.35 / 0.46 | 28.67 | 0.892 |
+
+"Exact" scores best but looks soft and ghosted by eye (it also pulls the input's JPEG noise back); 2-4 source pixels of blur all look clean and correct the
+pacifier crop's pink and the yellow toy's dullness. With JPEG inputs the floor is the input's own colour error (bicubic scores 1.1): q75 W8A8 2.03 / 4.65 -> 1.01 / 1.27.
+The shipped version averages the correction over 2x2 blocks, blurs that half-size field (sigma 1 block) and enlarges it 4x directly into the output: a quarter of the work,
+the same accuracy, and the C# result equals the Python one to byte rounding. Cost in a Release build is within timing noise (about 2%, 15-20 ms on 1080p / 2000x1500 pictures).
+Applied to Real-ESRGAN only (PiperSR has no colour drift: dE 0.19); setting `UpscaleMatchColour`, Preferences > Upscaling > Model.

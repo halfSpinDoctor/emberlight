@@ -455,6 +455,10 @@ internal static class PreferencesWindow
         modelPopup.SelectItem((nint)(int)mac.UpscaleModel);
         modelPopup.ToolTip = "Real-ESRGAN gives crisper, higher-contrast edges but smooths fine texture; PiperSR looks like a clean, slightly sharper normal scaling. " +
                              "Pictures already upscaled are kept per model, so switching starts afresh.";
+        var matchColour = layout.Checkbox("Keep the original's colours (Real-ESRGAN only)", indent: true);
+        matchColour.State = mac.UpscaleMatchColour ? NSCellStateValue.On : NSCellStateValue.Off;
+        matchColour.ToolTip = "Real-ESRGAN makes colours slightly less saturated and shifts them away from yellow, by different amounts in different pictures. " +
+                              "This puts the original's broad colours back after upscaling (detail is untouched) and adds a few percent to the time.";
         bool esrganInstalled = ImageUpscaler.IsInstalled(UpscaleModel.RealEsrgan), piperInstalled = ImageUpscaler.IsInstalled(UpscaleModel.PiperSR);
         layout.Note(esrganInstalled && piperInstalled ? "Both models are installed."
             : "Installed: " + (esrganInstalled ? "Real-ESRGAN" : "") + (esrganInstalled && piperInstalled ? ", " : "") + (piperInstalled ? "PiperSR" : "") +
@@ -484,6 +488,7 @@ internal static class PreferencesWindow
             {
                 mac.UpscaleEnabled = enabled.State == NSCellStateValue.On;
                 mac.UpscaleModel = (UpscaleModel)(int)modelPopup.IndexOfSelectedItem;
+                mac.UpscaleMatchColour = matchColour.State == NSCellStateValue.On;
                 mac.UpscaleMinGain = gain;
                 mac.UpscaleMaxMegapixels = megapixels;
                 mac.UpscaleMode = waitRadio.State == NSCellStateValue.On ? UpscaleMode.WaitForIt : UpscaleMode.FadeIn;

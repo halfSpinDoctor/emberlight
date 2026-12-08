@@ -60,6 +60,10 @@ public sealed class MacSettings
     /// <summary>Which network upscales (Preferences > Upscaling > Model).</summary>
     public UpscaleModel UpscaleModel { get; set; } = UpscaleModel.RealEsrgan;
 
+    /// <summary>Puts the original's broad colours back into a Real-ESRGAN upscale (<see cref="ColourMatch"/>): the network drifts a little
+    /// (less saturated, shifted away from yellow). Not used for PiperSR, which keeps colour on its own.</summary>
+    public bool UpscaleMatchColour { get; set; } = true;
+
     /// <summary>How an upscaled slide is shown; see <see cref="UpscaleMode"/>.</summary>
     public UpscaleMode UpscaleMode { get; set; } = UpscaleMode.FadeIn;
 

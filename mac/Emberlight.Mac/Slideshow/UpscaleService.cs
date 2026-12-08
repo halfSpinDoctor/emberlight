@@ -71,7 +71,13 @@ internal sealed class UpscaleService
     public int CacheCount => _cache.Count;
 
     /// <summary>The cached upscale of <paramref name="path"/> (a file path), or null.</summary>
-    public string? TryGetCached(string path) => _cache.TryGetFile(path, AppDelegate.MacSettings.UpscaleModel);
+    /// <summary>What was used to make an upscale, as the cache key: the model and whether its colour was matched to the original. Changing either
+    /// setting must not show pictures made the old way.</summary>
+    private static string Variant(UpscaleModel model, bool matchColour) => model + (model == UpscaleModel.RealEsrgan && matchColour ? "+colour" : "");
+
+    private static string CurrentVariant() { var m = AppDelegate.MacSettings; return Variant(m.UpscaleModel, m.UpscaleMatchColour); }
+
+    public string? TryGetCached(string path) => _cache.TryGetFile(path, CurrentVariant());
 
     public bool IsQueued(string path) { lock (_lock) return _jobs.ContainsKey(path); }
 
@@ -79,7 +85,7 @@ internal sealed class UpscaleService
     /// given, is called on the worker thread with the cache file, or null when it failed or was dropped by <see cref="Retain"/>.</summary>
     public void Request(string path, int priority, Action<string?>? done = null)
     {
-        if (_cache.TryGetFile(path, AppDelegate.MacSettings.UpscaleModel) is { } cached) { done?.Invoke(cached); return; }
+        if (_cache.TryGetFile(path, CurrentVariant()) is { } cached) { done?.Invoke(cached); return; }
         lock (_lock)
         {
             if (_jobs.TryGetValue(path, out var job))
@@ -143,17 +149,19 @@ internal sealed class UpscaleService
 
     private string? Process(Job job)
     {
-        var model = AppDelegate.MacSettings.UpscaleModel;   // as of now: the cache entry is stored under the model that made it
-        if (_cache.TryGetFile(job.Path, model) is { } hit) return hit;
+        var model = AppDelegate.MacSettings.UpscaleModel;   // as of now: the cache entry is stored under what made it
+        bool matchColour = AppDelegate.MacSettings.UpscaleMatchColour;
+        string variant = Variant(model, matchColour);
+        if (_cache.TryGetFile(job.Path, variant) is { } hit) return hit;
         var sw = Stopwatch.StartNew();
         // Full resolution: only pictures smaller than the display get here, so this is a small decode.
         var loaded = SlideDecoder.Load(job.Path, 0);
         if (loaded == null) return null;
         // Apply nothing here: EXIF orientation is a separate display transform (see SlideDecoder), and the
         // upscale keeps the picture's own pixel layout, so the same orientation applies to it.
-        using var up = _upscaler.Upscale(loaded.Bitmap, model, out int tiles);
+        using var up = _upscaler.Upscale(loaded.Bitmap, model, matchColour, out int tiles);
         if (up == null) return null;
-        string? file = _cache.Store(job.Path, up, model);
+        string? file = _cache.Store(job.Path, up, variant);
         LastJobMs = sw.Elapsed.TotalMilliseconds;
         LastJobTiles = tiles;
         _totalJobMs += LastJobMs; _totalTiles += tiles; TimedJobs++;

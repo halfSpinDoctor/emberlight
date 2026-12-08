@@ -26,6 +26,10 @@ of the plain interpolation. Zoomed-in views just stretch that bitmap (no second 
 over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremllab`. Since 2026-12-08 the app uses its own conversion of the official
 `RealESRGAN_x2plus` (BSD-3-Clause, Xintao Wang et al.) quantized to W8A8 (`mac/tools/upscalepy`), not the hujaber/huggingface one (that fp16 512 model is no longer used).
 `mac/tools/upscalelab` tests Apple's VTFrameProcessor super-resolution scalers, which need macOS 26 (never run: dev Mac is on 15).
+- **Colour matching (`Imaging/ColourMatch.cs`, `MacSettings.UpscaleMatchColour`, on by default, Real-ESRGAN only):** Real-ESRGAN W8A8 drifts in colour (less saturated, away from yellow;
+  mean colour-only dE 1.87, worst crop 4.6; half from the network, half from quantization). After the tiles are stitched, the result's 2x2 average is compared with the original and the
+  broad difference (averaged over 2x2 blocks, blurred, enlarged 4x) is added back: dE 0.35 / worst 0.46, +1 dB PSNR, detail untouched, ~2% of the time. Sigma 0 (exact) looks soft and ghosted; don't "improve"
+  the blur to 0. The cache key includes the setting. The app's output equals the Python prototype (`tools/upscalepy/colour_fix_proto.py`) to rounding; see README "Colour fix".
 - **Model choice (Preferences > Upscaling > Model, `MacSettings.UpscaleModel`):** Real-ESRGAN W8A8 (above) or **PiperSR-2x** (ModelPiper, Apache-2.0, 453K parameters,
   published `PiperSR_2x_256.mlpackage` installed as `PiperSR-2x-256x256.mlpackage`, one 256x256 shape, tensors `input_image`/`output_image`). PiperSR is ~3.7x faster
   (85 vs 316 ms/MP; 1280x720 in ~130 ms vs ~450 ms in the app) and scores higher against ground truth (34.6 vs 27.7 dB PSNR), but is softer; Real-ESRGAN looks crisper. The
