@@ -8,9 +8,26 @@ internal static class Program
     {
         // Developer check of the AI upscaler without the UI: Emberlight --upscale-test in.jpg out.png [runs]
         if (args.Length >= 3 && args[0] == "--upscale-test") { UpscaleTest(args); return; }
+        if (args.Length >= 2 && args[0] == "--indicator-test") { IndicatorTest(args[1]); return; }
         NSApplication.Init();
         NSApplication.SharedApplication.Delegate = new AppDelegate();
         NSApplication.Main(args);
+    }
+
+    /// <summary>Draws the lower-left upscale badge in several states (dim/lit, queue empty to full) as PNG files (output prefix + state number), to look at it without running a slideshow.</summary>
+    private static void IndicatorTest(string prefix)
+    {
+        NSApplication.Init();
+        var states = new (bool Lit, double Fill)[] { (false, 0), (true, 0), (true, 0.25), (true, 0.5), (false, 0.75), (true, 1) };
+        var view = new UpscaleIndicator { Hidden = false };
+        for (int i = 0; i < states.Length; i++)
+        {
+            view.Set(states[i].Lit, states[i].Fill);
+            var tile = view.BitmapImageRepForCachingDisplayInRect(view.Bounds)!;
+            view.CacheDisplay(view.Bounds, tile);
+            File.WriteAllBytes($"{prefix}{i}.png", tile.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png, new NSDictionary())!.ToArray());
+        }
+        Console.WriteLine("wrote " + prefix + "0.." + (states.Length - 1));
     }
 
     private static void UpscaleTest(string[] args)

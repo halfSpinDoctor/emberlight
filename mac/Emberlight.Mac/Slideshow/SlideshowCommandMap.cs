@@ -34,6 +34,9 @@ internal static class SlideshowCommandMap
     /// <summary>U (no modifiers): AI upscaling on or off, the same switch as Slideshow > AI Upscale Small Images. Mac-only, like B.</summary>
     public static bool IsUpscaleToggle(NSEvent evt) => IsPlainKey(evt, "u");
 
+    /// <summary>Y (no modifiers): shows or hides the upscale indicator (the "AI" badge and queue pie in the lower-left corner). Mac-only.</summary>
+    public static bool IsIndicatorToggle(NSEvent evt) => IsPlainKey(evt, "y");
+
     private static bool IsPlainKey(NSEvent evt, string letter)
     {
         const NSEventModifierMask blocked = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.AlternateKeyMask;

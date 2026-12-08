@@ -26,6 +26,9 @@ of the plain interpolation. Zoomed-in views just stretch that bitmap (no second 
 over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremllab`. Since 2026-12-08 the app uses its own conversion of the official
 `RealESRGAN_x2plus` (BSD-3-Clause, Xintao Wang et al.) quantized to W8A8 (`mac/tools/upscalepy`), not the hujaber/huggingface one (that fp16 512 model is no longer used).
 `mac/tools/upscalelab` tests Apple's VTFrameProcessor super-resolution scalers, which need macOS 26 (never run: dev Mac is on 15).
+- **Upscale indicator (`Slideshow/UpscaleIndicator.cs`, `MacSettings.UpscaleIndicator`, Y toggles, on by default):** a small badge in the slideshow's lower-left corner, shown only while upscaling is on and its model is
+  installed. "AI" is bright when the slide on screen is the upscale (`_showingUpscale`) and dim otherwise (not upscaled, or still pending); the pie is the queue's fullness: `UpscaleService.Pending / (UpscaleAhead + 1)`, empty = caught up.
+  Refreshed from `UpdateInfo` and the service's `Changed` event. `Emberlight --indicator-test PREFIX` renders its states to PNGs. Not yet watched in a running slideshow.
 - **Colour matching (`Imaging/ColourMatch.cs`, `MacSettings.UpscaleMatchColour`, on by default, Real-ESRGAN only):** Real-ESRGAN W8A8 drifts in colour (less saturated, away from yellow;
   mean colour-only dE 1.87, worst crop 4.6; half from the network, half from quantization). After the tiles are stitched, the result's 2x2 average is compared with the original and the
   broad difference (averaged over 2x2 blocks, blurred, enlarged 4x) is added back: dE 0.35 / worst 0.46, +1 dB PSNR, detail untouched, ~2% of the time. Sigma 0 (exact) looks soft and ghosted; don't "improve"

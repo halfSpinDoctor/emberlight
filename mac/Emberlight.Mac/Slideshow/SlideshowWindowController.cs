@@ -58,7 +58,9 @@ internal sealed class SlideshowWindowController : NSWindowController
         "Beat sync: B = change slides to the music playing on this Mac (B again, or a timer key, turns it off)\n" +
         "           N = show or hide the beat debug graphs (while beat sync is on)";
 
-    private const string UpscaleHelp = "Upscale: U = AI upscaling of small pictures on or off (same as the Slideshow menu item)";
+    private const string UpscaleHelp =
+        "Upscale: U = AI upscaling of small pictures on or off (same as the Slideshow menu item)\n" +
+        "         Y = show or hide the badge in the lower-left corner (\"AI\" lit = this slide is upscaled; the pie = how full the upscale queue is)";
 
     private const string MouseHelp =
         "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
@@ -73,6 +75,9 @@ internal sealed class SlideshowWindowController : NSWindowController
     private readonly OverlayPanel _helpPanel;
     private readonly OverlayPanel _messagePanel;
     private readonly OverlayPanel _toastPanel;
+    private readonly UpscaleIndicator _upscaleIndicator = new();
+    /// <summary>Whether the picture on screen is the AI upscale (not the ordinary one, nor a pending one).</summary>
+    private bool _showingUpscale;
     private readonly string _helpText;
     private readonly FolderJumper _jumper;
     private readonly SlidePreloadCache _preloadCache;
@@ -173,6 +178,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         window.ContentView!.AddSubview(_infoPanel);
         window.ContentView!.AddSubview(_messagePanel);
         window.ContentView!.AddSubview(_toastPanel);
+        window.ContentView!.AddSubview(_upscaleIndicator);
         window.ContentView!.AddSubview(_helpPanel);
 
         window.HandleKeyDown = evt =>
@@ -180,6 +186,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             if (SlideshowCommandMap.IsBeatToggle(evt)) ToggleBeatMode();
             else if (SlideshowCommandMap.IsVisualizerToggle(evt)) ToggleVisualizer();
             else if (SlideshowCommandMap.IsUpscaleToggle(evt)) ToggleUpscale();
+            else if (SlideshowCommandMap.IsIndicatorToggle(evt)) ToggleUpscaleIndicator();
             else Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
         };
         window.WillClose += (_, _) => OnWillClose();
@@ -582,6 +589,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// zoom/pan/rotate/flip, and the I/Shift+I/P keys that control what it shows.</summary>
     private void UpdateInfo()
     {
+        UpdateUpscaleIndicator();
         // The file info and the EXIF data are separate switches that share one panel.
         if (!_overlay.ShowsAny) { _infoPanel.Hidden = true; return; }
 
@@ -614,6 +622,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         {
             _current = null;
             _currentExif = null;
+            _showingUpscale = false;
             _imageView.Clear();
             _window.Title = "Emberlight";
             _messagePanel.Show(DisplayText.PastEnd(_state.Files.Count), null, _window.ContentView!.Bounds);
@@ -642,6 +651,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _current = loaded;
         if (loaded == null)
         {
+            _showingUpscale = false;
             _imageView.Clear();
             _messagePanel.Show(DisplayText.CouldNotOpen(path), null, _window.ContentView!.Bounds);
             UpdateInfo();
@@ -681,6 +691,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         else _upscaleState = UpscaleSkipReason(path, loaded.Info, orientation);
 
         _messagePanel.Hidden = true;
+        _showingUpscale = !ReferenceEquals(bitmap, loaded.Bitmap);
         _imageView.SetImage(bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
@@ -767,7 +778,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         {
             UpscaleService.Shared.Retain(new HashSet<string>(PathUtil.Comparer));
             ShowToast("AI upscaling off");
-            if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _upscaleState = "off"; }
+            if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _showingUpscale = false; _upscaleState = "off"; }
         }
         UpdateInfo();
     }
@@ -835,6 +846,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         var up = await Task.Run(() => UpscaleCache.Read(file));
         if (up == null || version != _displayVersion) return;
         _imageView.CrossfadeTo(up, AppDelegate.MacSettings.UpscaleFadeMs / 1000.0);
+        _showingUpscale = true;
         _upscaleState = $"faded in after {Environment.TickCount64 - startTicks} ms";
         UpdateInfo();
     }
@@ -893,13 +905,36 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// queue and cache numbers aren't stale until the next slide change.</summary>
     private void OnUpscaleChanged()
     {
-        if (_closed || !_overlay.ShowsInfo) return;
+        if (_closed) return;
         if (Interlocked.Exchange(ref _infoRefreshQueued, 1) != 0) return;
         BeginInvokeOnMainThread(() =>
         {
             _infoRefreshQueued = 0;
-            if (!_closed) UpdateInfo();
+            if (_closed) return;
+            UpdateUpscaleIndicator();
+            if (_overlay.ShowsInfo) UpdateInfo();
         });
+    }
+
+    /// <summary>Y: shows or hides the lower-left badge (the setting is saved with the others when the app quits).</summary>
+    private void ToggleUpscaleIndicator()
+    {
+        var mac = AppDelegate.MacSettings;
+        mac.UpscaleIndicator = !mac.UpscaleIndicator;
+        ShowToast((mac.UpscaleIndicator ? "Upscale indicator on" : "Upscale indicator off") + (mac.UpscaleEnabled ? "" : " (AI upscaling is off, so it isn't shown)"));
+        UpdateUpscaleIndicator();
+    }
+
+    /// <summary>Updates the lower-left badge: hidden unless AI upscaling is on, its model is installed and the user hasn't hidden it (Y).
+    /// The pie is how many pictures are waiting for the upscaler (the one being made included) out of as many as the look-ahead holds
+    /// (the slide on screen plus <see cref="MacSettings.UpscaleAhead"/>).</summary>
+    private void UpdateUpscaleIndicator()
+    {
+        var mac = AppDelegate.MacSettings;
+        bool visible = !_closed && mac.UpscaleIndicator && UpscaleActive && _state.CurrentFile != null;
+        _upscaleIndicator.Hidden = !visible;
+        if (!visible) return;
+        _upscaleIndicator.Set(_showingUpscale, UpscaleService.Shared.Pending / (double)(mac.UpscaleAhead + 1));
     }
 
     /// <summary>Info overlay lines about AI upscaling (shown with the file info, I).</summary>

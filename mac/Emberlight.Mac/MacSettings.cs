@@ -64,6 +64,10 @@ public sealed class MacSettings
     /// (less saturated, shifted away from yellow). Not used for PiperSR, which keeps colour on its own.</summary>
     public bool UpscaleMatchColour { get; set; } = true;
 
+    /// <summary>Shows the small "AI" badge with the upscale queue pie in the slideshow's lower-left corner (Y toggles it; it only appears while
+    /// upscaling is on).</summary>
+    public bool UpscaleIndicator { get; set; } = true;
+
     /// <summary>How an upscaled slide is shown; see <see cref="UpscaleMode"/>.</summary>
     public UpscaleMode UpscaleMode { get; set; } = UpscaleMode.FadeIn;
 
