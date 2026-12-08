@@ -49,6 +49,8 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.Delete] = "Delete",
         [SlideshowHelpTopic.Random] = "S",
         [SlideshowHelpTopic.Reshuffle] = "D",
+        [SlideshowHelpTopic.BeatSync] = "B",
+        [SlideshowHelpTopic.BeatVisualizer] = "N",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -62,6 +64,7 @@ public partial class SlideshowWindow : Window
     private readonly WheelStepper _wheel = new();      // mouse wheel: one notch = one slide
     private GifPlayer? _gif;                           // the animated GIF on screen, if any
     private readonly DispatcherTimer _timer = new();
+    private readonly DispatcherTimer _beatInfoTimer = new();
     private readonly LruCache<string, LoadedImage> _cache = new(5, comparer: PathUtil.Comparer);
     private readonly HashSet<string> _preloading = new(PathUtil.Comparer);
     private readonly object _preloadLock = new();
@@ -113,6 +116,8 @@ public partial class SlideshowWindow : Window
         _state.CurrentChanged += () => _ = DisplayCurrentAsync();   // subscribed after Load: the first display happens in Loaded
 
         _timer.Tick += OnTimerTick;
+        _beatInfoTimer.Interval = TimeSpan.FromMilliseconds(250);   // the beat lines in the info overlay change many times a second
+        _beatInfoTimer.Tick += (_, _) => { if (_overlay.ShowsInfo) UpdateInfo(); };
         Viewer.Clicked += OnViewerClicked;
         Viewer.UserViewChanged += (_, _) => OnUserChangedView();
 
@@ -137,7 +142,7 @@ public partial class SlideshowWindow : Window
             Focus();
             _ = DisplayCurrentAsync();
         };
-        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); StopGif(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; StopGif(); };
     }
 
     // ============================================================================================
@@ -309,6 +314,9 @@ public partial class SlideshowWindow : Window
     {
         _timer.Stop();
         if (!_state.IsTimerActive) return;
+        // Beat sync: while a beat is being tracked the music drives the slides, so the timer (then only the fallback)
+        // just waits another round.
+        if (_beat != null && _beat.Snapshot().Locked) { RestartTimer(); return; }
         if (!_state.ContinueAutoAdvance())
         {
             UpdateInfo();               // reached the end: the timer is off now
@@ -317,8 +325,86 @@ public partial class SlideshowWindow : Window
         Navigate(() => _state.Jump(1));
     }
 
+    // ============================================================================================
+    // Beat sync (B): slides change to the music playing on this PC. The Core timer state stays "active" with the
+    // fallback interval as its seconds, which keeps Space-to-pause and the end of the show working; the timer is
+    // then only the fallback for when no beat is being tracked.
+    // ============================================================================================
+
+    private BeatEngine? _beat;
+    private double _intervalBeforeBeat;
+
+    private void ToggleBeatSync()
+    {
+        if (_beat != null)
+        {
+            StopBeatSync(restoreInterval: true);
+            ShowToast("Beat sync off");
+            return;
+        }
+        if (_state.Files.Count == 0) { SystemSounds.Beep.Play(); return; }
+
+        var engine = BeatEngine.TryStart(() => new WasapiLoopbackSource(), BeatText.OptionsFrom(_settings), out string? error);
+        if (engine == null)
+        {
+            ShowToast("Beat sync unavailable: " + error, 6);
+            return;
+        }
+        _beat = engine;
+        _beat.AdvanceDue += () => Dispatcher.BeginInvoke(OnBeat);
+        _intervalBeforeBeat = _state.AutoAdvanceSeconds;
+        _state.SetAutoAdvance(_settings.BeatFallbackSeconds);
+        _beatInfoTimer.Start();
+        ShowToast("Beat sync on (I shows the details)");
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <param name="restoreInterval">Go back to the interval that was running before beat sync (B again). False when a
+    /// timer key is replacing it anyway.</param>
+    private void StopBeatSync(bool restoreInterval)
+    {
+        if (_beat == null) return;
+        CloseVisualizer();
+        _beat.Dispose();
+        _beat = null;
+        _beatInfoTimer.Stop();
+        if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeBeat);
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    private BeatVisualizerWindow? _visualizer;
+
+    /// <summary>N: a floating window with the tempo graph, for tuning. Needs beat sync on, since that is what produces the data.</summary>
+    private void ToggleVisualizer()
+    {
+        if (_visualizer != null) { CloseVisualizer(); return; }
+        if (_beat == null) { ShowToast("Turn beat sync on first (B)"); return; }
+        var beat = _beat;
+        _visualizer = new BeatVisualizerWindow(this, () => beat.Diagnostics());
+        _visualizer.Closed += (_, _) => { if (_visualizer?.IsLoaded != true) _visualizer = null; };
+        _visualizer.Start();
+    }
+
+    private void CloseVisualizer()
+    {
+        var v = _visualizer;
+        _visualizer = null;
+        v?.Stop();
+    }
+
+    /// <summary>A beat advance is due (on the UI thread). Ignored while paused, closed, or past the end.</summary>
+    private void OnBeat()
+    {
+        if (_closed || _beat == null || !_state.IsTimerActive || _state.IsPastEnd) return;
+        if (!_state.ContinueAutoAdvance()) { UpdateInfo(); return; }
+        Navigate(() => _state.Jump(1));
+    }
+
     private void SetAutoAdvance(double seconds)
     {
+        StopBeatSync(restoreInterval: false);
         _state.SetAutoAdvance(seconds);
         RestartTimer();
         UpdateInfo();
@@ -435,6 +521,8 @@ public partial class SlideshowWindow : Window
             Key.Escape or Key.Q or Key.OemPeriod or Key.Decimal => new(Cmd.Quit),   // '.' and keypad '.'
             Key.S => new(Cmd.ToggleRandom),
             Key.D => new(Cmd.Reshuffle),
+            Key.B => new(Cmd.ToggleBeatSync),
+            Key.N => new(Cmd.ToggleBeatVisualizer),
             Key.Space => shift ? new(Cmd.Previous) : new(Cmd.PauseOrNext, InOrder: alt),
             Key.Right or Key.Down => new(Cmd.Next, InOrder: alt),
             Key.Left or Key.Up => new(Cmd.Previous, InOrder: alt),
@@ -465,6 +553,8 @@ public partial class SlideshowWindow : Window
             case Cmd.Quit: Close(); break;
             case Cmd.ToggleRandom: ToggleRandom(); break;
             case Cmd.Reshuffle: Reshuffle(); break;
+            case Cmd.ToggleBeatSync: ToggleBeatSync(); break;
+            case Cmd.ToggleBeatVisualizer: ToggleVisualizer(); break;
 
             case Cmd.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
             case Cmd.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
@@ -481,6 +571,7 @@ public partial class SlideshowWindow : Window
             case Cmd.PreviousSubfolder: JumpToSubfolder(-1); break;
 
             case Cmd.StartAutoAdvance:
+                StopBeatSync(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
                 RestartTimer();
                 UpdateInfo();
@@ -586,7 +677,8 @@ public partial class SlideshowWindow : Window
 
         InfoText.Visibility = _overlay.ShowsInfo ? Visibility.Visible : Visibility.Collapsed;
         if (_overlay.ShowsInfo)
-            InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation);
+            InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation)
+                + (_beat != null && _settings.BeatShowDebug ? BeatText.DebugLines(_beat.Snapshot(), _settings) : "");
         if (_overlay.ShowsExif && _state.CurrentFile is { } path)
         {
             ExifText.Text = DisplayText.ExifOverlay(path, _overlay.MoreExif);

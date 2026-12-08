@@ -52,6 +52,9 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
   `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`.
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
+- **Audio/** - beat-synced slideshow (ported from the `mac` branch, 2026-12-08): `Fft`, `OnsetEnvelope`, `BeatTracker`,
+  `BeatAnalyzer`/`BeatDiagnostics` (pure, tuned on the Mac against real music with `tools/beatlab`), `BeatEngine` (source ->
+  worker thread -> analyzer), `BeatText` (overlay lines, options from settings), `ISystemAudioSource`, `AudioConvert`/`StreamResampler`.
 - **Common/** - `DisplayText`/`SlideshowOverlay` (all user-visible strings), `RandomizableList`, `LruCache`,
   `ListExtensions`, `NaturalStringComparer`, `FileSizeFormatter`, `BuildVersion`.
 
@@ -258,6 +261,19 @@ are timing based and could be flaky on a loaded CI machine.
   window is 520 x 612 (was 560 x 640), sized to the tallest tab (Slideshow); if a tab gains rows, check it still fits.
 - `TreeViewItem.BringIntoView()` right after adding rows does nothing useful (they aren't laid out yet); defer it with
   `Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ...)`, as `SelectPathInTreeAsync` does.
+
+## Beat sync (B in the slideshow) - added 2026-12-08
+`B` changes slides to the music playing on the PC. Capture is `App/Audio/WasapiLoopbackSource` (WASAPI loopback of the
+default output device through hand-written `[ComImport]` declarations; the user chose this over NAudio, to keep "no NuGet"),
+behind Core's `ISystemAudioSource`. Silence arrives as zeros (loopback delivers nothing while silent) so time stays
+continuous; a changed default output device is followed and the stream resampled to the original rate. The slideshow keeps the
+Core timer active with `BeatFallbackSeconds` as its interval (so Space-to-pause and end-of-show work); the timer only fires
+slides while the tracker isn't locked; beats call `SlideshowWindow.OnBeat`. Any timer key leaves beat mode; B again restores
+the old interval. Options are on Preferences > Beat (`AppSettings.Beat*`); `I` shows the beat lines. Verified: Core tests,
+and a throwaway console run captured ~5 s of live system audio in 5 s. Tried by the user on two EDM tracks (2026-12-08): works, as good as the Mac. Not verified: device switching, the silence fill with
+truly silent output. `N` shows the tempo-graph debug window (`App/BeatVisualizerWindow`: owned by the slideshow, WS_EX_NOACTIVATE so keys still reach
+the slideshow, drag to move, 30 Hz from `BeatEngine.Diagnostics()`; ported from the Mac, layout checked by rendering it with a real analyzer).
+The Mac's per-window "occluded" hold isn't needed here. Only the default output device is listened to (not per-app).
 
 ## Not ported / ideas
 Lossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias

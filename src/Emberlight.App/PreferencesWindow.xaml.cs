@@ -63,6 +63,15 @@ public partial class PreferencesWindow : Window
         BackgroundColor.Text = settings.SlideshowBackgroundColor;
         TransparentColor.Text = settings.TransparentImageBackgroundColor;
 
+        var culture = CultureInfo.CurrentCulture;
+        BeatHalve.Text = settings.BeatHalveAboveBpm.ToString("0.##", culture);
+        BeatWindow.Text = settings.BeatWindowSeconds.ToString("0.##", culture);
+        BeatFallback.Text = settings.BeatFallbackSeconds.ToString("0.##", culture);
+        BeatLead.Text = settings.BeatLeadMs.ToString("0.##", culture);
+        BeatLock.Text = settings.BeatLockConfidence.ToString("0.##", culture);
+        BeatRelease.Text = settings.BeatReleaseConfidence.ToString("0.##", culture);
+        BeatDebug.IsChecked = settings.BeatShowDebug;
+
         foreach (var ext in types.AllExtensions)
         {
             var box = new CheckBox { Content = ext, IsChecked = types.IsEnabled(ext), Margin = new Thickness(0, 0, 0, 4) };
@@ -100,6 +109,35 @@ public partial class PreferencesWindow : Window
             return;
         }
 
+        var culture = CultureInfo.CurrentCulture;
+        double halve = 0, window = 0, fallback = 0, lead = 0, lockAt = 0, release = 0;
+        (TextBox Box, string Name, double Min, double Max, Action<double> Set)[] beatFields =
+        [
+            (BeatHalve, "Halve tempos above", 60, 300, v => halve = v),
+            (BeatWindow, "Average the tempo over", 5, 30, v => window = v),
+            (BeatFallback, "Without a beat, advance every", 0.1, 30, v => fallback = v),
+            (BeatLead, "Change slides earlier by", -500, 500, v => lead = v),
+            (BeatLock, "Lock when confidence reaches", 0.01, 1, v => lockAt = v),
+            (BeatRelease, "Release when it drops below", 0.01, 1, v => release = v),
+        ];
+        foreach (var (box, name, min, max, set) in beatFields)
+        {
+            if (!PreferencesInput.TryParseInRange(box.Text, culture, min, max, out double v))
+            {
+                MessageBox.Show(this, PreferencesInput.RangeError(name, min, max, culture), "Preferences",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                box.Focus();
+                return;
+            }
+            set(v);
+        }
+        if (release > lockAt)
+        {
+            MessageBox.Show(this, PreferencesInput.BeatConfidenceError, "Preferences", MessageBoxButton.OK, MessageBoxImage.Warning);
+            BeatRelease.Focus();
+            return;
+        }
+
         _settings.StartupOption = StartPictures.IsChecked == true ? StartupFolder.PicturesFolder : StartupFolder.LastFolder;
         _settings.PicturesFolderPath = PicturesPath.Text.Trim();
         _settings.AutoRotateByOrientationTag = AutoRotate.IsChecked == true;
@@ -129,6 +167,14 @@ public partial class PreferencesWindow : Window
         _settings.SlideshowGifsFinish = GifsFinish.IsChecked == true;
         _settings.SlideshowBackgroundColor = BackgroundColor.Text.Trim();
         _settings.TransparentImageBackgroundColor = TransparentColor.Text.Trim();
+
+        _settings.BeatHalveAboveBpm = halve;
+        _settings.BeatWindowSeconds = window;
+        _settings.BeatFallbackSeconds = fallback;
+        _settings.BeatLeadMs = lead;
+        _settings.BeatLockConfidence = lockAt;
+        _settings.BeatReleaseConfidence = release;
+        _settings.BeatShowDebug = BeatDebug.IsChecked == true;
 
         foreach (var (ext, box) in _typeBoxes)
         {

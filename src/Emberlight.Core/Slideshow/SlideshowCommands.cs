@@ -42,6 +42,10 @@ public enum SlideshowCommand
     ToggleRandom,
     /// <summary>D: shuffles again; with random order off, jumps to a random slide instead.</summary>
     Reshuffle,
+    /// <summary>B: slides change to the music playing on the computer (beat sync) instead of on a timer.</summary>
+    ToggleBeatSync,
+    /// <summary>N: shows or hides the beat debug window (needs beat sync on).</summary>
+    ToggleBeatVisualizer,
     Quit,
 }
 
