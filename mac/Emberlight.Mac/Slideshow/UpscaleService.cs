@@ -56,7 +56,6 @@ internal sealed class UpscaleService
     // Numbers for the slideshow's info overlay.
     public double LastJobMs { get; private set; }
     public int LastJobTiles { get; private set; }
-    public string? LastJobName { get; private set; }
     /// <summary>Upscales actually run this session (cache hits don't count), their total time and tiles, for the average.</summary>
     public int TimedJobs { get; private set; }
     private double _totalJobMs;
@@ -165,7 +164,6 @@ internal sealed class UpscaleService
         LastJobMs = sw.Elapsed.TotalMilliseconds;
         LastJobTiles = tiles;
         _totalJobMs += LastJobMs; _totalTiles += tiles; TimedJobs++;
-        LastJobName = System.IO.Path.GetFileName(job.Path);
         return file;
     }
 }

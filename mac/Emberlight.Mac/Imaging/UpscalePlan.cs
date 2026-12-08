@@ -43,7 +43,7 @@ public static class UpscalePlan
     /// <summary>The default for <see cref="MacSettings.UpscaleMinGain"/>: the picture must need at least this much enlargement
     /// (display pixels per picture pixel) to be worth upscaling. Below that the plain scaling looks fine and the (expensive)
     /// upscale gains little; the biggest pictures, which take longest, are the ones this skips.</summary>
-    public const double DefaultMinGain = 1.4;
+    public const double DefaultMinGain = 2.0;
 
     /// <summary>Screen pixels per picture pixel when the (already rotated) picture is fitted into the view, as the slideshow
     /// would show it with "Scale Small Images Up" on. <paramref name="backingScale"/> converts the view's points to display pixels.</summary>
@@ -74,14 +74,15 @@ public static class UpscalePlan
         => Evaluate(orientedWidth, orientedHeight, viewWidth, viewHeight, backingScale, scaleUpEnabled, actualSize, isAnimated, maxSourcePixels, minGain)
            == UpscaleVerdict.Yes;
 
-    /// <summary>The line the info overlay shows for a picture that isn't upscaled.</summary>
+    /// <summary>What the info overlay's "Upscale:" line says for a picture that isn't upscaled: "N/A" and a short reason
+    /// (the enlargement or size limit that excluded it); empty for a picture that is.</summary>
     public static string Explain(UpscaleVerdict verdict, double minGain, double maxMegapixels) => verdict switch
     {
-        UpscaleVerdict.SmallImagesNotScaledUp => "not used (small images aren't scaled up)",
-        UpscaleVerdict.ActualSize => "not used (showing actual size)",
-        UpscaleVerdict.Animated => "not used (animated GIF)",
-        UpscaleVerdict.TooManyPixels => $"not used (over {maxMegapixels:0.##} megapixels)",
-        UpscaleVerdict.TooLittleGain => $"not needed (display is under {minGain:0.##}x the picture's size)",
+        UpscaleVerdict.SmallImagesNotScaledUp => "N/A (no scale-up)",
+        UpscaleVerdict.ActualSize => "N/A (actual size)",
+        UpscaleVerdict.Animated => "N/A (animated)",
+        UpscaleVerdict.TooManyPixels => $"N/A (> {maxMegapixels:0.##} MP)",
+        UpscaleVerdict.TooLittleGain => $"N/A (< {minGain:0.##}x)",
         _ => "",
     };
 

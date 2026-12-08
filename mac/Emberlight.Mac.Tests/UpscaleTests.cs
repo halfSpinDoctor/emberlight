@@ -92,7 +92,7 @@ internal static class UpscaleTests
             T.Eq(UpscaleVerdict.TooLittleGain, V(3024, 1964, maxPixels: 1e9));
             T.Eq(UpscaleVerdict.TooLittleGain, V(4000, 3000, maxPixels: 1e9));
         });
-        T.Run("the minimum gain decides: 1.4 by default", () =>
+        T.Run("the minimum gain decides (1.4 in these tests; the shipped default is UpscalePlan.DefaultMinGain)", () =>
         {
             T.Eq(UpscaleVerdict.TooLittleGain, V(2300, 1500, maxPixels: 1e9));                  // 1.31x
             T.Eq(UpscaleVerdict.Yes, V(2100, 1400, maxPixels: 1e9));                            // 1.40x (1964/1400 = 1.403)
@@ -132,8 +132,12 @@ internal static class UpscaleTests
         {
             foreach (UpscaleVerdict v in Enum.GetValues<UpscaleVerdict>())
                 T.Eq(v != UpscaleVerdict.Yes, UpscalePlan.Explain(v, 1.4, 2.5).Length > 0, v.ToString());
-            T.True(UpscalePlan.Explain(UpscaleVerdict.TooLittleGain, 1.4, 2.5).Contains("1.4"));
-            T.True(UpscalePlan.Explain(UpscaleVerdict.TooManyPixels, 1.4, 2.5).Contains("2.5"));
+            T.Eq("N/A (< 1.4x)", UpscalePlan.Explain(UpscaleVerdict.TooLittleGain, 1.4, 2.5));
+            T.Eq("N/A (< 2x)", UpscalePlan.Explain(UpscaleVerdict.TooLittleGain, 2, 2.5));
+            T.Eq("N/A (> 2.5 MP)", UpscalePlan.Explain(UpscaleVerdict.TooManyPixels, 1.4, 2.5));
+            T.Eq("N/A (actual size)", UpscalePlan.Explain(UpscaleVerdict.ActualSize, 1.4, 2.5));
+            T.Eq("N/A (animated)", UpscalePlan.Explain(UpscaleVerdict.Animated, 1.4, 2.5));
+            T.Eq("N/A (no scale-up)", UpscalePlan.Explain(UpscaleVerdict.SmallImagesNotScaledUp, 1.4, 2.5));
         });
 
         T.Group("UpscalePlan.Tiles");
@@ -339,21 +343,35 @@ internal static class UpscaleTests
         });
 
         T.Group("MacSettings upscale defaults");
-        T.Run("defaults: on, fade, 1.4x minimum gain, 2.5 megapixel cap", () =>
+        T.Run("defaults: on, fade, 2x minimum gain, 2.5 megapixel cap", () =>
         {
             var d = new MacSettings();
             T.True(d.UpscaleEnabled);
             T.Eq(UpscaleMode.FadeIn, d.UpscaleMode);
-            T.Eq(1.4, d.UpscaleMinGain);
+            T.Eq(2.0, d.UpscaleMinGain);
             T.Eq(2.5, d.UpscaleMaxMegapixels);
             T.Eq(UpscalePlan.DefaultMinGain, d.UpscaleMinGain);
+        });
+        T.Run("a settings file without the minimum gain gets 2x; one that sets it keeps its own value", () =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "emberlight-mingain-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string without = Path.Combine(dir, "a.json"), with = Path.Combine(dir, "b.json");
+                File.WriteAllText(without, "{ \"UpscaleEnabled\": false }");
+                File.WriteAllText(with, "{ \"UpscaleMinGain\": 1.4 }");
+                T.Eq(2.0, MacSettings.Load(without).UpscaleMinGain);
+                T.Eq(1.4, MacSettings.Load(with).UpscaleMinGain);
+            }
+            finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
         });
         T.Run("bad values are sanitised back to sane ones", () =>
         {
             var s = new MacSettings { UpscaleMode = (UpscaleMode)9, UpscaleMinGain = 0.5, UpscaleAhead = -3, UpscaleCacheMegabytes = 1, UpscaleFadeMs = -1, UpscaleWaitMs = 999999, UpscaleMaxMegapixels = 0 };
             s.Sanitize();
             T.Eq(UpscaleMode.FadeIn, s.UpscaleMode);
-            T.Eq(1.4, s.UpscaleMinGain);
+            T.Eq(2.0, s.UpscaleMinGain);
             T.Eq(3, s.UpscaleAhead);
             T.Eq(1024, s.UpscaleCacheMegabytes);
             T.Eq(400, s.UpscaleFadeMs);

@@ -21,7 +21,7 @@ rules.
 
 ## AI upscaling of small slides (branch `upscale`, started 2026-12-07) - the new W8A8 models are not yet tried in the running slideshow
 Pictures smaller than the display (in display pixels, `UpscalePlan.ShouldUpscale`; still images only, never GIFs, not at
-actual size, not above `UpscaleMaxMegapixels` (2.5), and only when the slideshow would enlarge the picture by at least `UpscaleMinGain` (1.4x, display pixels per picture pixel; `UpscalePlan.Evaluate` returns the reason, shown in the `I` overlay)) are upscaled 2x by Core ML Real-ESRGAN on the Neural Engine and shown instead
+actual size, not above `UpscaleMaxMegapixels` (2.5), and only when the slideshow would enlarge the picture by at least `UpscaleMinGain` (2.0x by default since 2026-12-08, the user's choice - it was 1.4; a saved settings file keeps its own value; display pixels per picture pixel, so on a HiDPI display a picture shown at "96%" in the `I` overlay, which counts points, is really enlarged 1.92x; `UpscalePlan.Evaluate` returns the reason, shown in the `I` overlay)) are upscaled 2x by Core ML Real-ESRGAN on the Neural Engine and shown instead
 of the plain interpolation. Zoomed-in views just stretch that bitmap (no second upscale). The user chose the x2 model
 over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremllab`. Since 2026-12-08 the app uses its own conversion of the official
 `RealESRGAN_x2plus` (BSD-3-Clause, Xintao Wang et al.) quantized to W8A8 (`mac/tools/upscalepy`), not the hujaber/huggingface one (that fp16 512 model is no longer used).

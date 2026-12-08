@@ -840,7 +840,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         var mac = AppDelegate.MacSettings;
         if (!mac.UpscaleEnabled) return "off";
-        if (!UpscaleService.Shared.IsAvailable) return "model missing (" + AppPaths.UpscaleModelsFolder + ")";
+        if (!UpscaleService.Shared.IsAvailable) return "N/A (model not installed)";
         var (ow, oh) = orientation.ApplyToSize(info.PixelWidth, info.PixelHeight);
         var b = _window.ContentView!.Bounds;
         var verdict = UpscalePlan.Evaluate(ow, oh, b.Width, b.Height, _window.BackingScaleFactor, _settings.SlideshowScaleUp,
@@ -968,12 +968,13 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         var mac = AppDelegate.MacSettings;
         if (!mac.UpscaleEnabled) return "";
-        string line = $"\nupscale: {_upscaleState}   {mac.UpscaleModel}, mode {mac.UpscaleMode}, {mac.UpscaleAhead} ahead";
+        string line = $"\n\nUpscale: {_upscaleState}";   // a blank line sets it apart from the file info above
         if (!UpscaleService.Shared.IsAvailable) return line;
         var svc = UpscaleService.Shared;
-        string last = svc.LastJobName == null ? "none yet" : $"{svc.LastJobMs:0} ms ({svc.LastJobTiles} tiles, {svc.LastJobName})";
-        string average = svc.TimedJobs == 0 ? "-" : $"{svc.AverageJobMs:0} ms ({svc.AverageTileMs:0} ms/tile, {svc.TimedJobs} runs)";
-        return line + $"\nupscaler: last {last}   average {average}\n          done {svc.JobsDone}, failed {svc.JobsFailed}, queued {svc.Pending}   " +
+        string times = svc.TimedJobs == 0
+            ? "none yet"
+            : $"average {svc.AverageJobMs:0} ms ({svc.AverageTileMs:0} ms/tile) | last {svc.LastJobMs:0} ms ({svc.LastJobMs / Math.Max(svc.LastJobTiles, 1):0} ms/tile, {svc.LastJobTiles} tiles)";
+        return line + $"\nUpscaler: {times}\n          done {svc.JobsDone}, failed {svc.JobsFailed}, queued {svc.Pending}   " +
                $"cache {svc.CacheCount} files, {svc.CacheBytes / 1048576.0:0} MB";
     }
 
