@@ -58,6 +58,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         "Beat sync: B = change slides to the music playing on this Mac (B again, or a timer key, turns it off)\n" +
         "           N = show or hide the beat debug graphs (while beat sync is on)";
 
+    private const string UpscaleHelp = "Upscale: U = AI upscaling of small pictures on or off (same as the Slideshow menu item)";
+
     private const string MouseHelp =
         "Mouse: click = next, double-click = quit, wheel = previous / next,\n" +
         "       Ctrl+wheel or pinch = zoom, drag or wheel = pan when zoomed";
@@ -135,7 +137,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _state = new SlideshowState { Loop = settings.SlideshowLoop, RerandomizeOnLoop = settings.RerandomizeOnLoop };
         if (settings.SlideshowAutoAdvance) _state.SetAutoAdvance(settings.SlideshowAutoAdvanceSeconds);
         _overlay = new SlideshowOverlay(settings);
-        _helpText = SlideshowHelp.Build(HelpKeys, BeatHelp + "\n" + MouseHelp, trashName: "Trash");
+        _helpText = SlideshowHelp.Build(HelpKeys, BeatHelp + "\n" + UpscaleHelp + "\n" + MouseHelp, trashName: "Trash");
         _jumper = new FolderJumper(startFolder, scanner, sortOrder, includeSubfolders);
         _preloadCache = preloadCache;
 
@@ -177,6 +179,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         {
             if (SlideshowCommandMap.IsBeatToggle(evt)) ToggleBeatMode();
             else if (SlideshowCommandMap.IsVisualizerToggle(evt)) ToggleVisualizer();
+            else if (SlideshowCommandMap.IsUpscaleToggle(evt)) ToggleUpscale();
             else Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
         };
         window.WillClose += (_, _) => OnWillClose();
@@ -718,6 +721,43 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     // ---- AI upscaling (Imaging/ImageUpscaler.cs, UpscaleService) ------------------------------------------------------
 
+    /// <summary>U: switches AI upscaling on or off (the Slideshow menu's setting) and applies it to the slide on screen:
+    /// off puts the ordinary picture back, on fades to the upscale if this slide qualifies. Later slides follow the setting.</summary>
+    private void ToggleUpscale()
+    {
+        var mac = AppDelegate.MacSettings;
+        if (!mac.UpscaleEnabled && !UpscaleService.Shared.IsAvailable)
+        {
+            AppKitFramework.NSBeep();
+            ShowToast("AI upscaling isn't installed");
+            return;
+        }
+        mac.UpscaleEnabled = !mac.UpscaleEnabled;
+        if (mac.UpscaleEnabled)
+        {
+            UpscaleService.WarmUpIfEnabled();
+            ShowToast("AI upscaling on");
+            if (_current != null && _state.CurrentFile is { } path)
+            {
+                _state.TryGetViewState(path, out var saved);
+                var orientation = saved?.Orientation ?? DefaultOrientation();
+                if (WantsUpscale(path, _current.Info, orientation))
+                {
+                    _upscaleState = "pending...";
+                    _ = FadeToUpscaleAsync(path, _displayVersion, Environment.TickCount64);
+                }
+            }
+            PreloadUpscales();
+        }
+        else
+        {
+            UpscaleService.Shared.Retain(new HashSet<string>(PathUtil.Comparer));
+            ShowToast("AI upscaling off");
+            if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _upscaleState = "off"; }
+        }
+        UpdateInfo();
+    }
+
     private bool UpscaleActive => AppDelegate.MacSettings.UpscaleEnabled && UpscaleService.Shared.IsAvailable;
 
     /// <summary>Whether this picture should get an AI upscale. <paramref name="orientation"/> is how it is displayed (rotation
@@ -776,7 +816,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         UpscaleService.Shared.Request(path, 0, f => tcs.TrySetResult(f));
         string? file = await tcs.Task;
-        if (version != _displayVersion) return;
+        if (version != _displayVersion || !UpscaleActive) return;
         if (file == null) { _upscaleState = "failed" + (UpscaleService.Shared.LastError is { } e ? ": " + e : ""); UpdateInfo(); return; }
         var up = await Task.Run(() => UpscaleCache.Read(file));
         if (up == null || version != _displayVersion) return;

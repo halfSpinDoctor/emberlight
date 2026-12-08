@@ -31,6 +31,9 @@ internal static class SlideshowCommandMap
     /// <summary>N (no modifiers): show or hide the beat debug visualiser (next to B, which turns beat sync on).</summary>
     public static bool IsVisualizerToggle(NSEvent evt) => IsPlainKey(evt, "n");
 
+    /// <summary>U (no modifiers): AI upscaling on or off, the same switch as Slideshow > AI Upscale Small Images. Mac-only, like B.</summary>
+    public static bool IsUpscaleToggle(NSEvent evt) => IsPlainKey(evt, "u");
+
     private static bool IsPlainKey(NSEvent evt, string letter)
     {
         const NSEventModifierMask blocked = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.AlternateKeyMask;
