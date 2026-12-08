@@ -16,7 +16,8 @@ internal static class Program
     private static void UpscaleTest(string[] args)
     {
         var up = new ImageUpscaler();
-        Console.WriteLine($"model available: {up.ModelAvailable}");
+        var model = args.Length > 4 && args[4] == "piper" ? UpscaleModel.PiperSR : UpscaleModel.RealEsrgan;
+        Console.WriteLine($"model {model} available: {ImageUpscaler.IsInstalled(model)}");
         var loaded = SlideDecoder.Load(args[1], 0);
         if (loaded == null) { Console.WriteLine("cannot read " + args[1]); return; }
         Console.WriteLine($"source {loaded.Bitmap.Width}x{loaded.Bitmap.Height}");
@@ -25,7 +26,7 @@ internal static class Program
         for (int i = 0; i < runs; i++)
         {
             var sw = Stopwatch.StartNew();
-            last = up.Upscale(loaded.Bitmap, out int tiles);
+            last = up.Upscale(loaded.Bitmap, model, out int tiles);
             double total = sw.Elapsed.TotalMilliseconds;
             Console.WriteLine($"run {i}: {total:F0} ms, {tiles} tiles, result {(last == null ? "null (" + up.LoadError + ")" : last.Width + "x" + last.Height)}; model load {up.LastLoadMs:F0} ms");
             var b = up.LastBreakdown;

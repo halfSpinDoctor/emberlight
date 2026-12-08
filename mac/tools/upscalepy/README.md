@@ -59,3 +59,24 @@ doesn't fit a 16 GB Mac's memory for calibration, so there is one package per sh
 | 384x256 | 312 | 32.7 / 27.7 (27.1 / 18.4) |
 | 256x384 | 316 | 32.4 / 18.6 (27.3 / 18.3) |
 Work per picture pixel with these four shapes: 1.31 (512 only: 1.64; `plan_waste.py`). 256x384 still has one bad held-out crop (18.6 dB).
+
+## Round 4: PiperSR-2x (ModelPiper, Apache 2.0, 453K parameters) vs our W8A8 Real-ESRGAN
+
+Packages from huggingface.co/ModelPiper/PiperSR-2x go in `piper/` (gitignored with the rest of `*.mlpackage`); `piper_compare.py` runs the test.
+
+Speed (`coremllab/bench`, steady state, Neural Engine): PiperSR 256x256 5.6 ms (85 ms per input megapixel); our W8A8 256x256 20.7 ms (316);
+fp16 Real-ESRGAN 40.6 ms (620). PiperSR is about 3.7x faster than W8A8, and its input is fixed at 256x256 (or 128x128), the same tiling story.
+
+Quality, 32 held-out 512x512 crops shrunk to 256x256 and scaled back up, scored against the original (a task PiperSR is trained for;
+Real-ESRGAN was trained on degraded input and adds detail, so PSNR/SSIM favour PiperSR):
+
+| model | PSNR mean / worst | SSIM | sharpness vs original |
+|---|---|---|---|
+| bicubic | 32.4 / 21.4 | 0.923 | 0.63 |
+| PiperSR-2x | 34.6 / 21.9 | 0.947 | 0.83 |
+| Real-ESRGAN fp16 | 28.7 / 19.7 | 0.870 | 0.83 |
+| Real-ESRGAN W8A8 (ours) | 27.7 / 19.6 | 0.837 | 0.89 |
+
+PiperSR beats our W8A8 on PSNR on all 32 crops. By eye (`out/piper_*.png`): PiperSR looks like a clean, slightly sharper bicubic with
+some ringing on fine texture; Real-ESRGAN gives crisper, higher-contrast edges on objects and cloth but smooths natural texture (sand, grass)
+into a painterly look and shifts colour slightly (W8A8: R -1.6, B +1.0 levels on average).

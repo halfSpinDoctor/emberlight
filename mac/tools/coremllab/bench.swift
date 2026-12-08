@@ -21,7 +21,7 @@ for p in paths {
     if url.pathExtension == "mlpackage" { url = try MLModel.compileModel(at: url) }
     let cfg = MLModelConfiguration(); cfg.computeUnits = units
     let model = try MLModel(contentsOf: url, configuration: cfg)
-    guard let c = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint else { print("\(p): no image input"); continue }
+    guard let inName = model.modelDescription.inputDescriptionsByName.first(where: { $0.value.imageConstraint != nil })?.key, let c = model.modelDescription.inputDescriptionsByName[inName]?.imageConstraint else { print("\(p): no image input"); continue }
   for (w, h) in (sizes.isEmpty ? [(c.pixelsWide, c.pixelsHigh)] : sizes) {
     var pb: CVPixelBuffer?
     CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pb)
@@ -29,7 +29,7 @@ for p in paths {
     let base = CVPixelBufferGetBaseAddress(pb!)!.assumingMemoryBound(to: UInt8.self)
     for i in 0..<(CVPixelBufferGetBytesPerRow(pb!) * h) { base[i] = UInt8((i * 7 + i / 301) & 255) }
     CVPixelBufferUnlockBaseAddress(pb!, [])
-    let input = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: pb!)])
+    let input = try MLDictionaryFeatureProvider(dictionary: [inName: MLFeatureValue(pixelBuffer: pb!)])
     var t = [Double]()
     for i in 0..<(runs + 3) {
         let t0 = ContinuousClock.now

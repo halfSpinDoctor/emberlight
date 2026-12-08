@@ -26,6 +26,10 @@ of the plain interpolation. Zoomed-in views just stretch that bitmap (no second 
 over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremllab`. Since 2026-12-08 the app uses its own conversion of the official
 `RealESRGAN_x2plus` (BSD-3-Clause, Xintao Wang et al.) quantized to W8A8 (`mac/tools/upscalepy`), not the hujaber/huggingface one (that fp16 512 model is no longer used).
 `mac/tools/upscalelab` tests Apple's VTFrameProcessor super-resolution scalers, which need macOS 26 (never run: dev Mac is on 15).
+- **Model choice (Preferences > Upscaling > Model, `MacSettings.UpscaleModel`):** Real-ESRGAN W8A8 (above) or **PiperSR-2x** (ModelPiper, Apache-2.0, 453K parameters,
+  published `PiperSR_2x_256.mlpackage` installed as `PiperSR-2x-256x256.mlpackage`, one 256x256 shape, tensors `input_image`/`output_image`). PiperSR is ~3.7x faster
+  (85 vs 316 ms/MP; 1280x720 in ~130 ms vs ~450 ms in the app) and scores higher against ground truth (34.6 vs 27.7 dB PSNR), but is softer; Real-ESRGAN looks crisper. The
+  user is comparing them by eye (2026-12-07). The disk cache key includes the model. See `tools/upscalepy/README.md` Round 4.
 - **Models:** not in the repo; four fixed-shape W8A8 packages `RealESRGANx2-W8A8-<W>x<H>.mlpackage` for 256x256, 384x384, 384x256 and 256x384 in
   `~/Library/Application Support/Emberlight/Models/` (a compiled `.mlmodelc` is made beside each on first use; a missing shape is simply not used; none = the
   feature quietly does nothing). Built by `mac/tools/upscalepy` (`convert.py WxH`, then `quantize.py ... --calib 32 --bright --tag _br`).

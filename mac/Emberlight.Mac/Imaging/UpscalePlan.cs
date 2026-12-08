@@ -1,5 +1,15 @@
 namespace Emberlight.Mac;
 
+/// <summary>Which network does the upscaling (<see cref="MacSettings.UpscaleModel"/>).</summary>
+public enum UpscaleModel
+{
+    /// <summary>Real-ESRGAN x2plus, 8-bit quantized, in four window shapes: crisper, more "enhanced" look; about 316 ms per input megapixel.</summary>
+    RealEsrgan = 0,
+    /// <summary>PiperSR-2x (ModelPiper, Apache 2.0): a small Neural Engine network, about 4x faster, closer to a clean sharper
+    /// bicubic; one 256x256 window shape.</summary>
+    PiperSR = 1,
+}
+
 /// <summary>How a slide that gets an AI upscale is shown (the global on/off is <see cref="MacSettings.UpscaleEnabled"/>).</summary>
 public enum UpscaleMode
 {

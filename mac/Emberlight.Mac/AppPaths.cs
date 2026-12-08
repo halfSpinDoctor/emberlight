@@ -19,9 +19,13 @@ internal static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "Emberlight", "Models");
 
-    /// <summary>The upscaling model for <paramref name="width"/> x <paramref name="height"/> tiles (RealESRGANx2-W8A8-256x384.mlpackage ...).</summary>
-    public static string UpscaleModelPath(int width, int height) => Path.Combine(UpscaleModelsFolder, $"RealESRGANx2-W8A8-{width}x{height}.mlpackage");
+    /// <summary>The upscaling model for <paramref name="width"/> x <paramref name="height"/> tiles (RealESRGANx2-W8A8-256x384.mlpackage,
+    /// PiperSR-2x-256x256.mlpackage ...).</summary>
+    public static string UpscaleModelPath(UpscaleModel model, int width, int height) => Path.Combine(UpscaleModelsFolder, UpscaleModelName(model, width, height) + ".mlpackage");
+
+    private static string UpscaleModelName(UpscaleModel model, int width, int height)
+        => $"{(model == UpscaleModel.PiperSR ? "PiperSR-2x" : "RealESRGANx2-W8A8")}-{width}x{height}";
 
     /// <summary>Where the compiled form of that model is kept, so it is compiled only once (and again if the package changes).</summary>
-    public static string UpscaleCompiledModelPath(int width, int height) => Path.Combine(UpscaleModelsFolder, $"RealESRGANx2-W8A8-{width}x{height}.mlmodelc");
+    public static string UpscaleCompiledModelPath(UpscaleModel model, int width, int height) => Path.Combine(UpscaleModelsFolder, UpscaleModelName(model, width, height) + ".mlmodelc");
 }

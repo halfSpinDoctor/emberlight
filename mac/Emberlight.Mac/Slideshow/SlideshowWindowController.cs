@@ -893,7 +893,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         var mac = AppDelegate.MacSettings;
         if (!mac.UpscaleEnabled) return "";
-        string line = $"\nupscale: {_upscaleState}   mode {mac.UpscaleMode}, {mac.UpscaleAhead} ahead";
+        string line = $"\nupscale: {_upscaleState}   {mac.UpscaleModel}, mode {mac.UpscaleMode}, {mac.UpscaleAhead} ahead";
         if (!UpscaleService.Shared.IsAvailable) return line;
         var svc = UpscaleService.Shared;
         string last = svc.LastJobName == null ? "none yet" : $"{svc.LastJobMs:0} ms ({svc.LastJobTiles} tiles, {svc.LastJobName})";

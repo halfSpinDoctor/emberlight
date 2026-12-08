@@ -57,6 +57,9 @@ public sealed class MacSettings
     /// ~/Library/Application Support/Emberlight/Models/RealESRGANx2.mlpackage; without it nothing happens.</summary>
     public bool UpscaleEnabled { get; set; } = true;
 
+    /// <summary>Which network upscales (Preferences > Upscaling > Model).</summary>
+    public UpscaleModel UpscaleModel { get; set; } = UpscaleModel.RealEsrgan;
+
     /// <summary>How an upscaled slide is shown; see <see cref="UpscaleMode"/>.</summary>
     public UpscaleMode UpscaleMode { get; set; } = UpscaleMode.FadeIn;
 
@@ -82,6 +85,7 @@ public sealed class MacSettings
 
     public void Sanitize()
     {
+        if (!Enum.IsDefined(UpscaleModel)) UpscaleModel = UpscaleModel.RealEsrgan;
         if ((int)UpscaleMode == 0) UpscaleEnabled = false;   // the first version had an "Off" mode; it became the UpscaleEnabled switch
         if (!Enum.IsDefined(UpscaleMode) || (int)UpscaleMode == 0) UpscaleMode = UpscaleMode.FadeIn;
         if (!(UpscaleMinGain is >= 1 and <= 4)) UpscaleMinGain = UpscalePlan.DefaultMinGain;

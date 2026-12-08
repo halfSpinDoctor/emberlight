@@ -18,15 +18,17 @@ internal sealed class UpscaleService
     /// <summary>Deletes the cache folder, if the service was ever used. Called when the app quits.</summary>
     public static void ShutdownIfCreated() { if (LazyShared.IsValueCreated) LazyShared.Value._cache.Delete(); }
 
-    private static int _warmed;
-    /// <summary>If upscaling is on and the model is there, loads it in the background now (once), so the first picture doesn't
-    /// wait for that. Called when the app starts and when a slideshow opens.</summary>
+    private static int _warmed;   // bit per UpscaleModel already warmed up
+    /// <summary>If upscaling is on and the selected model is there, loads it in the background now (once per model), so the first picture doesn't
+    /// wait for that. Called when the app starts, when a slideshow opens and when the model is changed.</summary>
     public static void WarmUpIfEnabled()
     {
         if (!AppDelegate.MacSettings.UpscaleEnabled) return;
-        if (ImageUpscaler.AvailableShapes().Length == 0) return;
-        if (Interlocked.Exchange(ref _warmed, 1) != 0) return;
-        Task.Run(() => { try { Shared._upscaler.WarmUp(); } catch (Exception ex) { Debug.WriteLine("upscale warm-up failed: " + ex); } });
+        var model = AppDelegate.MacSettings.UpscaleModel;
+        if (!ImageUpscaler.IsInstalled(model)) return;
+        int bit = 1 << (int)model;
+        if ((Interlocked.Or(ref _warmed, bit) & bit) != 0) return;
+        Task.Run(() => { try { Shared._upscaler.WarmUp(model); } catch (Exception ex) { Debug.WriteLine("upscale warm-up failed: " + ex); } });
     }
 
     private sealed class Job
@@ -48,7 +50,7 @@ internal sealed class UpscaleService
     /// <summary>Raised (on any thread) when the queue or the cache changed: a request, a dropped job, a finished upscale.</summary>
     public event Action? Changed;
 
-    public bool IsAvailable => _upscaler.ModelAvailable;
+    public bool IsAvailable => ImageUpscaler.IsInstalled(AppDelegate.MacSettings.UpscaleModel);
     public string? LastError => _upscaler.LoadError;
 
     // Numbers for the slideshow's info overlay.
@@ -69,7 +71,7 @@ internal sealed class UpscaleService
     public int CacheCount => _cache.Count;
 
     /// <summary>The cached upscale of <paramref name="path"/> (a file path), or null.</summary>
-    public string? TryGetCached(string path) => _cache.TryGetFile(path);
+    public string? TryGetCached(string path) => _cache.TryGetFile(path, AppDelegate.MacSettings.UpscaleModel);
 
     public bool IsQueued(string path) { lock (_lock) return _jobs.ContainsKey(path); }
 
@@ -77,7 +79,7 @@ internal sealed class UpscaleService
     /// given, is called on the worker thread with the cache file, or null when it failed or was dropped by <see cref="Retain"/>.</summary>
     public void Request(string path, int priority, Action<string?>? done = null)
     {
-        if (_cache.TryGetFile(path) is { } cached) { done?.Invoke(cached); return; }
+        if (_cache.TryGetFile(path, AppDelegate.MacSettings.UpscaleModel) is { } cached) { done?.Invoke(cached); return; }
         lock (_lock)
         {
             if (_jobs.TryGetValue(path, out var job))
@@ -141,16 +143,17 @@ internal sealed class UpscaleService
 
     private string? Process(Job job)
     {
-        if (_cache.TryGetFile(job.Path) is { } hit) return hit;
+        var model = AppDelegate.MacSettings.UpscaleModel;   // as of now: the cache entry is stored under the model that made it
+        if (_cache.TryGetFile(job.Path, model) is { } hit) return hit;
         var sw = Stopwatch.StartNew();
         // Full resolution: only pictures smaller than the display get here, so this is a small decode.
         var loaded = SlideDecoder.Load(job.Path, 0);
         if (loaded == null) return null;
         // Apply nothing here: EXIF orientation is a separate display transform (see SlideDecoder), and the
         // upscale keeps the picture's own pixel layout, so the same orientation applies to it.
-        using var up = _upscaler.Upscale(loaded.Bitmap, out int tiles);
+        using var up = _upscaler.Upscale(loaded.Bitmap, model, out int tiles);
         if (up == null) return null;
-        string? file = _cache.Store(job.Path, up);
+        string? file = _cache.Store(job.Path, up, model);
         LastJobMs = sw.Elapsed.TotalMilliseconds;
         LastJobTiles = tiles;
         _totalJobMs += LastJobMs; _totalTiles += tiles; TimedJobs++;

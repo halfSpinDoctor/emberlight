@@ -398,6 +398,7 @@ internal static class PreferencesWindow
     // ---- Upscaling tab -------------------------------------------------------------------------------
 
     private const string ModelPageUrl = "https://github.com/xinntao/Real-ESRGAN";
+    private const string PiperPageUrl = "https://huggingface.co/ModelPiper/PiperSR-2x";
 
     private static (NSView View, double Height) BuildUpscalingTab(out Func<(string? error, Action apply)> commit)
     {
@@ -446,11 +447,23 @@ internal static class PreferencesWindow
         layout.Gap(8);
 
         layout.GroupHeader("Model");
-        layout.Note(new ImageUpscaler().ModelAvailable
-            ? "The model is installed."
-            : "The model is not installed, so nothing is upscaled. Put the RealESRGANx2-W8A8 models in ~/Library/Application Support/Emberlight/Models/.", 30);
-        layout.Note("Upscaling uses Real-ESRGAN x2plus by Xintao Wang et al. (BSD-3-Clause), converted to Core ML and quantized to 8 bits for this app.", 30);
+        var modelPopup = layout.LabeledPopUp("Upscaling model:", new[]
+        {
+            "Real-ESRGAN x2plus (sharper, slower)",
+            "PiperSR-2x (about 4 times faster, softer)",
+        });
+        modelPopup.SelectItem((nint)(int)mac.UpscaleModel);
+        modelPopup.ToolTip = "Real-ESRGAN gives crisper, higher-contrast edges but smooths fine texture; PiperSR looks like a clean, slightly sharper normal scaling. " +
+                             "Pictures already upscaled are kept per model, so switching starts afresh.";
+        bool esrganInstalled = ImageUpscaler.IsInstalled(UpscaleModel.RealEsrgan), piperInstalled = ImageUpscaler.IsInstalled(UpscaleModel.PiperSR);
+        layout.Note(esrganInstalled && piperInstalled ? "Both models are installed."
+            : "Installed: " + (esrganInstalled ? "Real-ESRGAN" : "") + (esrganInstalled && piperInstalled ? ", " : "") + (piperInstalled ? "PiperSR" : "") +
+              (!esrganInstalled && !piperInstalled ? "none, so nothing is upscaled" : "") +
+              ". A model that is not installed upscales nothing: put the RealESRGANx2-W8A8-*.mlpackage or PiperSR-2x-256x256.mlpackage files in ~/Library/Application Support/Emberlight/Models/.", 44);
+        layout.Note("Real-ESRGAN x2plus by Xintao Wang et al. (BSD-3-Clause), converted to Core ML and quantized to 8 bits for this app.", 30);
         layout.LinkRow("github.com/xinntao/Real-ESRGAN", ModelPageUrl);
+        layout.Note("PiperSR-2x by ModelPiper (Apache-2.0), used as published.", 18);
+        layout.LinkRow("huggingface.co/ModelPiper/PiperSR-2x", PiperPageUrl);
 
         commit = () =>
         {
@@ -470,6 +483,7 @@ internal static class PreferencesWindow
             return (null, () =>
             {
                 mac.UpscaleEnabled = enabled.State == NSCellStateValue.On;
+                mac.UpscaleModel = (UpscaleModel)(int)modelPopup.IndexOfSelectedItem;
                 mac.UpscaleMinGain = gain;
                 mac.UpscaleMaxMegapixels = megapixels;
                 mac.UpscaleMode = waitRadio.State == NSCellStateValue.On ? UpscaleMode.WaitForIt : UpscaleMode.FadeIn;
