@@ -323,16 +323,18 @@ internal sealed class SlideshowWindowController : NSWindowController
     private async Task JumpToSiblingFolderAsync(int direction)
     {
         if (_closed) return;
-        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 10));
+        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 0));   // stays up until the search is done and the new slide is on screen
         if (_closed || result.Outcome == FolderJumpOutcome.Busy) return;
         if (result.ShouldBeep) AppKitFramework.NSBeep();
         if (result.Target is { } target)
         {
             // Keep a shuffled slideshow shuffled; the new folder starts on its first image and is then shuffled.
+            // The "Next folder…" toast stays up until that slide has loaded; the result message replaces it then.
+            _toastAfterDisplay = result.Message;
             _state.Load(target.Files, 0, _state.RandomMode);   // raises CurrentChanged -> shows the first slide
             FolderJumped?.Invoke(target.Path);
         }
-        if (result.Message is { } message) ShowToast(message);
+        else if (result.Message is { } message) ShowToast(message);
     }
 
     /// <summary>. / , : the first slide of the next or previous subfolder among the slides on show
@@ -592,10 +594,23 @@ internal sealed class SlideshowWindowController : NSWindowController
         UpdateInfo();
     }
 
+    /// <summary>A toast to show once the slide being loaded is on screen (see <see cref="JumpToSiblingFolderAsync"/>).</summary>
+    private string? _toastAfterDisplay;
+
+    private void ShowDeferredToast()
+    {
+        if (_toastAfterDisplay is not { } text) return;
+        _toastAfterDisplay = null;
+        ShowToast(text);
+    }
+
+    /// <param name="seconds">How long it stays; 0 or less = until another toast replaces it.</param>
     private void ShowToast(string text, double seconds = 2.4)
     {
         _toastPanel.Show(text, null, _window.ContentView!.Bounds);
         _toastTimer?.Invalidate();
+        _toastTimer = null;
+        if (seconds <= 0) return;
         _toastTimer = NSTimer.CreateScheduledTimer(TimeSpan.FromSeconds(seconds), _ => _toastPanel.Hidden = true);
     }
 
@@ -648,6 +663,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             _window.Title = "Emberlight";
             _messagePanel.Show(DisplayText.PastEnd(_state.Files.Count), null, _window.ContentView!.Bounds);
             UpdateInfo();
+            ShowDeferredToast();
             return;
         }
 
@@ -668,6 +684,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             if (loaded != null) _preloadCache.Set(path, loaded);
         }
         if (version != _displayVersion) return;
+        ShowDeferredToast();
 
         _current = loaded;
         if (loaded == null)
