@@ -10,7 +10,7 @@
     <AssemblyName>Emberlight</AssemblyName>
     <!-- Keep in step with the Windows app's version (src/Emberlight.App/Emberlight.App.csproj); the About panel
          shows it, plus the git commit the SDK appends to the informational version. -->
-    <Version>0.2.3</Version>
+    <Version>0.3.0</Version>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <!-- Apple silicon only. -->
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
