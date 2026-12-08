@@ -33,7 +33,7 @@ internal static class PreferencesWindow
         var generalTab = BuildGeneralTab(settings, out Func<AppSettings, (string? error, Action apply)> commitGeneral);
         var viewTab = BuildViewTab(settings, out Func<AppSettings, Action> commitView);
         var slideshowTab = BuildSlideshowTab(settings, out Func<AppSettings, (string? error, Action apply)> commitSlideshow);
-        var beatTab = BuildBeatTab(out Func<(string? error, Action apply)> commitBeat);
+        var beatTab = BuildBeatTab(settings, out Func<(string? error, Action apply)> commitBeat);
         var upscaleTab = BuildUpscalingTab(out Func<(string? error, Action apply)> commitUpscale);
         var fileTypesTab = BuildFileTypesTab(types, out Func<bool> anyFileTypeChanged, out Action<ImageFileTypes> commitFileTypes);
 
@@ -327,71 +327,69 @@ internal static class PreferencesWindow
 
     // ---- Beat tab ------------------------------------------------------------------------------------
 
-    /// <summary>Everything about the beat-synced slideshow (B in a slideshow). Mac-only, so these live in
-    /// <see cref="MacSettings"/>, not in Core's AppSettings.</summary>
-    private static (NSView View, double Height) BuildBeatTab(out Func<(string? error, Action apply)> commit)
+    /// <summary>Everything about the beat-synced slideshow (B in a slideshow). Shared with Windows: the values are
+    /// Core's <c>AppSettings.Beat*</c>.</summary>
+    private static (NSView View, double Height) BuildBeatTab(AppSettings settings, out Func<(string? error, Action apply)> commit)
     {
         var layout = new TabLayout(Width);
-        var mac = AppDelegate.MacSettings;
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         string Show(double v) => v.ToString("0.##", culture);
 
         layout.GroupHeader("Tempo");
         var halveBox = layout.NumberRow("Halve tempos above:", "BPM", out _);
-        halveBox.StringValue = Show(mac.BeatHalveAboveBpm);
+        halveBox.StringValue = Show(settings.BeatHalveAboveBpm);
         halveBox.ToolTip = "Above this tempo slides change on every second beat instead of every beat.";
         var windowBox = layout.NumberRow("Average the tempo over:", "seconds", out _);
-        windowBox.StringValue = Show(mac.BeatWindowSeconds);
+        windowBox.StringValue = Show(settings.BeatWindowSeconds);
         windowBox.ToolTip = "How much recent music the tempo estimate looks at (5 to 30 seconds).";
         layout.Gap(8);
 
         layout.GroupHeader("Timing");
         var leadBox = layout.NumberRow("Change slides earlier by:", "ms (negative = later)", out _);
-        leadBox.StringValue = Show(mac.BeatLeadMs);
+        leadBox.StringValue = Show(settings.BeatLeadMs);
         leadBox.ToolTip = "Makes up for the time the next slide takes to appear, and for speakers that delay the sound.";
         var fallbackBox = layout.NumberRow("Without a beat, advance every:", "seconds", out _);
-        fallbackBox.StringValue = Show(mac.BeatFallbackSeconds);
+        fallbackBox.StringValue = Show(settings.BeatFallbackSeconds);
         fallbackBox.ToolTip = "The timer used while no beat is being tracked (silence, speech, the first few seconds).";
         layout.Gap(8);
 
         layout.GroupHeader("Locking onto the music");
         var lockBox = layout.NumberRow("Lock when confidence reaches:", "(0 to 1)", out _);
-        lockBox.StringValue = Show(mac.BeatLockConfidence);
+        lockBox.StringValue = Show(settings.BeatLockConfidence);
         lockBox.ToolTip = "Slides follow the beat once the Confidence value in the info overlay (I) reaches this.";
         var releaseBox = layout.NumberRow("Release when it drops below:", "(0 to 1)", out _);
-        releaseBox.StringValue = Show(mac.BeatReleaseConfidence);
+        releaseBox.StringValue = Show(settings.BeatReleaseConfidence);
         releaseBox.ToolTip = "Slides go back to the timer when Confidence falls below this. Keep it at or below the lock value.";
         layout.Gap(8);
 
         layout.GroupHeader("Debugging");
         var showDebug = layout.Checkbox("Show beat details in the info overlay (I)");
-        showDebug.State = mac.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
+        showDebug.State = settings.BeatShowDebug ? NSCellStateValue.On : NSCellStateValue.Off;
 
         commit = () =>
         {
-            if (!TryBeatNumber(halveBox.StringValue, 60, 300, out double halveAbove))
+            if (!PreferencesInput.TryParseInRange(halveBox.StringValue, culture, 60, 300, out double halveAbove))
                 return ("The tempo limit must be a number from 60 to 300 BPM.", () => { });
-            if (!TryBeatNumber(windowBox.StringValue, 5, 30, out double window))
+            if (!PreferencesInput.TryParseInRange(windowBox.StringValue, culture, 5, 30, out double window))
                 return ("The tempo averaging time must be from 5 to 30 seconds.", () => { });
-            if (!TryBeatNumber(leadBox.StringValue, -500, 500, out double lead))
+            if (!PreferencesInput.TryParseInRange(leadBox.StringValue, culture, -500, 500, out double lead))
                 return ("The slide timing offset must be from -500 to 500 ms.", () => { });
-            if (!TryBeatNumber(fallbackBox.StringValue, 0.1, 30, out double fallback))
+            if (!PreferencesInput.TryParseInRange(fallbackBox.StringValue, culture, 0.1, 30, out double fallback))
                 return ("The fallback time must be from 0.1 to 30 seconds.", () => { });
-            if (!TryBeatNumber(lockBox.StringValue, 0.01, 1, out double lockAt))
+            if (!PreferencesInput.TryParseInRange(lockBox.StringValue, culture, 0.01, 1, out double lockAt))
                 return ("The lock confidence must be a number from 0.01 to 1.", () => { });
-            if (!TryBeatNumber(releaseBox.StringValue, 0.01, 1, out double releaseBelow) || releaseBelow > lockAt)
+            if (!PreferencesInput.TryParseInRange(releaseBox.StringValue, culture, 0.01, 1, out double releaseBelow) || releaseBelow > lockAt)
                 return ("The release confidence must be from 0.01 up to the lock confidence.", () => { });
 
             return (null, () =>
             {
-                mac.BeatHalveAboveBpm = halveAbove;
-                mac.BeatWindowSeconds = window;
-                mac.BeatLeadMs = lead;
-                mac.BeatFallbackSeconds = fallback;
-                mac.BeatLockConfidence = lockAt;
-                mac.BeatReleaseConfidence = releaseBelow;
-                mac.BeatShowDebug = showDebug.State == NSCellStateValue.On;
-                mac.Sanitize();
+                settings.BeatHalveAboveBpm = halveAbove;
+                settings.BeatWindowSeconds = window;
+                settings.BeatLeadMs = lead;
+                settings.BeatFallbackSeconds = fallback;
+                settings.BeatLockConfidence = lockAt;
+                settings.BeatReleaseConfidence = releaseBelow;
+                settings.BeatShowDebug = showDebug.State == NSCellStateValue.On;
             });
         };
         return layout.Finish();

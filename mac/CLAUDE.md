@@ -82,8 +82,9 @@ was done against real tracks with `tools/beatlab` and `tools/pycompare`.
 - **Moved to Core, 2026-12-08:** the Windows version got beat sync too, and the shared logic (`Fft`, `OnsetEnvelope`, `BeatTracker`,
   `BeatAnalyzer`, `BeatDiagnostics`, `BeatEngine`, `BeatText`, `ISystemAudioSource`) now lives in `src/Emberlight.Core/Audio/` (merged
   from `main`; the Mac copies and `BeatTests` were deleted). Changes to the tracker are generic Core changes: make them on `main` first.
-  `BeatText.DebugLines` has an overload taking plain numbers because `MacSettings` isn't an `AppSettings`; Mac builds its `BeatOptions` by
-  hand from `MacSettings` (the settings classes stay separate on purpose).
+  The beat settings are Core's `AppSettings.Beat*` (saved in the shared `settings.json`), used directly: Mac's Preferences > Beat tab edits
+  them and the slideshow uses `BeatText.OptionsFrom`/`DebugLines(snapshot, settings)`. The `Beat*` properties that `MacSettings` used to
+  have were deleted, with no migration (a tuned value in an old `mac-settings.json` is just ignored).
 - **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
   CoreAudio + `objc_msgSend` for `CATapDescription` - the .NET bindings don't cover it; needs `AllowUnsafeBlocks`),
   implementing Core's `ISystemAudioSource` (it turns missing-framework errors into `InvalidOperationException`, which
@@ -179,7 +180,7 @@ was done against real tracks with `tools/beatlab` and `tools/pycompare`.
   curves, candidates, tracked tempo, halving limit, lock/release confidence lines), and a footer (phase, lead, level, SILENT).
   The FFT spectrum and onset-strength graphs were removed 2026-12-02 (the user found them unhelpful); `BeatDiagnostics` still
   carries their data. Drawing is CoreGraphics in code; not yet seen in a live slideshow with the new layout.
-- **Settings** (`MacSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
+- **Settings** (Core's `AppSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
   `BeatFallbackSeconds` 0.5, `BeatLeadMs` 100 (changed from 0 on 2026-12-08 to match Windows; a saved settings file keeps its own value; positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
   merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio

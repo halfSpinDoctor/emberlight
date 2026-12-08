@@ -489,9 +489,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         }
         if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
 
-        var mac = AppDelegate.MacSettings;
-        var engine = BeatEngine.TryStart(() => new SystemAudioTap(), new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds,
-            mac.BeatLeadMs / 1000, mac.BeatLockConfidence, mac.BeatReleaseConfidence), out string? error);
+        var engine = BeatEngine.TryStart(() => new SystemAudioTap(), BeatText.OptionsFrom(_settings), out string? error);
         if (engine == null)
         {
             ShowToast("Beat sync unavailable: " + error, 6);
@@ -500,7 +498,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _beat = engine;
         _beat.AdvanceDue += () => BeginInvokeOnMainThread(OnBeat);
         _intervalBeforeBeat = _state.AutoAdvanceSeconds;
-        _state.SetAutoAdvance(mac.BeatFallbackSeconds);
+        _state.SetAutoAdvance(_settings.BeatFallbackSeconds);
         // The debug lines in the info overlay (I) change many times a second.
         _beatInfoTimer = NSTimer.CreateScheduledTimer(0.25, true, _ => { if (_overlay.ShowsInfo) UpdateInfo(); });
         ShowToast("Beat sync on (I shows the details)");
@@ -553,9 +551,8 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// the tuning needs them.</summary>
     private string BeatDebugText()
     {
-        var mac = AppDelegate.MacSettings;
-        if (_beat == null || !mac.BeatShowDebug) return "";
-        return BeatText.DebugLines(_beat.Snapshot(), mac.BeatHalveAboveBpm, mac.BeatFallbackSeconds, mac.BeatLeadMs);
+        if (_beat == null || !_settings.BeatShowDebug) return "";
+        return BeatText.DebugLines(_beat.Snapshot(), _settings);
     }
 
     private void SetAutoAdvance(double seconds)
