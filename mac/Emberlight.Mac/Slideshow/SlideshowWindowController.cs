@@ -751,7 +751,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         var mac = AppDelegate.MacSettings;
         if (!mac.UpscaleEnabled) return "off";
-        if (!UpscaleService.Shared.IsAvailable) return "model missing (" + AppPaths.UpscaleModelPath + ")";
+        if (!UpscaleService.Shared.IsAvailable) return "model missing (" + AppPaths.UpscaleModelsFolder + ")";
         var (ow, oh) = orientation.ApplyToSize(info.PixelWidth, info.PixelHeight);
         var b = _window.ContentView!.Bounds;
         var verdict = UpscalePlan.Evaluate(ow, oh, b.Width, b.Height, _window.BackingScaleFactor, _settings.SlideshowScaleUp,

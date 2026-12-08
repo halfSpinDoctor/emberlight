@@ -24,7 +24,7 @@ internal sealed class UpscaleService
     public static void WarmUpIfEnabled()
     {
         if (!AppDelegate.MacSettings.UpscaleEnabled) return;
-        if (!Directory.Exists(AppPaths.UpscaleModelPath) && !Directory.Exists(AppPaths.UpscaleCompiledModelPath)) return;
+        if (ImageUpscaler.AvailableShapes().Length == 0) return;
         if (Interlocked.Exchange(ref _warmed, 1) != 0) return;
         Task.Run(() => { try { Shared._upscaler.WarmUp(); } catch (Exception ex) { Debug.WriteLine("upscale warm-up failed: " + ex); } });
     }

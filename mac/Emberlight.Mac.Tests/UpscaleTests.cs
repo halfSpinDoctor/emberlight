@@ -119,6 +119,67 @@ internal static class UpscaleTests
         });
         T.Run("a margin that leaves no room is refused", () => T.Throws<ArgumentException>(() => UpscalePlan.Axis(100, 64, 32)));
 
+        T.Group("UpscalePlan.Choose");
+        var shapes = new[] { (256, 256), (384, 384), (384, 256), (256, 384) };
+        T.Run("a picture that fits a shape exactly gets that shape and one run", () =>
+        {
+            foreach (var (sw, sh) in shapes)
+            {
+                var l = UpscalePlan.Choose(sw, sh, shapes, 8);
+                T.Eq((sw, sh), (l.TileWidth, l.TileHeight)); T.Eq(1, l.Tiles.Count);
+            }
+        });
+        T.Run("a small picture gets a small window, not a padded big one", () =>
+        {
+            var a = UpscalePlan.Choose(100, 80, shapes, 8); T.Eq((256, 256), (a.TileWidth, a.TileHeight));
+            var b = UpscalePlan.Choose(300, 300, shapes, 8); T.Eq((384, 384), (b.TileWidth, b.TileHeight));
+        });
+        T.Run("landscape and portrait pictures get windows of their own orientation", () =>
+        {
+            var l = UpscalePlan.Choose(380, 250, shapes, 8); T.Eq((384, 256), (l.TileWidth, l.TileHeight));
+            var p = UpscalePlan.Choose(250, 380, shapes, 8); T.Eq((256, 384), (p.TileWidth, p.TileHeight));
+        });
+        T.Run("never costs more than any single shape, and every pixel is still kept once", () =>
+        {
+            var rng = new Random(5);
+            for (int i = 0; i < 200; i++)
+            {
+                int w = rng.Next(1, 2200), h = rng.Next(1, 1600);
+                var l = UpscalePlan.Choose(w, h, shapes, 8);
+                long cost = (long)l.Tiles.Count * l.TileWidth * l.TileHeight;
+                foreach (var (sw, sh) in shapes)
+                    T.True(cost <= (long)UpscalePlan.Tiles(w, h, sw, sh, 8).Count * sw * sh, $"{w}x{h}: {l.TileWidth}x{l.TileHeight} costs more than {sw}x{sh}");
+                if (i % 20 == 0)
+                {
+                    var seen = new int[w * h];
+                    foreach (var t in l.Tiles)
+                        for (int y = t.KeepY; y < t.KeepY + t.KeepHeight; y++) for (int x = t.KeepX; x < t.KeepX + t.KeepWidth; x++) seen[y * w + x]++;
+                    T.True(seen.All(n => n == 1), $"{w}x{h}: some pixel kept 0 or 2+ times");
+                }
+            }
+        });
+        T.Run("rectangular windows keep every kept pixel at least the margin inside its window", () =>
+        {
+            foreach (var (w, h) in new[] { (1280, 853), (853, 1280), (1600, 1200), (1000, 667) })
+            {
+                var l = UpscalePlan.Choose(w, h, shapes, 8);
+                foreach (var t in l.Tiles)
+                {
+                    T.True(t.KeepX == 0 || t.KeepX - t.WindowX >= 8, $"{w}x{h}: left margin");
+                    T.True(t.KeepX + t.KeepWidth == w || t.WindowX + l.TileWidth - (t.KeepX + t.KeepWidth) >= 8, $"{w}x{h}: right margin");
+                    T.True(t.KeepY == 0 || t.KeepY - t.WindowY >= 8, $"{w}x{h}: top margin");
+                    T.True(t.KeepY + t.KeepHeight == h || t.WindowY + l.TileHeight - (t.KeepY + t.KeepHeight) >= 8, $"{w}x{h}: bottom margin");
+                }
+            }
+        });
+        T.Run("on a tie the layout with fewer runs wins", () =>
+        {
+            // 1280x720: 8 windows of 384x384 (cost 1,179,648) is beaten or matched by the rectangles; whichever wins costs no more and runs no more times
+            var l = UpscalePlan.Choose(1280, 720, shapes, 8);
+            T.True(l.Tiles.Count <= 8, "more runs than the 384 squares need");
+        });
+        T.Run("no shapes is refused", () => T.Throws<ArgumentException>(() => UpscalePlan.Choose(10, 10, Array.Empty<(int, int)>(), 8)));
+
         T.Group("UpscalePlan.LookAhead");
         // slides "a".."j"; the predicate says which ones qualify
         var slides = "abcdefghij".Select(c => c.ToString()).ToList();

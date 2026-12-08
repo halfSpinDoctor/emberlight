@@ -19,22 +19,23 @@ rules.
   plus the Image menu's EXIF rotate and dropping files/folders onto the window (ported 2026-12-03, same section). Every
   file command Windows has is now on the Mac.
 
-## AI upscaling of small slides (branch `upscale`, started 2026-12-07) - NOT yet tried in the running app
+## AI upscaling of small slides (branch `upscale`, started 2026-12-07) - the new W8A8 models are not yet tried in the running slideshow
 Pictures smaller than the display (in display pixels, `UpscalePlan.ShouldUpscale`; still images only, never GIFs, not at
 actual size, not above `UpscaleMaxMegapixels` (2.5), and only when the slideshow would enlarge the picture by at least `UpscaleMinGain` (1.4x, display pixels per picture pixel; `UpscalePlan.Evaluate` returns the reason, shown in the `I` overlay)) are upscaled 2x by Core ML Real-ESRGAN on the Neural Engine and shown instead
-of the plain interpolation. Zoomed-in views just stretch that bitmap (no second upscale). The user chose the RealESRGANx2
-model (Apache-2.0, huggingface.co/hujaber/mixme-photoedit-models) over x4plus (5x slower, painterlier) after benchmarking with
-`mac/tools/coremllab` (M4: ~157 ms per 512 px tile on the Neural Engine, 720p -> 1440p in ~1 s; GPU 4x, CPU 7x slower).
+of the plain interpolation. Zoomed-in views just stretch that bitmap (no second upscale). The user chose the x2 model
+over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremllab`. Since 2026-12-08 the app uses its own conversion of the official
+`RealESRGAN_x2plus` (BSD-3-Clause, Xintao Wang et al.) quantized to W8A8 (`mac/tools/upscalepy`), not the hujaber/huggingface one (that fp16 512 model is no longer used).
 `mac/tools/upscalelab` tests Apple's VTFrameProcessor super-resolution scalers, which need macOS 26 (never run: dev Mac is on 15).
-- **Model:** not in the repo; put `RealESRGANx2.mlpackage` in `~/Library/Application Support/Emberlight/Models/` (compiled
-  copy `RealESRGANx2.mlmodelc` is made beside it on first use, ~2.7 s). Without it the feature quietly does nothing.
-- **Files:** `Imaging/ImageUpscaler.cs` (512 px windows laid out by `UpscalePlan.Axis`: as few as keep >= 8 px of margin, spread evenly inside the picture; the model is ~94% of the time, ~160 ms per window), `Imaging/UpscaleCache.cs`
+- **Models:** not in the repo; four fixed-shape W8A8 packages `RealESRGANx2-W8A8-<W>x<H>.mlpackage` for 256x256, 384x384, 384x256 and 256x384 in
+  `~/Library/Application Support/Emberlight/Models/` (a compiled `.mlmodelc` is made beside each on first use; a missing shape is simply not used; none = the
+  feature quietly does nothing). Built by `mac/tools/upscalepy` (`convert.py WxH`, then `quantize.py ... --calib 32 --bright --tag _br`).
+- **Files:** `Imaging/ImageUpscaler.cs` (`UpscalePlan.Choose` picks the shape with the least work = windows x area; `Axis` lays windows out: as few as keep >= 8 px of margin, spread evenly inside the picture; the model is ~94% of the time, ~21-50 ms per window), `Imaging/UpscaleCache.cs`
   (PNGs in `$TMPDIR/Emberlight-upscale/pid-N`, deleted at quit, orphans of crashed runs swept at start, size limit via
   `SizeBudgetLru`, default 1 GB, key = path + mtime + size), `Slideshow/UpscaleService.cs` (one worker thread, priority queue,
   `Retain` drops jobs for slides the user left), hooks in `SlideshowWindowController.DisplayCurrentAsync`/`Preload`,
   `SlideImageView.CrossfadeTo`. Pure logic is unit tested (`UpscaleTests`); the Core ML and UI parts are not.
 - **Settings:** everything is in **Preferences > Upscaling** (global on/off `UpscaleEnabled`, min gain, megapixel cap, fade vs wait + their
-  times, look-ahead, cache size, and the model credit with a link to huggingface.co/hujaber/mixme-photoedit-models); the Slideshow menu
+  times, look-ahead, cache size, and the model credit with a link to github.com/xinntao/Real-ESRGAN); the Slideshow menu
   keeps three quick items (on/off, how it appears, look-ahead). Saved in mac-settings.json. The cache size is read at start-up only.
 - **Modes** (`UpscaleMode`): "Show Now, Fade to Upscaled" (plain picture first, cross-fade when ready, `UpscaleFadeMs`; a cached upscale is
   shown from the start with no fade); "Wait for Upscaled" (previous slide stays up for at most `UpscaleWaitMs`, then as the fade mode). The
@@ -48,6 +49,14 @@ model (Apache-2.0, huggingface.co/hujaber/mixme-photoedit-models) over x4plus (5
 - **Speed (M4, measured 2026-12-07):** ~0.8 s per megapixel of source: 720p 1.1 s, 1080p 1.9 s, 2000x1500 1.9 s (12 windows). Batching and a second
   Neural Engine instance don't help (ANE already saturated); ANE + GPU together gains only ~13%. The model is warmed up at launch and
   when a slideshow opens (`UpscaleService.WarmUpIfEnabled`). The compact RealESRGAN-x4v3 (2.2 MB) was benchmarked too and is *not* faster: 91 ms per 256 px tile on the ANE (106 ms GPU) = 2.2 s for 720p->1440p vs 1.0 s for the x2 model, so it was dropped.
+- **Speeding it up further (2026-12-07/08, details in `tools/upscalepy/README.md`):** the old model was 100% on the ANE already; `fastPrediction`/`.all` changed nothing.
+  The user kept the Real-ESRGAN x2 model and asked for other input sizes and W8A8. Findings: ANE cost is flat per pixel (~640 ms/MP fp16) whatever the input
+  size, so other sizes only cut waste (work per picture pixel 1.64 with 512 only -> 1.31 with the four shapes); **W8A8 is ~2x faster on the ANE (~315-340 ms/MP)**
+  with ~33 dB PSNR vs fp16 on held-out family photos (the user judged the worst crops fine, slightly washed colours). Gotchas: calibrate on *bright* crops too
+  (`--bright`; plain random crops clipped highlights: 27 dB mean/18 dB worst became 33/28), weights-only int8 gives no speed, `RangeDim` models run ~15x slower
+  (off the ANE), an enumerated-shape W8A8 model never finished loading (ANECompilerService wedged, had to be restarted by the user), 512 W8A8 calibration doesn't
+  fit a 16 GB Mac's memory. Result in the app (`--upscale-test`): 1280x720 -> 2560x1440 in ~0.55 s, 1920x1080 in ~0.8 s, 2000x1500 -> 4000x3000 in ~1.5 s.
+  PiperSR-2x (CC-BY-4.0) was found as another fast option but is not tried.
 - `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
 
 ## Beat sync (B in the slideshow) - added 2026-11-30

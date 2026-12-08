@@ -7,58 +7,67 @@ using System.Runtime.InteropServices;
 namespace Emberlight.Mac;
 
 /// <summary>
-/// AI upscaling of a still picture by 2x with a Core ML Real-ESRGAN model (RealESRGANx2: a 512 x 512 BGRA image in,
-/// 1024 x 1024 out), run on the Neural Engine (<c>CPUAndNeuralEngine</c>; measured about 4x faster than the GPU and 7x
-/// faster than the CPU on an M4: ~160 ms per tile). The model only takes one fixed size, so the picture is cut into
-/// tiles that overlap by a margin (<see cref="UpscalePlan.Tiles"/>), each tile is run, and the middles are put back together.
+/// AI upscaling of a still picture by 2x with a Core ML Real-ESRGAN x2plus model (a BGRA image in, twice the size out;
+/// 8-bit weights and activations, converted by mac/tools/upscalepy), run on the Neural Engine (<c>CPUAndNeuralEngine</c>; about
+/// 4x faster than the GPU and 7x faster than the CPU on an M4). There is a model per window shape (256x256, 384x384, 384x256, 256x384), so the picture is cut
+/// into the cheapest layout of tiles that overlap by a margin (<see cref="UpscalePlan.Choose"/>), each tile is run, and the middles are put back together.
 ///
-/// The model file isn't in the repository: put it at <see cref="AppPaths.UpscaleModelPath"/>. It is compiled
+/// The model file isn't in the repository: put them in <see cref="AppPaths.UpscaleModelsFolder"/>, one per window shape (<see cref="AppPaths.UpscaleModelPath"/>); a shape whose model is missing is not used. Each is compiled
 /// (Core ML's own compiler) the first time and the compiled copy kept beside it. One call at a time (the Neural
 /// Engine is one device): callers serialise through <see cref="UpscaleService"/>.
 /// </summary>
 internal sealed class ImageUpscaler
 {
-    public const int Tile = 512, Factor = 2;
+    /// <summary>The window shapes (width, height) there are models for. 512 was dropped: these four cover pictures about as
+    /// efficiently (measured: 1.31 times the picture's pixels in model work, the same as with 512) and a 512 model could not be
+    /// quantized on a 16 GB Mac.</summary>
+    public static readonly (int Width, int Height)[] TileShapes = { (256, 256), (384, 384), (384, 256), (256, 384) };
+    public const int Factor = 2;
     /// <summary>Picture around every kept pixel inside its tile, in source pixels (Real-ESRGAN's own tiling uses 10); the
     /// layout adds more when the picture's size leaves room (<see cref="UpscalePlan.Axis"/>).</summary>
     public const int MinMargin = 8;
 
-    private MLModel? _model;
+    private readonly Dictionary<(int, int), MLModel> _models = new();
     private readonly object _loadLock = new();
-    private CVPixelBuffer? _input;
+    private readonly Dictionary<(int, int), CVPixelBuffer> _inputs = new();
 
-    public bool ModelAvailable => Directory.Exists(AppPaths.UpscaleModelPath) || Directory.Exists(AppPaths.UpscaleCompiledModelPath);
+    /// <summary>The window shapes whose model is installed (package or compiled copy).</summary>
+    public static (int Width, int Height)[] AvailableShapes() => TileShapes
+        .Where(t => Directory.Exists(AppPaths.UpscaleModelPath(t.Width, t.Height)) || Directory.Exists(AppPaths.UpscaleCompiledModelPath(t.Width, t.Height))).ToArray();
+    public bool ModelAvailable => AvailableShapes().Length > 0;
     public string? LoadError { get; private set; }
     /// <summary>Milliseconds the last model load (including compiling it the first time) took.</summary>
     public double LastLoadMs { get; private set; }
     /// <summary>Where the last <see cref="Upscale"/> spent its time (ms): reading the pixels, filling the model's inputs,
     /// the model itself, copying its outputs, and making the result picture.</summary>
     public (double Read, double Fill, double Predict, double Copy, double Make) LastBreakdown { get; private set; }
+    /// <summary>Window shape (pixels) the last <see cref="Upscale"/> used.</summary>
+    public (int Width, int Height) LastTileShape { get; private set; }
 
-    private MLModel? GetModel()
+    private MLModel? GetModel((int Width, int Height) shape)
     {
         lock (_loadLock)
         {
-            if (_model != null) return _model;
+            if (_models.TryGetValue(shape, out var cached)) return cached;
             try
             {
                 var sw = Stopwatch.StartNew();
-                string compiled = AppPaths.UpscaleCompiledModelPath;
+                string compiled = AppPaths.UpscaleCompiledModelPath(shape.Width, shape.Height), package = AppPaths.UpscaleModelPath(shape.Width, shape.Height);
                 bool stale = !Directory.Exists(compiled) ||
-                             (Directory.Exists(AppPaths.UpscaleModelPath) &&
-                              Directory.GetLastWriteTimeUtc(AppPaths.UpscaleModelPath) > Directory.GetLastWriteTimeUtc(compiled));
+                             (Directory.Exists(package) && Directory.GetLastWriteTimeUtc(package) > Directory.GetLastWriteTimeUtc(compiled));
                 if (stale)
                 {
-                    var tmp = MLModel.CompileModel(NSUrl.FromFilename(AppPaths.UpscaleModelPath), out NSError? cerr);
+                    var tmp = MLModel.CompileModel(NSUrl.FromFilename(package), out NSError? cerr);
                     if (tmp == null) { LoadError = "compile failed: " + cerr?.LocalizedDescription; return null; }
                     if (Directory.Exists(compiled)) Directory.Delete(compiled, true);
                     Directory.Move(tmp.Path!, compiled);
                 }
                 var config = new MLModelConfiguration { ComputeUnits = MLComputeUnits.CPUAndNeuralEngine };
-                _model = MLModel.Create(NSUrl.FromFilename(compiled), config, out NSError? err);
-                if (_model == null) LoadError = "load failed: " + err?.LocalizedDescription;
+                var model = MLModel.Create(NSUrl.FromFilename(compiled), config, out NSError? err);
+                if (model == null) LoadError = "load failed: " + err?.LocalizedDescription;
+                else _models[shape] = model;
                 LastLoadMs = sw.Elapsed.TotalMilliseconds;
-                return _model;
+                return model;
             }
             catch (Exception ex)
             {
@@ -74,9 +83,13 @@ internal sealed class ImageUpscaler
     /// Neural Engine setting itself up (seconds). Safe to call from any thread, once or repeatedly.</summary>
     public void WarmUp()
     {
-        var rgba = new byte[64 * 64 * 4];
-        using var tiny = MakeImage(rgba, 64, 64);
-        using var result = Upscale(tiny, out int unused);
+        // one run per window shape: each has its own model, and the Neural Engine sets itself up for each separately
+        foreach (var (tw, th) in AvailableShapes())
+        {
+            var rgba = new byte[tw * th * 4];
+            using var blank = MakeImage(rgba, tw, th);
+            using var result = Upscale(blank, out int unused);
+        }
     }
 
     /// <summary>Upscales <paramref name="source"/> by <see cref="Factor"/>; null if the model can't be used (see <see cref="LoadError"/>).
@@ -89,8 +102,8 @@ internal sealed class ImageUpscaler
     private unsafe CGImage? UpscaleLocked(CGImage source, out int tileCount, CancellationToken cancel)
     {
         tileCount = 0;
-        var model = GetModel();
-        if (model == null) return null;
+        var shapes = AvailableShapes();
+        if (shapes.Length == 0) return null;
         int w = (int)source.Width, h = (int)source.Height;
         var sw = Stopwatch.StartNew();
         double fill = 0, predict = 0, copy = 0;
@@ -98,20 +111,26 @@ internal sealed class ImageUpscaler
         double read = sw.Elapsed.TotalMilliseconds;
         if (src == null) return null;
 
-        _input ??= new CVPixelBuffer(Tile, Tile, CVPixelFormatType.CV32BGRA,
-            new CVPixelBufferAttributes { AllocateWithIOSurface = true });
+        var layout = UpscalePlan.Choose(w, h, shapes, MinMargin);
+        var shape = (layout.TileWidth, layout.TileHeight);
+        var model = GetModel(shape);
+        if (model == null) return null;
+        if (!_inputs.TryGetValue(shape, out var input))
+            _inputs[shape] = input = new CVPixelBuffer(layout.TileWidth, layout.TileHeight, CVPixelFormatType.CV32BGRA,
+                new CVPixelBufferAttributes { AllocateWithIOSurface = true });
         int ow = w * Factor, oh = h * Factor;
         var dst = new byte[ow * oh * 4];
-        var tiles = UpscalePlan.Tiles(w, h, Tile, MinMargin);
+        var tiles = layout.Tiles;
         tileCount = tiles.Count;
+        LastTileShape = shape;
 
         foreach (var t in tiles)
         {
             if (cancel.IsCancellationRequested) return null;
             sw.Restart();
-            FillInput(_input, src, w, h, t.WindowX, t.WindowY);
+            FillInput(input, src, w, h, layout.TileWidth, layout.TileHeight, t.WindowX, t.WindowY);
             fill += sw.Elapsed.TotalMilliseconds; sw.Restart();
-            using var inputValue = MLFeatureValue.Create(_input);
+            using var inputValue = MLFeatureValue.Create(input);
             using var provider = new MLDictionaryFeatureProvider(new NSDictionary<NSString, NSObject>(new NSString("image"), inputValue), out NSError? derr);
             using var result = model.GetPrediction(provider, out NSError? perr);
             if (result == null) { LoadError = "prediction failed: " + (perr ?? derr)?.LocalizedDescription; return null; }
@@ -142,19 +161,19 @@ internal sealed class ImageUpscaler
         return buf;
     }
 
-    /// <summary>Fills the model's BGRA input with the Tile x Tile window at (x0, y0); pixels outside the picture (only when it is smaller than the window) repeat the edge.</summary>
-    private static unsafe void FillInput(CVPixelBuffer pb, byte[] src, int w, int h, int x0, int y0)
+    /// <summary>Fills the model's BGRA input with the tileW x tileH window at (x0, y0); pixels outside the picture (only when it is smaller than the window) repeat the edge.</summary>
+    private static unsafe void FillInput(CVPixelBuffer pb, byte[] src, int w, int h, int tileW, int tileH, int x0, int y0)
     {
         pb.Lock(CVPixelBufferLock.None);
         try
         {
             byte* baseAddr = (byte*)pb.BaseAddress;
             int bpr = (int)pb.BytesPerRow;
-            for (int y = 0; y < Tile; y++)
+            for (int y = 0; y < tileH; y++)
             {
                 int sy = Math.Clamp(y0 + y, 0, h - 1);
                 byte* row = baseAddr + y * bpr;
-                for (int x = 0; x < Tile; x++)
+                for (int x = 0; x < tileW; x++)
                 {
                     int si = (sy * w + Math.Clamp(x0 + x, 0, w - 1)) * 4;
                     row[x * 4] = src[si + 2]; row[x * 4 + 1] = src[si + 1]; row[x * 4 + 2] = src[si]; row[x * 4 + 3] = 255;

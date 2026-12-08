@@ -1,0 +1,22 @@
+# Python environment for re-converting the upscaling model (RealESRGAN_x2plus) to Core ML with other input
+# sizes, and for trying W8A8 (int8 weights + activations) quantization. See README.md.
+# PyTorch is pinned to the version coremltools 9.0 was tested with (newer ones may convert wrongly or not at all).
+[workspace]
+name = "upscalepy"
+channels = ["conda-forge"]
+platforms = ["osx-arm64"]
+
+[dependencies]
+python = "3.12.*"
+
+# Everything else comes from PyPI on purpose: conda-forge's numpy/scipy use an OpenBLAS that loads conda's own OpenMP runtime,
+# which clashes with the one PyTorch bundles ("OMP: Error #15: libomp.dylib already initialized").
+[pypi-dependencies]
+torch = "==2.7.0"
+coremltools = "==9.0"
+numpy = "*"
+scipy = "*"       # comparison scripts and quality metrics
+pillow = "*"      # reading and writing the test pictures
+
+[tasks]
+check = "python check_env.py"

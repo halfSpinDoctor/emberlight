@@ -1,0 +1,9 @@
+.pixi/
+__pycache__/
+# model weights, converted packages and test pictures made by the scripts
+weights/
+out/
+*.mlpackage
+*.mlmodelc
+*.pth
+photos/

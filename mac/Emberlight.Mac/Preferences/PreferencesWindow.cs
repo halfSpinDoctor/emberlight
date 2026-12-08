@@ -397,7 +397,7 @@ internal static class PreferencesWindow
 
     // ---- Upscaling tab -------------------------------------------------------------------------------
 
-    private const string ModelPageUrl = "https://huggingface.co/hujaber/mixme-photoedit-models";
+    private const string ModelPageUrl = "https://github.com/xinntao/Real-ESRGAN";
 
     private static (NSView View, double Height) BuildUpscalingTab(out Func<(string? error, Action apply)> commit)
     {
@@ -448,9 +448,9 @@ internal static class PreferencesWindow
         layout.GroupHeader("Model");
         layout.Note(new ImageUpscaler().ModelAvailable
             ? "The model is installed."
-            : "The model is not installed, so nothing is upscaled. Put RealESRGANx2.mlpackage in ~/Library/Application Support/Emberlight/Models/.", 30);
-        layout.Note("Upscaling uses RealESRGAN x2, converted to Core ML by hujaber (Apache-2.0), from Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause).", 30);
-        layout.LinkRow("huggingface.co/hujaber/mixme-photoedit-models", ModelPageUrl);
+            : "The model is not installed, so nothing is upscaled. Put the RealESRGANx2-W8A8 models in ~/Library/Application Support/Emberlight/Models/.", 30);
+        layout.Note("Upscaling uses Real-ESRGAN x2plus by Xintao Wang et al. (BSD-3-Clause), converted to Core ML and quantized to 8 bits for this app.", 30);
+        layout.LinkRow("github.com/xinntao/Real-ESRGAN", ModelPageUrl);
 
         commit = () =>
         {

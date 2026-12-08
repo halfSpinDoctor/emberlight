@@ -14,13 +14,14 @@ internal static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "Emberlight", "mac-settings.json");
 
-    /// <summary>The Core ML upscaling model (not part of the repository; see Imaging/ImageUpscaler.cs).</summary>
-    public static string UpscaleModelPath { get; } = Path.Combine(
+    /// <summary>Folder for the Core ML upscaling models (not part of the repository; see Imaging/ImageUpscaler.cs).</summary>
+    public static string UpscaleModelsFolder { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Library", "Application Support", "Emberlight", "Models", "RealESRGANx2.mlpackage");
+        "Library", "Application Support", "Emberlight", "Models");
+
+    /// <summary>The upscaling model for <paramref name="width"/> x <paramref name="height"/> tiles (RealESRGANx2-W8A8-256x384.mlpackage ...).</summary>
+    public static string UpscaleModelPath(int width, int height) => Path.Combine(UpscaleModelsFolder, $"RealESRGANx2-W8A8-{width}x{height}.mlpackage");
 
     /// <summary>Where the compiled form of that model is kept, so it is compiled only once (and again if the package changes).</summary>
-    public static string UpscaleCompiledModelPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Library", "Application Support", "Emberlight", "Models", "RealESRGANx2.mlmodelc");
+    public static string UpscaleCompiledModelPath(int width, int height) => Path.Combine(UpscaleModelsFolder, $"RealESRGANx2-W8A8-{width}x{height}.mlmodelc");
 }

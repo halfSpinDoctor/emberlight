@@ -127,14 +127,41 @@ public static class UpscalePlan
         return spans;
     }
 
-    /// <summary>The model runs for a whole picture, row by row (see <see cref="Axis"/>).</summary>
-    public static List<Tile> Tiles(int width, int height, int tileSize, int minMargin)
+    /// <summary>The model runs for a whole picture, row by row (see <see cref="Axis"/>), with square windows.</summary>
+    public static List<Tile> Tiles(int width, int height, int tileSize, int minMargin) => Tiles(width, height, tileSize, tileSize, minMargin);
+
+    /// <summary>The model runs for a whole picture, row by row, with <paramref name="tileWidth"/> x <paramref name="tileHeight"/> windows.</summary>
+    public static List<Tile> Tiles(int width, int height, int tileWidth, int tileHeight, int minMargin)
     {
-        var xs = Axis(width, tileSize, minMargin);
+        var xs = Axis(width, tileWidth, minMargin);
         var tiles = new List<Tile>(xs.Count * 2);
-        foreach (var y in Axis(height, tileSize, minMargin))
+        foreach (var y in Axis(height, tileHeight, minMargin))
             foreach (var x in xs)
                 tiles.Add(new Tile(x.Window, y.Window, x.Keep, y.Keep, x.KeepLength, y.KeepLength));
         return tiles;
+    }
+
+    /// <summary>The window size chosen for a picture and the model runs that cover it.</summary>
+    public readonly record struct Layout(int TileWidth, int TileHeight, List<Tile> Tiles);
+
+    /// <summary>
+    /// Picks the window shape (among the model's allowed <paramref name="shapes"/>, width x height) that needs the least model
+    /// work for a picture: the number of windows times the window's area, since the model's time is proportional to the pixels
+    /// it is given. On a tie the one with fewer runs wins, then the larger. A small picture gets a small window instead of a
+    /// mostly padded big one, and a 3:2 or 4:3 picture a window of about its own shape.
+    /// </summary>
+    public static Layout Choose(int width, int height, IReadOnlyList<(int Width, int Height)> shapes, int minMargin)
+    {
+        if (shapes.Count == 0) throw new ArgumentException("no window shapes");
+        Layout? best = null;
+        long bestCost = long.MaxValue;
+        foreach (var (tw, th) in shapes.OrderByDescending(v => (long)v.Width * v.Height))
+        {
+            var tiles = Tiles(width, height, tw, th, minMargin);
+            long cost = (long)tiles.Count * tw * th;
+            if (cost < bestCost || (cost == bestCost && tiles.Count < best!.Value.Tiles.Count))
+            { bestCost = cost; best = new Layout(tw, th, tiles); }
+        }
+        return best!.Value;
     }
 }
