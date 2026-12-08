@@ -2,7 +2,7 @@
   pixi run python piper_compare.py
 Takes 512x512 crops, shrinks each to 256x256 (Lanczos), upscales with each model and scores against the original crop:
 PSNR, a gradient-sharpness ratio (mean gradient magnitude of the output / of the original; 1 = as sharp as the original) and
-SSIM (simple 8x8 box-filter version, grey). Writes the worst/typical crops side by side to out/piper_*.png."""
+SSIM (simple 8x8 box-filter version, grey). Add --jpeg Q to JPEG-compress the small inputs first. Writes the worst/typical crops side by side to out/piper_*.png."""
 import glob, os, random
 import numpy as np
 import coremltools as ct
@@ -23,7 +23,16 @@ for p in sorted(glob.glob(os.path.join(here, "photos", "heldout_*.jpg"))):
     for _ in range(2):
         x, y = random.randint(0, im.width - 512), random.randint(0, im.height - 512)
         origs.append(im.crop((x, y, x + 512, y + 512)))
+import io, sys
+JPEG_Q = int(sys.argv[sys.argv.index("--jpeg") + 1]) if "--jpeg" in sys.argv else 0   # re-compress the small input, like a web/phone JPEG
+
+
+def jpeg(im):
+    b = io.BytesIO(); im.save(b, "JPEG", quality=JPEG_Q); b.seek(0); return Image.open(b).convert("RGB")
+
+
 smalls = [o.resize((256, 256), Image.LANCZOS) for o in origs]
+if JPEG_Q: smalls = [jpeg(s) for s in smalls]; print(f"inputs re-compressed as JPEG quality {JPEG_Q}")
 print(f"{len(origs)} crops: 512x512 original -> 256x256 -> upscaled")
 
 
@@ -60,5 +69,5 @@ order = np.argsort(stats["Real-ESRGAN W8A8 (ours)"])
 for tag, k in (("worst", order[0]), ("median", order[len(order) // 2]), ("best", order[-1])):
     panels = [refs[k]] + [outs[n][k] for n in ("Bicubic", "PiperSR-2x (256)", "Real-ESRGAN W8A8 (ours)")]
     strip = np.concatenate([p[128:384, 128:384] for p in panels], axis=1)
-    Image.fromarray(np.clip(strip, 0, 255).astype(np.uint8)).save(os.path.join(here, "out", f"piper_{tag}.png"))
-    print(f"out/piper_{tag}.png: crop {k} (original | bicubic | PiperSR | Real-ESRGAN W8A8)")
+    Image.fromarray(np.clip(strip, 0, 255).astype(np.uint8)).save(os.path.join(here, "out", f"piper_{tag}{'_q' + str(JPEG_Q) if JPEG_Q else ''}.png"))
+    print(f"out/piper_{tag}{'_q' + str(JPEG_Q) if JPEG_Q else ''}.png: crop {k} (original | bicubic | PiperSR | Real-ESRGAN W8A8)")

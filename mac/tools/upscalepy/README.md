@@ -80,3 +80,27 @@ Real-ESRGAN was trained on degraded input and adds detail, so PSNR/SSIM favour P
 PiperSR beats our W8A8 on PSNR on all 32 crops. By eye (`out/piper_*.png`): PiperSR looks like a clean, slightly sharper bicubic with
 some ringing on fine texture; Real-ESRGAN gives crisper, higher-contrast edges on objects and cloth but smooths natural texture (sand, grass)
 into a painterly look and shifts colour slightly (W8A8: R -1.6, B +1.0 levels on average).
+
+Round 4b, JPEG inputs (`piper_compare.py --jpeg Q`; the small input is re-compressed before upscaling; images `out/piper_*_q50.png`): PSNR
+against the original, bicubic / PiperSR / Real-ESRGAN W8A8 = 29.8 / 29.6 / 27.4 at quality 75 and 28.6 / 28.1 / 27.0 at quality 50. PiperSR drops
+from 2.2 dB above bicubic (clean input) to below it, and by eye it sharpens blocking and mosquito noise around edges; Real-ESRGAN (trained with JPEG
+degradation) smooths them. The user saw the same in the slideshow (2026-12-07). PSNR hides this: Real-ESRGAN loses points for its colour shift
+and invented detail, not for artifacts.
+
+## Colour audit (2026-12-07, `colour_audit.py`; measurement only)
+
+32 held-out crops, 512 -> 256 -> 2x, CIE Lab. "dE colour-only" is dE between Gaussian-blurred (sigma 4) copies, so it ignores detail.
+(Clean input; JPEG q75 gives almost the same numbers.)
+
+| comparison | mean RGB shift | chroma ratio (mean / min) | dE colour-only mean / worst crop |
+|---|---|---|---|
+| bicubic vs original (floor) | 0, 0, 0 | 0.999 / 0.996 | 0.06 / 0.07 |
+| fp16 vs original (network's own drift) | -0.5, +0.1, +0.5 | 0.967 / 0.880 | 1.33 / 2.42 |
+| W8A8 vs fp16 (quantization) | -1.1, -0.3, +0.5 | 0.980 / 0.886 | 1.08 / 4.12 |
+| W8A8 vs original (what you see) | -1.6, -0.2, +1.0 | 0.948 / 0.866 | 1.87 / 4.57 |
+| PiperSR vs original | 0.05, 0.18, 0.06 | 0.999 / 0.996 | 0.19 / 0.27 |
+
+Findings: the error is mostly **desaturation plus a shift away from yellow** (on coloured pixels da -0.5, db -1.3; chroma 5% low on average, 13% in the worst
+crops), not a global tint. It varies a lot per crop (RGB shift std 1.6-2.0; worst crop 5.8 / 3.5 / 6.6 levels). Roughly half comes from the network itself (fp16)
+and half from quantization; quantization hurts the worst crops most (crop 15: fp16 dE 0.93 -> W8A8 4.57). The app's pipeline adds nothing: the app's output
+for the same 256x256 tiles is bit-identical to Python's. Not checked: Display P3 sources (the sampled test photos lost their profiles).

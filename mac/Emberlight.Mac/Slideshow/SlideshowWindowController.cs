@@ -269,11 +269,23 @@ internal sealed class SlideshowWindowController : NSWindowController
         }
     }
 
+    /// <summary>Notes that the user is moving to another slide now, and whether that is rapid flipping (the previous move was
+    /// less than <see cref="SlidePreload.SettleMilliseconds"/> ago, as with a held arrow key). Only then is the queued upscale
+    /// look-ahead thrown away (<see cref="Preload"/>): a single step or an auto-advance keeps the jobs that are still wanted.</summary>
+    private void MarkNavigation()
+    {
+        long now = Environment.TickCount64;
+        _flipping = now - _lastNavTicks < SlidePreload.SettleMilliseconds;
+        _lastNavTicks = now;
+    }
+
+    private bool _flipping;
+
     /// <summary>Runs a move, beeping if it was blocked (e.g. Next at the last slide with Loop off). SlideshowState
     /// raises CurrentChanged on an actual move, which triggers <see cref="DisplayCurrentAsync"/>.</summary>
     private JumpResult? Navigate(Func<JumpResult?> move)
     {
-        _lastNavTicks = Environment.TickCount64;   // before moving: a cached slide displays (and preloads) synchronously
+        MarkNavigation();   // before moving: a cached slide displays (and preloads) synchronously
         var result = move();
         if (result == JumpResult.Blocked) AppKitFramework.NSBeep();
         return result;
@@ -300,7 +312,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     /// (<see cref="SubfolderJumper"/> decides which, and what to say).</summary>
     private void JumpToSubfolder(int direction)
     {
-        _lastNavTicks = Environment.TickCount64;
+        MarkNavigation();
         var result = _state.JumpSubfolder(direction);   // raises CurrentChanged -> shows the slide
         if (result.ShouldBeep) AppKitFramework.NSBeep();
         ShowToast(result.Message);
@@ -705,7 +717,9 @@ internal sealed class SlideshowWindowController : NSWindowController
         long wait = SlidePreload.SettleMilliseconds - (Environment.TickCount64 - _lastNavTicks);
         if (wait > 0)
         {
-            DropStaleUpscales();   // queued upscales for slides the user has just left would only delay the one on screen
+            // Flipping quickly: queued upscales for slides the user has just left would only delay the one on screen.
+            // A single step (or auto-advance) instead moves the look-ahead window now, keeping the jobs still in it, so the queue never empties.
+            if (_flipping) DropStaleUpscales(); else PreloadUpscales();
             int version = _displayVersion;
             _preloadTimer = NSTimer.CreateScheduledTimer(TimeSpan.FromMilliseconds(wait + 20), _ =>
             {
