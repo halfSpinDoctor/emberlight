@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Emberlight.Core;
 using ObjCRuntime;
 
 namespace Emberlight.Mac;
@@ -14,7 +15,7 @@ namespace Emberlight.Mac;
 /// system's CoreAudio framework and the one Objective-C class involved (<c>CATapDescription</c>) through
 /// <c>objc_msgSend</c>. Nothing is bundled or compiled natively.
 /// </summary>
-internal sealed unsafe class SystemAudioTap : IDisposable
+internal sealed unsafe class SystemAudioTap : ISystemAudioSource
 {
     private const string CoreAudio = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio";
     private const string ObjC = "/usr/lib/libobjc.dylib";
@@ -117,6 +118,11 @@ internal sealed unsafe class SystemAudioTap : IDisposable
             Check(AudioDeviceCreateIOProcID(_deviceId, &IoProc, GCHandle.ToIntPtr(_self), out _procId), "attach to the audio device");
             Check(AudioDeviceStart(_deviceId, _procId), "start listening");
             _started = true;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            Dispose();
+            throw new InvalidOperationException("Core Audio isn't available here (macOS 14.2 or later is needed).", ex);
         }
         catch
         {

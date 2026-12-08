@@ -1,7 +1,7 @@
 # beatlab
 
-An offline lab for Emberlight's beat tracker. It runs an audio file through the **same source files the app
-compiles** (`Emberlight.Mac/Audio/*.cs`, the pure ones: no AppKit, no Core Audio), so what it prints is what the app
+An offline lab for Emberlight's beat tracker. It runs an audio file through the **same beat-tracking code the app
+uses** (`src/Emberlight.Core/Audio/`, shared with the Windows version, referenced as a project), so what it prints is what the app
 would do with that music. Use it to tune the tracker against real tracks instead of only synthetic clicks.
 
 Not part of `Emberlight.Mac.sln` and nothing in the app depends on it. Plain `net10.0`; no NuGet. macOS only for
@@ -41,7 +41,7 @@ usually means a syncopated pattern (here 3+3+2 hi-hats) is competing with the re
 
 1. Run it on a few tracks you know the tempo of (`--expect`), on a section where it goes wrong (`--from/--to`,
    `--verbose`), and with `--bands` to see which bands repeat at the beat.
-2. Change `Emberlight.Mac/Audio/BeatTracker.cs` / `OnsetEnvelope.cs`, run again (the tool recompiles them).
-3. Run `dotnet run --project mac/Emberlight.Mac.Tests` so the synthetic tests still hold.
+2. Change `src/Emberlight.Core/Audio/BeatTracker.cs` / `OnsetEnvelope.cs` (generic Core changes land on `main` first), run again (the tool rebuilds Core).
+3. Run `dotnet run --project tests/Emberlight.Tests` (the beat tests live there now) so the synthetic tests still hold.
 
 Findings so far are in `mac/CLAUDE.md` ("Beat sync"). Files can be long: a 6-minute track takes about a second.

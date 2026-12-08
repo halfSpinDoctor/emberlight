@@ -1,3 +1,5 @@
+using Emberlight.Core;
+
 namespace Emberlight.Mac;
 
 /// <summary>

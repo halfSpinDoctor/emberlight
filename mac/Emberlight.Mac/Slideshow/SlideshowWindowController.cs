@@ -50,6 +50,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Delete] = "Delete",
         [SlideshowHelpTopic.Random] = "S",
         [SlideshowHelpTopic.Reshuffle] = "D",
+        [SlideshowHelpTopic.BeatSync] = "B",
+        [SlideshowHelpTopic.BeatVisualizer] = "N",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  /",
     };
@@ -185,9 +187,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
         window.HandleKeyDown = evt =>
         {
-            if (SlideshowCommandMap.IsBeatToggle(evt)) ToggleBeatMode();
-            else if (SlideshowCommandMap.IsVisualizerToggle(evt)) ToggleVisualizer();
-            else if (SlideshowCommandMap.IsUpscaleToggle(evt)) ToggleUpscale();
+            if (SlideshowCommandMap.IsUpscaleToggle(evt)) ToggleUpscale();
             else if (SlideshowCommandMap.IsIndicatorToggle(evt)) ToggleUpscaleIndicator();
             else Execute(SlideshowCommandMap.Map(evt, _imageView.Viewport.CanPan));
         };
@@ -261,6 +261,8 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.Quit: CloseSlideshow(); break;
             case SlideshowCommand.ToggleRandom: ToggleRandom(); break;
             case SlideshowCommand.Reshuffle: Reshuffle(); break;
+            case SlideshowCommand.ToggleBeatSync: ToggleBeatMode(); break;
+            case SlideshowCommand.ToggleBeatVisualizer: ToggleVisualizer(); break;
             case SlideshowCommand.StartAutoAdvance:
                 StopBeatMode(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
@@ -488,8 +490,8 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
 
         var mac = AppDelegate.MacSettings;
-        var engine = BeatEngine.TryStart(new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds, mac.BeatLeadMs / 1000,
-            mac.BeatLockConfidence, mac.BeatReleaseConfidence), out string? error);
+        var engine = BeatEngine.TryStart(() => new SystemAudioTap(), new BeatOptions(mac.BeatHalveAboveBpm, mac.BeatWindowSeconds,
+            mac.BeatLeadMs / 1000, mac.BeatLockConfidence, mac.BeatReleaseConfidence), out string? error);
         if (engine == null)
         {
             ShowToast("Beat sync unavailable: " + error, 6);
@@ -553,17 +555,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         var mac = AppDelegate.MacSettings;
         if (_beat == null || !mac.BeatShowDebug) return "";
-        var s = _beat.Snapshot();
-        string tempo = s.RawBpm <= 0
-            ? "listening..."
-            : s.Halved
-                ? $"{s.EffectiveBpm:0.#} BPM (halved from {s.RawBpm:0.#}, limit {mac.BeatHalveAboveBpm:0.#})"
-                : $"{s.EffectiveBpm:0.#} BPM";
-        string state = s.Locked ? "locked" : $"no beat: timer {mac.BeatFallbackSeconds:0.##}s";
-        string candidates = string.Join("  ", s.Tempos.Select(c => $"{c.Bpm:0} ({c.Score:0.00})"));
-        return $"\nbeat: {tempo}   {state}" +
-               $"\nconfidence {s.Confidence:0.00}   phase {s.PhaseConfidence:0.00}   lead {mac.BeatLeadMs:0} ms   level {s.LevelDb:0} dB" +
-               (candidates.Length > 0 ? $"\ncandidates: {candidates}" : "");
+        return BeatText.DebugLines(_beat.Snapshot(), mac.BeatHalveAboveBpm, mac.BeatFallbackSeconds, mac.BeatLeadMs);
     }
 
     private void SetAutoAdvance(double seconds)

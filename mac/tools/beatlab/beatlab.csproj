@@ -12,13 +12,9 @@
     <RootNamespace>BeatLab</RootNamespace>
   </PropertyGroup>
 
-  <!-- The same source files the app compiles (the pure ones: no AppKit, no Core Audio), so results are the app's. -->
+  <!-- The beat tracker the app uses: it lives in Core now (shared with the Windows version). -->
   <ItemGroup>
-    <Compile Include="..\..\Emberlight.Mac\Audio\Fft.cs" Link="Audio\Fft.cs" />
-    <Compile Include="..\..\Emberlight.Mac\Audio\OnsetEnvelope.cs" Link="Audio\OnsetEnvelope.cs" />
-    <Compile Include="..\..\Emberlight.Mac\Audio\BeatTracker.cs" Link="Audio\BeatTracker.cs" />
-    <Compile Include="..\..\Emberlight.Mac\Audio\BeatAnalyzer.cs" Link="Audio\BeatAnalyzer.cs" />
-    <Compile Include="..\..\Emberlight.Mac\Audio\BeatDiagnostics.cs" Link="Audio\BeatDiagnostics.cs" />
+    <ProjectReference Include="..\..\..\src\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>
 
 </Project>

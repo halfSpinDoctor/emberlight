@@ -23,14 +23,6 @@ internal static class SlideshowCommandMap
     private const ushort KeyPad0 = 82, KeyPad1 = 83, KeyPad2 = 84, KeyPad3 = 85, KeyPad4 = 86,
         KeyPad5 = 87, KeyPad6 = 88, KeyPad7 = 89, KeyPad8 = 91, KeyPad9 = 92;
 
-    /// <summary>B (no modifiers): switch between the timer and beat-synced advance. Not a Core
-    /// <see cref="SlideshowCommand"/> - beat sync is Mac-only - so the controller checks this before <see cref="Map"/>.
-    /// (It was going to be 9, but 1-9 are the auto-advance seconds.)</summary>
-    public static bool IsBeatToggle(NSEvent evt) => IsPlainKey(evt, "b");
-
-    /// <summary>N (no modifiers): show or hide the beat debug visualiser (next to B, which turns beat sync on).</summary>
-    public static bool IsVisualizerToggle(NSEvent evt) => IsPlainKey(evt, "n");
-
     /// <summary>U (no modifiers): AI upscaling on or off, the same switch as Slideshow > AI Upscale Small Images. Mac-only, like B.</summary>
     public static bool IsUpscaleToggle(NSEvent evt) => IsPlainKey(evt, "u");
 
@@ -98,6 +90,8 @@ internal static class SlideshowCommandMap
             '.' or '>' => new SlideshowInput(SlideshowCommand.NextSubfolder),
             ',' or '<' => new SlideshowInput(SlideshowCommand.PreviousSubfolder),
             's' or 'S' => new SlideshowInput(SlideshowCommand.ToggleRandom),
+            'b' or 'B' => new SlideshowInput(SlideshowCommand.ToggleBeatSync),   // 9 was taken: 1-9 are the auto-advance seconds
+            'n' or 'N' => new SlideshowInput(SlideshowCommand.ToggleBeatVisualizer),
             'd' or 'D' => new SlideshowInput(SlideshowCommand.Reshuffle),
             '0' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0),
             >= '1' and <= '9' => new SlideshowInput(SlideshowCommand.StartAutoAdvance, chars[0] - '0'),

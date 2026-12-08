@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
-using Emberlight.Mac;
+using Emberlight.Core;
 
 namespace BeatLab;
 

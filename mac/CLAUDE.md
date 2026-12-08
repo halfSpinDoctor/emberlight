@@ -71,18 +71,23 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
 - `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
 
 ## Beat sync (B in the slideshow) - added 2026-11-30
-Slides change to the music playing on the Mac. Unit tested (38 Mac tests). The user ran v1 on 2026-11-30: the Core Audio
+Slides change to the music playing on the Mac. Unit tested (the beat tests live in Core's `tests/Emberlight.Tests` since 2026-12-08). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. **The user tested the rewritten tempo/phase tracker (including the
 2026-12-03 stickiness, free-running and early-switch changes) on several real tracks on 2026-12-03 and confirmed by ear that it works
 well**, with the half-beat wobble after boutine's tempo switch resolving quickly enough not to matter. (The user listens on wired speakers,
-mostly electronic music with the beat in snares/synths, not only the kick.) The 38 unit tests cover the pieces, not the tuning: that
+mostly electronic music with the beat in snares/synths, not only the kick.) The unit tests cover the pieces, not the tuning: that
 was done against real tracks with `tools/beatlab` and `tools/pycompare`.
 - **Branch:** developed on a `beatdetect` branch (cut from `mac`, at the user's request), fast-forward merged into `mac` and
-  deleted on 2026-12-03; work on `mac` again. Never merged into `main`. Core is untouched.
+  deleted on 2026-12-03; work on `mac` again. Never merged into `main`.
+- **Moved to Core, 2026-12-08:** the Windows version got beat sync too, and the shared logic (`Fft`, `OnsetEnvelope`, `BeatTracker`,
+  `BeatAnalyzer`, `BeatDiagnostics`, `BeatEngine`, `BeatText`, `ISystemAudioSource`) now lives in `src/Emberlight.Core/Audio/` (merged
+  from `main`; the Mac copies and `BeatTests` were deleted). Changes to the tracker are generic Core changes: make them on `main` first.
+  `BeatText.DebugLines` has an overload taking plain numbers because `MacSettings` isn't an `AppSettings`; Mac builds its `BeatOptions` by
+  hand from `MacSettings` (the settings classes stay separate on purpose).
 - **Files** (`Emberlight.Mac/Audio/`): `SystemAudioTap` (Core Audio process tap, macOS 14.2+, via P/Invoke into
   CoreAudio + `objc_msgSend` for `CATapDescription` - the .NET bindings don't cover it; needs `AllowUnsafeBlocks`),
-  `BeatEngine` (tap + worker thread), and the pure, tested logic `Fft`, `OnsetEnvelope`, `BeatTracker`, `BeatAnalyzer`
-  (linked into `Emberlight.Mac.Tests`, `BeatTests`).
+  implementing Core's `ISystemAudioSource` (it turns missing-framework errors into `InvalidOperationException`, which
+  `BeatEngine.TryStart` reports as a toast). The pure logic (`Fft`, `OnsetEnvelope`, `BeatTracker`, `BeatAnalyzer`, `BeatEngine`) is in Core.
   - **Onset strength** (`OnsetEnvelope`): 1024-sample Hann frames, hop 512, six bands (30-120 ... 5000-12000 Hz),
     log(1 + 100 x magnitude) per band, positive change per band (log spectral flux). One value per ~10.7 ms; the frame
     event also hands out the six band fluxes. Their sum is the "onset strength" the silence test and the visualiser use.
@@ -161,8 +166,7 @@ was done against real tracks with `tools/beatlab` and `tools/pycompare`.
   costs 0.007 mean F. The remaining ~5 s is roughly the physical floor for autocorrelation. Not tried: a true period-tracking loop.
   **Also noticed:** boutine's switch at ~190 s still leaves ~10 s off-beat (ref changes at ~191; ours -0.5 beat until ~208).
   **Still open (minor):** the first ~20 s of boutine read as half the reference's 176 BPM; the constants were tuned on these tracks, though the user's listening tests on other tracks (2026-12-03) found no problems.
-- **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), checked in `SlideshowCommandMap.IsBeatToggle` before `Map`
-  because it isn't a Core `SlideshowCommand`. Beat mode keeps Core's timer state active with the fallback interval as its
+- **Key:** `B` (not `9`: 1-9 are the auto-advance seconds), mapped in `SlideshowCommandMap.Map` to Core's `SlideshowCommand.ToggleBeatSync` (`N` to `ToggleBeatVisualizer`), as on Windows. Beat mode keeps Core's timer state active with the fallback interval as its
   seconds, so Space-to-pause and end-of-show still work; the NSTimer then only fires when no beat is locked. Any timer
   key (1-9, 0, `!`, `@`) leaves beat mode; B again restores the previous interval.
 - **Debug lines** (BPM, halving, lock, confidence, onsets, input level) are appended to the slideshow info overlay (`I`) by
@@ -176,7 +180,7 @@ was done against real tracks with `tools/beatlab` and `tools/pycompare`.
   The FFT spectrum and onset-strength graphs were removed 2026-12-02 (the user found them unhelpful); `BeatDiagnostics` still
   carries their data. Drawing is CoreGraphics in code; not yet seen in a live slideshow with the new layout.
 - **Settings** (`MacSettings`, Preferences > **Beat** tab, which holds every beat option): `BeatHalveAboveBpm` 120, `BeatWindowSeconds` 15,
-  `BeatFallbackSeconds` 0.5, `BeatLeadMs` 0 (positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
+  `BeatFallbackSeconds` 0.5, `BeatLeadMs` 100 (changed from 0 on 2026-12-08 to match Windows; a saved settings file keeps its own value; positive = slides change earlier), `BeatShowDebug` on. Deliberately left out: "advance every N beats".
 - **Gotcha (found 2026-11-30):** edits to `Emberlight.Mac/Info.plist` are *not* picked up by an incremental build - the
   merged `obj/<config>/net10.0-macos/<rid>/AppManifest.plist` stays stale (it still said version 0.1 and lacked the audio
   key, so macOS never asked for permission). After changing Info.plist, delete the `AppManifest.plist` files under
