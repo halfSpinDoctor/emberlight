@@ -71,11 +71,13 @@ smaller models.
 | DirectML (device 0) | fp16 | **22.5** (343 ms/MP) | **46.7** (317 ms/MP) | 61.5 dB, worst pixel 1.1/255 |
 | CUDA EP | fp32 | 60.7 | 125.8 | 85 dB |
 | CUDA EP | fp16 | 46.0 | 80.7 | 67.9 dB, worst pixel 0.4/255 |
+| TensorRT EP (TRT 10) | fp32 | 35.5 | | identical |
+| TensorRT EP (TRT 10) | fp16 | **19.6** (299 ms/MP) | **39.4** (267 ms/MP) | 62.9 dB, worst pixel 1.0/255 |
 DirectML fp16 on the 3080 matches the Mac's 21 ms per tile and is about 10x the Intel iGPU. The CUDA EP with default options is slower than DirectML (probably cuDNN algorithm search
-and layout; not tuned). TensorRT not run (needs TensorRT libraries). A 1600x1200 photo (~35 tiles at 256) takes roughly 0.8 s with DirectML fp16. Session creation 1.5 s (DirectML), 0.5 s (CUDA, first run ~1 s).
+and layout; not tuned). TensorRT fp16 is about 13-16% faster than DirectML fp16, but building the engine takes 27-54 s per model/shape (cache it with the trt_engine_cache options), it is NVIDIA only and needs ~1 GB of TensorRT DLLs: not worth it over DirectML. A 1600x1200 photo (~35 tiles at 256) takes roughly 0.8 s with DirectML fp16. Session creation 1.5 s (DirectML), 0.5 s (CUDA, first run ~1 s).
 Setup notes: this machine had only the .NET 8 SDK (installed 10.0.405 with winget). **On Windows 10 ONNX Runtime's DirectML EP failed (887A0004) because it loaded the old System32 `DirectML.dll`
 (1.0.200713); copying `DirectML.dll` 1.15.4 (x64, from the `microsoft.ai.directml` NuGet package) next to the exe fixed it, so an app build must ship that DLL.** The CUDA runs need CUDA 12 + cuDNN 9 DLLs,
-which `cuda-libs/pixi.toml` installs (`cd cuda-libs; pixi install`, ~1.7 GB, then put `cuda-libs/.pixi/envs/default/Library/bin` on PATH). Only one adapter exists here, so the iGPU+dGPU question is still open.
+which `cuda-libs/pixi.toml` installs (it also installs TensorRT 10 from the `tensorrt-cu12-libs` PyPI wheel, pinned ==10.*: ORT 1.24 needs `nvinfer_10.dll`, and conda-forge only has TensorRT built for CUDA 13; put `.pixi/envs/default/Lib/site-packages/tensorrt_libs` on PATH too) (`cd cuda-libs; pixi install`, ~1.7 GB, then put `cuda-libs/.pixi/envs/default/Library/bin` on PATH). Only one adapter exists here, so the iGPU+dGPU question is still open.
 ## Research findings (online, 2026-12-08)
 - **Windows ML** (Windows App SDK) is Microsoft's recommended ONNX path now; DirectML is in sustained engineering (supported, no new features). Windows ML's vendor execution providers
   (OpenVINO, TensorRT-for-RTX on RTX 30+, AMD, Qualcomm) need Windows 11 24H2+ and download at runtime; about 41 MB added when self-contained; works for unpackaged apps. Not verified: whether its OpenVINO
