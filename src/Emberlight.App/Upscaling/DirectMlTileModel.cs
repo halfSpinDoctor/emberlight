@@ -23,13 +23,14 @@ public sealed class DirectMlTileModel : ITileModel, IDisposable
         Path.Combine(Path.GetDirectoryName(SettingsStore.DefaultPath)!, "Models"),
     };
 
-    private readonly Dictionary<(int, int), string> _files = new();
+    private readonly Dictionary<(int, int), string> _files;
     private readonly Dictionary<(int, int), InferenceSession> _sessions = new();
     private readonly int _deviceId;
 
-    public DirectMlTileModel(int deviceId = 0)
+    /// <summary>The model files found in <see cref="ModelsFolders"/>, by window shape (an earlier folder wins). Touches no GPU.</summary>
+    private static Dictionary<(int, int), string> FindFiles()
     {
-        _deviceId = deviceId;
+        var files = new Dictionary<(int, int), string>();
         foreach (string folder in ModelsFolders)
         {
             if (!Directory.Exists(folder)) continue;
@@ -37,10 +38,23 @@ public sealed class DirectMlTileModel : ITileModel, IDisposable
             {
                 var m = NamePattern.Match(Path.GetFileName(file));
                 if (m.Success && int.TryParse(m.Groups[1].Value, out int w) && int.TryParse(m.Groups[2].Value, out int h) && w > 0 && h > 0)
-                    _files.TryAdd((w, h), file);   // an earlier folder wins
+                    files.TryAdd((w, h), file);
             }
         }
-        Shapes = _files.Keys.Select(k => (k.Item1, k.Item2)).OrderBy(s => s.Item1 * s.Item2).ThenBy(s => s.Item1).ToList();
+        return files;
+    }
+
+    private static List<(int Width, int Height)> OrderShapes(IEnumerable<(int, int)> keys) =>
+        keys.Select(k => (k.Item1, k.Item2)).OrderBy(s => s.Item1 * s.Item2).ThenBy(s => s.Item1).ToList();
+
+    /// <summary>The window shapes that have a model file installed, smallest first. Cheap: no session is created.</summary>
+    public static IReadOnlyList<(int Width, int Height)> InstalledShapes() => OrderShapes(FindFiles().Keys);
+
+    public DirectMlTileModel(int deviceId = 0)
+    {
+        _deviceId = deviceId;
+        _files = FindFiles();
+        Shapes = OrderShapes(_files.Keys);
     }
 
     public IReadOnlyList<(int Width, int Height)> Shapes { get; }
@@ -65,7 +79,8 @@ public sealed class DirectMlTileModel : ITileModel, IDisposable
     {
         var session = GetSession(width, height);
         using var inValue = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, height, width });
-        using var results = session.Run(new RunOptions(), new[] { "input" }, new[] { inValue }, new[] { "output" });
+        using var runOptions = new RunOptions();
+        using var results = session.Run(runOptions, new[] { "input" }, new[] { inValue }, new[] { "output" });
         results[0].GetTensorDataAsSpan<float>().CopyTo(output);
     }
 

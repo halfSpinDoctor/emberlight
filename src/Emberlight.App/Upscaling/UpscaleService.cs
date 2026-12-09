@@ -27,7 +27,11 @@ public sealed class UpscaleService
     /// <summary>Deletes the cache folder, if the service was ever used. Called when the app quits.</summary>
     public static void ShutdownIfCreated()
     {
-        lock (SharedLock) _shared?._cache.Delete();
+        lock (SharedLock)
+        {
+            _shared?._model.Dispose();   // ends the worker process
+            _shared?._cache.Delete();
+        }
     }
 
     private sealed class Job
@@ -39,7 +43,7 @@ public sealed class UpscaleService
     }
 
     private readonly AppSettings _settings;
-    private readonly DirectMlTileModel _model = new();
+    private readonly TileWorkerProcess.Client _model = new();   // the network runs in a second process; see TileWorkerProcess
     private readonly TileUpscaler _upscaler;
     private readonly UpscaleCache _cache;
     private readonly Dictionary<string, Job> _jobs = new(PathUtil.Comparer);

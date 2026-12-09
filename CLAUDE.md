@@ -287,6 +287,12 @@ info lines); `ImageViewerControl.CrossfadeTo`; Preferences > Upscaling. The view
   Windows 10's own `DirectML.dll` is too old for ONNX Runtime (error 887A0004), so the newer one is copied beside the exe (csproj `Content` item; it is bundled in a single-file publish).
   Measured by `tools/upscale-bench`: DirectML fp16 22 ms per 256 px window on an RTX 3080 (about the Mac's Neural Engine), 10x faster than the Intel iGPU.
   Single-file framework-dependent publish works (exe 37.7 MB) and upscaled in the published exe; `onnxruntime.lib` and two `DirectML*.pdb` files also land in the publish folder (unneeded).
+- **The network runs in a second process** (`Upscaling/TileWorkerProcess`, entry point `Program.Main`; the same exe started with `--upscale-worker`, talking binary tiles over stdin/stdout;
+  `UpscaleService` holds a `TileWorkerProcess.Client` as its `ITileModel`, started on first use and restarted if it dies). Reason, found 2026-12-09: running DirectML in the *same process* as WPF's
+  hardware rendering crashes (access violation in D3D12Core/NVIDIA driver `nvwgf2umx.dll` inside `InferenceSession.Run`, within seconds of back-to-back runs; kills the app, no managed catch).
+  Reproduced with a plain animating WPF window + the model; gone with WPF software rendering, and gone with the model in its own process (not helped by: pauses between runs, graph optimisation off,
+  `disable_metacommands`, a single session). RTX 3080, driver 621.24, Windows 10; cause not pinned down further. Verified: 75 s of held-down Right arrow, worker killed mid-run (app carries on, worker restarts), published single-file exe.
+  Slideshow look-ahead: `Navigate` sets `_flipping` (this move came within 200 ms of the previous); flipping drops queued upscales and a settle timer re-queues the look-ahead afterwards, a single step keeps the jobs still in the window.
 - **The model is not in the repository or the installer yet.** `DirectMlTileModel` looks for `RealESRGANx2-fp16-<W>x<H>.onnx` (shapes 256x256, 384x384, 384x256, 256x384) in `Models` beside the exe,
   then `%APPDATA%\Emberlight\Models`; a missing shape is just not used, and with none the feature says "model not installed". Made with `tools/upscale-bench/py/export.py W H` (33 MB each, the fp16 one).
   How users get them (installer, download, bundled) is undecided.

@@ -10,6 +10,8 @@
     <RootNamespace>Emberlight.App</RootNamespace>
     <AssemblyName>Emberlight</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Program.Main starts the WPF app, or the upscaling worker process (see Upscaling/TileWorkerProcess.cs) -->
+    <StartupObject>Emberlight.App.Program</StartupObject>
 
     <!-- Icon shown in Explorer, the taskbar and Alt+Tab (the windows also use it; see the Resource item below) -->
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>

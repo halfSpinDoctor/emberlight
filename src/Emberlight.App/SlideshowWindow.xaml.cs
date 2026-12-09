@@ -81,6 +81,25 @@ public partial class SlideshowWindow : Window
     private LoadedImage? _current;
     private int _displayVersion;
     private long _lastNavTicks;
+    private bool _flipping;                     // the last navigation came within SlidePreload.SettleMilliseconds of the one before
+    private DispatcherTimer? _settleTimer;      // runs Preload() again once a quick flip has paused
+
+    private void RestartSettleTimer()
+    {
+        _settleTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SlidePreload.SettleMilliseconds + 50) };
+        _settleTimer.Tick -= OnSettled;
+        _settleTimer.Tick += OnSettled;
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    private void OnSettled(object? sender, EventArgs e)
+    {
+        _settleTimer?.Stop();
+        if (_closed || _state.IsPastEnd) return;
+        _flipping = false;
+        Preload();
+    }
     private readonly SlideshowOverlay _overlay;
 
     /// <summary>Raised after Ctrl+Left/Right loaded another folder, so the browser can follow along.</summary>
@@ -147,7 +166,7 @@ public partial class SlideshowWindow : Window
             StartUpscaleSupport();
             _ = DisplayCurrentAsync();
         };
-        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; StopGif(); StopUpscaleSupport(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; _settleTimer?.Stop(); StopGif(); StopUpscaleSupport(); };
     }
 
     // ============================================================================================
@@ -302,9 +321,11 @@ public partial class SlideshowWindow : Window
 
     private void Preload()
     {
-        // While the user is holding down an arrow key, don't burn CPU on slides they'll skip.
-        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) { DropStaleUpscales(); return; }
-        PreloadUpscales();
+        // While the user is flipping quickly (e.g. holding down an arrow key), don't burn CPU or the GPU on slides they'll skip: drop the queued
+        // upscales and look again once they pause. A single step or an auto-advance moves the look-ahead window and keeps the jobs still in it.
+        if (_flipping) { DropStaleUpscales(); RestartSettleTimer(); }
+        else PreloadUpscales();
+        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
         int decode = DecodeTarget();
         foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex))
         {
@@ -446,7 +467,10 @@ public partial class SlideshowWindow : Window
     /// <summary>Runs a move (null = it didn't move, e.g. Space paused), with a beep when blocked or the loop indicator.</summary>
     private JumpResult? Navigate(Func<JumpResult?> move)
     {
-        _lastNavTicks = Environment.TickCount64;   // before moving: a cached slide is displayed (and preloads) synchronously
+        // before moving: a cached slide is displayed (and preloads) synchronously. "Flipping" = this move follows the previous one closely.
+        long now = Environment.TickCount64;
+        _flipping = !SlidePreload.IsSettled(now, _lastNavTicks);
+        _lastNavTicks = now;
         var result = move();
         if (result == JumpResult.Blocked) SystemSounds.Beep.Play();
         else if (result == JumpResult.Looped) ShowLoopIndicator();
