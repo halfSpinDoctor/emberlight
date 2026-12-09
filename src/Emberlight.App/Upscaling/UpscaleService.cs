@@ -45,8 +45,10 @@ public sealed class UpscaleService
         public List<(object Owner, Action<string?> Action)> Done = new();
     }
 
-    /// <summary>Added to the priority of jobs that only windows other than the foreground one want; larger than any look-ahead depth.</summary>
-    private const int BackgroundPenalty = 1000;
+    /// <summary>Added to the priority of jobs that only windows other than the foreground one want. Deliberately small: the slide each window is
+    /// showing (priority 0) must not wait behind the other window's look-ahead (1, 2, ...), so focus only decides who goes first at the same
+    /// depth (the focused window's slide, then the other's slide, then the focused window's next slide, and so on).</summary>
+    private const int BackgroundPenalty = 1;
     private object? _foreground;
 
     /// <summary>Marks the slideshow whose jobs go first (the one the user is looking at). Called when a slideshow window is activated.</summary>
