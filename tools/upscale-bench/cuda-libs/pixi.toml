@@ -1,0 +1,12 @@
+﻿# CUDA 12 + cuDNN 9 runtime DLLs for bench/Cuda (the Microsoft.ML.OnnxRuntime.Gpu package does not include them).
+[workspace]
+name = "cuda-libs"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+cuda-version = "12.*"
+cudnn = "9.*"
+cuda-cudart = "*"
+libcublas = "*"
+libcufft = "*"
