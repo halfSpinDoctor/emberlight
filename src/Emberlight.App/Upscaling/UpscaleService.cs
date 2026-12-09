@@ -11,6 +11,9 @@ namespace Emberlight.App.Upscaling;
 /// most urgent first: the slide on screen, then the next one, and so on. Results go to the disk <see cref="UpscaleCache"/>.
 /// <see cref="Request"/> is cheap and can be repeated: a picture that is cached or already queued isn't done twice, and a later request
 /// only raises its priority and adds a callback. <see cref="Retain"/> drops queued jobs for slides the user has moved away from.
+/// Several slideshows can run at once (windowed and full screen), so every request names its <c>owner</c> (the slideshow window): a job
+/// is shared by the owners that want it, <see cref="Retain"/> only gives up the calling owner's claims, and a job is dropped when no owner
+/// wants it any more. Each owner has its own priorities; the owner set with <see cref="SetForeground"/> (the active window) goes first.
 /// The network is <see cref="DirectMlTileModel"/> behind Core's <see cref="TileUpscaler"/>.
 /// </summary>
 public sealed class UpscaleService
@@ -37,9 +40,24 @@ public sealed class UpscaleService
     private sealed class Job
     {
         public required string Path;
-        public int Priority;
+        public Dictionary<object, int> Owners = new();   // owner -> that owner's priority for this job
         public bool Running;
-        public List<Action<string?>> Done = new();
+        public List<(object Owner, Action<string?> Action)> Done = new();
+    }
+
+    /// <summary>Added to the priority of jobs that only windows other than the foreground one want; larger than any look-ahead depth.</summary>
+    private const int BackgroundPenalty = 1000;
+    private object? _foreground;
+
+    /// <summary>Marks the slideshow whose jobs go first (the one the user is looking at). Called when a slideshow window is activated.</summary>
+    public void SetForeground(object owner) { lock (_lock) _foreground = owner; }
+
+    private int EffectivePriority(Job j)
+    {
+        int best = int.MaxValue;
+        foreach (var (owner, pr) in j.Owners)
+            best = Math.Min(best, pr + (ReferenceEquals(owner, _foreground) ? 0 : BackgroundPenalty));
+        return best;
     }
 
     private readonly AppSettings _settings;
@@ -77,6 +95,8 @@ public sealed class UpscaleService
     public int JobsDone { get; private set; }
     public int JobsFailed { get; private set; }
     public int Pending { get { lock (_lock) return _jobs.Count; } }
+    /// <summary>Jobs this owner wants that are queued or running.</summary>
+    public int PendingFor(object owner) { lock (_lock) return _jobs.Values.Count(j => j.Owners.ContainsKey(owner)); }
     public long CacheBytes => _cache.TotalBytes;
     public int CacheCount => _cache.Count;
 
@@ -106,22 +126,14 @@ public sealed class UpscaleService
 
     /// <summary>Queues an upscale. <paramref name="priority"/> 0 is the most urgent (lower runs first). <paramref name="done"/>, if
     /// given, is called on the worker thread with the cache file, or null when it failed or was dropped by <see cref="Retain"/>.</summary>
-    public void Request(string path, int priority, Action<string?>? done = null)
+    public void Request(object owner, string path, int priority, Action<string?>? done = null)
     {
         if (_cache.TryGetFile(path, Variant) is { } cached) { done?.Invoke(cached); return; }
         lock (_lock)
         {
-            if (_jobs.TryGetValue(path, out var job))
-            {
-                job.Priority = Math.Min(job.Priority, priority);
-                if (done != null) job.Done.Add(done);
-            }
-            else
-            {
-                job = new Job { Path = path, Priority = priority };
-                if (done != null) job.Done.Add(done);
-                _jobs[path] = job;
-            }
+            if (!_jobs.TryGetValue(path, out var job)) _jobs[path] = job = new Job { Path = path };
+            job.Owners[owner] = job.Owners.TryGetValue(owner, out var old) ? Math.Min(old, priority) : priority;
+            if (done != null) job.Done.Add((owner, done));
             if (_worker == null)
             {
                 _worker = new Thread(WorkerLoop) { IsBackground = true, Name = "Emberlight upscale", Priority = ThreadPriority.BelowNormal };
@@ -132,16 +144,22 @@ public sealed class UpscaleService
         Changed?.Invoke();
     }
 
-    /// <summary>Drops every queued (not yet running) job whose path isn't in <paramref name="wanted"/>.</summary>
-    public void Retain(ISet<string> wanted)
+    /// <summary>Gives up <paramref name="owner"/>'s claim on every queued (not yet running) job whose path isn't in <paramref name="wanted"/>.
+    /// That owner's callbacks are called with null; a job other owners still want stays, and one nobody wants is removed.</summary>
+    public void Retain(object owner, ISet<string> wanted)
     {
-        List<Job> dropped;
+        var dropped = new List<Action<string?>>();
         lock (_lock)
         {
-            dropped = _jobs.Values.Where(j => !j.Running && !wanted.Contains(j.Path)).ToList();
-            foreach (var j in dropped) _jobs.Remove(j.Path);
+            foreach (var j in _jobs.Values.Where(j => !j.Running && j.Owners.ContainsKey(owner) && !wanted.Contains(j.Path)).ToList())
+            {
+                j.Owners.Remove(owner);
+                dropped.AddRange(j.Done.Where(d => ReferenceEquals(d.Owner, owner)).Select(d => d.Action));
+                j.Done.RemoveAll(d => ReferenceEquals(d.Owner, owner));
+                if (j.Owners.Count == 0) _jobs.Remove(j.Path);
+            }
         }
-        foreach (var j in dropped) foreach (var d in j.Done) d(null);
+        foreach (var d in dropped) d(null);
         if (dropped.Count > 0) Changed?.Invoke();
     }
 
@@ -153,18 +171,18 @@ public sealed class UpscaleService
             lock (_lock)
             {
                 Job? next;
-                while ((next = _jobs.Values.Where(j => !j.Running).MinBy(j => j.Priority)) == null) Monitor.Wait(_lock);
+                while ((next = _jobs.Values.Where(j => !j.Running).MinBy(EffectivePriority)) == null) Monitor.Wait(_lock);
                 next.Running = true;
                 job = next;
             }
             string? result = null;
             try { result = Process(job); }
             catch (Exception ex) { LastError = ex.Message; Debug.WriteLine("upscale failed: " + ex); }
-            List<Action<string?>> callbacks;
+            List<(object Owner, Action<string?> Action)> callbacks;
             lock (_lock) { _jobs.Remove(job.Path); callbacks = job.Done; if (result == null) JobsFailed++; else JobsDone++; }
             foreach (var d in callbacks)
             {
-                try { d(result); } catch (Exception ex) { Debug.WriteLine("upscale callback failed: " + ex); }
+                try { d.Action(result); } catch (Exception ex) { Debug.WriteLine("upscale callback failed: " + ex); }
             }
             Changed?.Invoke();
         }

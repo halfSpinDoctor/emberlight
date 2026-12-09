@@ -43,7 +43,12 @@ public partial class SlideshowWindow
     private void StartUpscaleSupport()
     {
         if (!_settings.UpscaleEnabled || !Upscale.IsAvailable) return;
-        if (!_upscaleSubscribed) { Upscale.Changed += OnUpscaleChanged; _upscaleSubscribed = true; }
+        if (!_upscaleSubscribed)
+        {
+            Upscale.Changed += OnUpscaleChanged; _upscaleSubscribed = true;
+            Activated += (_, _) => _upscaleService?.SetForeground(this);   // the active slideshow's upscales go first
+            if (IsActive) Upscale.SetForeground(this);
+        }
         Upscale.WarmUpIfEnabled();
     }
 
@@ -51,7 +56,7 @@ public partial class SlideshowWindow
     {
         if (_upscaleService == null) return;
         if (_upscaleSubscribed) { _upscaleService.Changed -= OnUpscaleChanged; _upscaleSubscribed = false; }
-        _upscaleService.Retain(new HashSet<string>(PathUtil.Comparer));   // nothing queued is wanted any more
+        _upscaleService.Retain(this, new HashSet<string>(PathUtil.Comparer));   // nothing queued is wanted any more
     }
 
     /// <summary>Whether this picture should get an AI upscale. <paramref name="orientation"/> is how it is displayed (rotation swaps width and
@@ -123,7 +128,7 @@ public partial class SlideshowWindow
     private async Task<string?> WaitForUpscaleAsync(string path, int maxMs)
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Upscale.Request(path, 0, f => tcs.TrySetResult(f));
+        Upscale.Request(this, path, 0, f => tcs.TrySetResult(f));
         var finished = await Task.WhenAny(tcs.Task, Task.Delay(maxMs));
         return finished == tcs.Task ? tcs.Task.Result : null;
     }
@@ -133,7 +138,7 @@ public partial class SlideshowWindow
     private async Task FadeToUpscaleAsync(string path, int version, long startTicks)
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Upscale.Request(path, 0, f => tcs.TrySetResult(f));
+        Upscale.Request(this, path, 0, f => tcs.TrySetResult(f));
         string? file = await tcs.Task;
         if (_closed || version != _displayVersion || !UpscaleActive) return;
         if (file == null)
@@ -163,7 +168,7 @@ public partial class SlideshowWindow
         if (!UpscaleActive) return;
         var keep = new HashSet<string>(PathUtil.Comparer);
         if (_state.CurrentFile is { } cur) keep.Add(cur);
-        Upscale.Retain(keep);
+        Upscale.Retain(this, keep);
     }
 
     /// <summary>Queues upscales for the next <see cref="AppSettings.UpscaleAhead"/> slides that qualify - slides that don't (too big, nearly
@@ -189,8 +194,8 @@ public partial class SlideshowWindow
             if (version != _displayVersion) return;   // the user moved on; the next Preload takes over
             var keep = new HashSet<string>(wanted, PathUtil.Comparer);
             if (currentFile != null) keep.Add(currentFile);
-            svc.Retain(keep);
-            for (int i = 0; i < wanted.Count; i++) svc.Request(wanted[i], i + 1);
+            svc.Retain(this, keep);
+            for (int i = 0; i < wanted.Count; i++) svc.Request(this, wanted[i], i + 1);
         });
     }
 
@@ -266,7 +271,7 @@ public partial class SlideshowWindow
         bool visible = !_closed && _settings.UpscaleIndicator && UpscaleActive && _state.CurrentFile != null;
         UpscaleBadge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
-        UpscaleBadge.Set(_showingUpscale, UpscaleText.QueueFill(Upscale.Pending, _settings.UpscaleAhead), _waitingForUpscale);
+        UpscaleBadge.Set(_showingUpscale, UpscaleText.QueueFill(Upscale.PendingFor(this), _settings.UpscaleAhead), _waitingForUpscale);
     }
 
     /// <summary>Info overlay lines about AI upscaling (shown with the file info, I).</summary>
@@ -276,6 +281,6 @@ public partial class SlideshowWindow
         if (!Upscale.IsAvailable) return UpscaleText.Lines(true, false, _upscaleState, default);
         var s = Upscale;
         return UpscaleText.Lines(true, true, _upscaleState, new UpscaleStats(s.TimedJobs, s.AverageJobMs, s.AverageTileMs, s.LastJobMs, s.LastJobTiles,
-            s.JobsDone, s.JobsFailed, s.Pending, s.CacheCount, s.CacheBytes));
+            s.JobsDone, s.JobsFailed, s.PendingFor(this), s.CacheCount, s.CacheBytes));
     }
 }
