@@ -299,6 +299,7 @@ info lines); `ImageViewerControl.CrossfadeTo`; Preferences > Upscaling. The view
   How users get them (installer, download, bundled) is undecided.
 - Pictures with any transparency are skipped (the result is opaque). The result is cached per path+size+date. GPU is DirectML device 0: on a laptop with iGPU + dGPU
   that may be the wrong one (untested). Only tried on the RTX 3080 / Windows 10 so far. **Colour match is switched off** (user's decision 2026-12-08, "for now"): the setting and Preferences checkbox were removed and the service passes `false`; `ColourMatch` and `TileUpscaler`'s `matchColour` parameter stay in Core, tested, for later (it was tuned for the Mac's int8 model; unmeasured for fp16).
+- **No PiperSR-2x model choice on Windows** (user's decision 2026-12-09): the Mac build offers PiperSR-2x beside Real-ESRGAN, but it did not work well and the RTX GPU makes Real-ESRGAN fast enough, so Windows stays Real-ESRGAN only. Do not suggest porting it.
 - Not yet done: the user hasn't looked at it in use (fade, wait mode, indicator, Preferences tab); only a smoke test (the real app and the published exe both upscaled a picture into the cache).
 
 ## Not ported / ideasLossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias
