@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -33,6 +33,17 @@
     <Resource Include="Assets\app.ico" />
   </ItemGroup>
 
+  <!-- The one NuGet dependency (decided with the user 2026-12-08): ONNX Runtime with the DirectML provider runs the Real-ESRGAN upscaler on any
+       DirectX 12 GPU. Microsoft.AI.DirectML is its redistributable DirectML.dll: Windows 10 ships an old copy that ONNX Runtime
+       cannot use (error 887A0004), so the new one must sit beside the exe (the Content item below copies it). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="Microsoft.AI.DirectML" Version="1.15.4" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="$(PkgMicrosoft_AI_DirectML)\bin\x64-win\DirectML.dll" Link="DirectML.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>

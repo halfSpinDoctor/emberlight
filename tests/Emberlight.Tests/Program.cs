@@ -1,4 +1,4 @@
-using Emberlight.Tests;
+﻿using Emberlight.Tests;
 
 CoreTests.RunAll();
 ExifTests.RunAll();
@@ -15,4 +15,5 @@ CommandTests.RunAll();
 FlowTests.RunAll();
 AudioTests.RunAll();
 BeatTests.RunAll();
+UpscaleTests.RunAll();
 return T.Summary();

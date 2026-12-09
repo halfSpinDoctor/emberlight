@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using Emberlight.App.Upscaling;
 using System.Windows.Threading;
 using Emberlight.App.Controls;
 using Emberlight.App.Services;
@@ -51,6 +53,8 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.BeatSync] = "B",
         [SlideshowHelpTopic.BeatVisualizer] = "N",
+        [SlideshowHelpTopic.Upscale] = "U",
+        [SlideshowHelpTopic.UpscaleIndicator] = "Y",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -140,9 +144,10 @@ public partial class SlideshowWindow : Window
         {
             Activate();
             Focus();
+            StartUpscaleSupport();
             _ = DisplayCurrentAsync();
         };
-        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; StopGif(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; StopGif(); StopUpscaleSupport(); };
     }
 
     // ============================================================================================
@@ -155,11 +160,14 @@ public partial class SlideshowWindow : Window
         _timer.Stop();
         try
         {
+            _waitingForUpscale = false;
             if (_state.IsPastEnd)
             {
                 StopGif();
                 Viewer.Clear();
                 _current = null;
+                _showingUpscale = false;
+                UpdateUpscaleIndicator();
                 ShowMessage(DisplayText.PastEnd(_state.Files.Count));
                 UpdateInfo();
                 return;
@@ -176,7 +184,17 @@ public partial class SlideshowWindow : Window
                 if (img != null) _cache.Set(path, img);
             }
 
-            ShowLoaded(path, img);
+            // AI upscale (only for a still picture smaller than the display): see SlideshowWindow.Upscale.cs
+            BitmapSource? upscaled = null;
+            bool upscalePending = false;
+            long upscaleStart = Environment.TickCount64;
+            if (img != null) (upscaled, upscalePending, upscaleStart) = await PrepareUpscaleAsync(path, img, OrientationFor(path, img), version);
+            if (version != _displayVersion) return;
+
+            ShowLoaded(path, img, upscaled);
+            _waitingForUpscale = upscalePending;
+            UpdateUpscaleIndicator();
+            if (upscalePending) _ = FadeToUpscaleAsync(path, version, upscaleStart);
             EnsureFullResolutionIfNeeded();
             RestartTimer();
             Preload();
@@ -193,10 +211,20 @@ public partial class SlideshowWindow : Window
         _gif = null;
     }
 
-    private void ShowLoaded(string path, LoadedImage? img)
+    /// <summary>How the slide is displayed at first: the orientation the user gave it, else its EXIF one (if the preference is on).</summary>
+    private ImageOrientation OrientationFor(string path, LoadedImage img)
+    {
+        _state.TryGetViewState(path, out var saved);
+        return saved?.Orientation ?? (_settings.AutoRotateByOrientationTag ? img.Info.ExifOrientation : ImageOrientation.Identity);
+    }
+
+    /// <param name="upscaled">The AI upscale of the picture to show instead of its ordinary bitmap (same picture, twice the pixels), or null.</param>
+    private void ShowLoaded(string path, LoadedImage? img, BitmapSource? upscaled = null)
     {
         StopGif();
         _current = img;
+        _showingUpscale = upscaled != null;
+        _upscaledBitmap = upscaled;
         if (img == null)
         {
             Viewer.Clear();
@@ -207,10 +235,9 @@ public partial class SlideshowWindow : Window
 
         MessageText.Visibility = Visibility.Collapsed;
         _state.TryGetViewState(path, out var saved);
-        ImageOrientation orientation = saved?.Orientation
-            ?? (_settings.AutoRotateByOrientationTag ? img.Info.ExifOrientation : ImageOrientation.Identity);
+        ImageOrientation orientation = OrientationFor(path, img);
         FitWindowToImage(img, orientation);
-        Viewer.SetImage(img.Bitmap, img.Info.PixelWidth, img.Info.PixelHeight, orientation, saved?.Zoom);
+        Viewer.SetImage(upscaled ?? img.Bitmap, img.Info.PixelWidth, img.Info.PixelHeight, orientation, saved?.Zoom);
         if (img.Info.Animation is { } animation)
         {
             _gif = new GifPlayer(animation);
@@ -260,6 +287,7 @@ public partial class SlideshowWindow : Window
             _cache.Set(path, full);
             if (version != _displayVersion || !string.Equals(_state.CurrentFile, path, PathUtil.Comparison)) return;
             _current = full;
+            if (_showingUpscale) return;     // the upscale on screen is better than the decode that replaces a reduced one
             Viewer.ReplaceBitmap(full.Bitmap);
             UpdateInfo();
         }
@@ -275,7 +303,8 @@ public partial class SlideshowWindow : Window
     private void Preload()
     {
         // While the user is holding down an arrow key, don't burn CPU on slides they'll skip.
-        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
+        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) { DropStaleUpscales(); return; }
+        PreloadUpscales();
         int decode = DecodeTarget();
         foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex))
         {
@@ -523,6 +552,8 @@ public partial class SlideshowWindow : Window
             Key.D => new(Cmd.Reshuffle),
             Key.B => new(Cmd.ToggleBeatSync),
             Key.N => new(Cmd.ToggleBeatVisualizer),
+            Key.U => new(Cmd.ToggleUpscale),
+            Key.Y => new(Cmd.ToggleUpscaleIndicator),
             Key.Space => shift ? new(Cmd.Previous) : new(Cmd.PauseOrNext, InOrder: alt),
             Key.Right or Key.Down => new(Cmd.Next, InOrder: alt),
             Key.Left or Key.Up => new(Cmd.Previous, InOrder: alt),
@@ -555,6 +586,8 @@ public partial class SlideshowWindow : Window
             case Cmd.Reshuffle: Reshuffle(); break;
             case Cmd.ToggleBeatSync: ToggleBeatSync(); break;
             case Cmd.ToggleBeatVisualizer: ToggleVisualizer(); break;
+            case Cmd.ToggleUpscale: ToggleUpscale(); break;
+            case Cmd.ToggleUpscaleIndicator: ToggleUpscaleIndicator(); break;
 
             case Cmd.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
             case Cmd.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
@@ -662,7 +695,7 @@ public partial class SlideshowWindow : Window
     {
         if (_state.CurrentFile is not { } path || _current == null) return;
         _state.ResetViewState(path);
-        ShowLoaded(path, _current);     // back to the EXIF orientation, fit-to-window
+        ShowLoaded(path, _current, _showingUpscale ? _upscaledBitmap : null);     // back to the EXIF orientation, fit-to-window
     }
 
     // ============================================================================================
@@ -678,7 +711,8 @@ public partial class SlideshowWindow : Window
         InfoText.Visibility = _overlay.ShowsInfo ? Visibility.Visible : Visibility.Collapsed;
         if (_overlay.ShowsInfo)
             InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation)
-                + (_beat != null && _settings.BeatShowDebug ? BeatText.DebugLines(_beat.Snapshot(), _settings) : "");
+                + (_beat != null && _settings.BeatShowDebug ? BeatText.DebugLines(_beat.Snapshot(), _settings) : "")
+                + UpscaleInfoText();
         if (_overlay.ShowsExif && _state.CurrentFile is { } path)
         {
             ExifText.Text = DisplayText.ExifOverlay(path, _overlay.MoreExif);

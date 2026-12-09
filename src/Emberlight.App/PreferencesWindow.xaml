@@ -159,8 +159,63 @@
                 </StackPanel>
             </TabItem>
 
-            <TabItem Header="Beat">
+            <TabItem Header="Upscaling">
                 <StackPanel Margin="8">
+                    <CheckBox x:Name="UpEnabled" Content="AI upscale small pictures in the slideshow (U)"
+                              ToolTip="Real-ESRGAN x2 on the graphics card (any DirectX 12 GPU). Pictures the slideshow would enlarge a lot are upscaled in the background."/>
+                    <TextBlock x:Name="UpStatus" Margin="26,2,0,8" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <GroupBox Header="Showing the result">
+                        <StackPanel>
+                            <RadioButton x:Name="UpFade" Content="Show the picture at once and fade to the upscale when it is ready"/>
+                            <RadioButton x:Name="UpWait" Content="Hold the slide back until the upscale is ready (up to the limit below)"/>
+                            <CheckBox x:Name="UpIndicator" Content="Show the &quot;AI&quot; indicator in the lower-left corner (Y)" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </GroupBox>
+                    <GroupBox Header="Which pictures, and how far ahead" Margin="0,8,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="230"/>
+                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="Only if enlarged at least:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Display pixels per picture pixel (1 to 4). Pictures nearer the display's size look fine without it"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" x:Name="UpMinGain" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="times" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="1" Text="Skip pictures bigger than:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Megapixels (0.25 to 50). Bigger pictures take too long"/>
+                            <TextBox Grid.Row="1" Grid.Column="1" x:Name="UpMaxMp" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="megapixels" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="2" Text="Upscale ahead:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="How many of the next slides are upscaled in the background (0 to 30)"/>
+                            <TextBox Grid.Row="2" Grid.Column="1" x:Name="UpAhead" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="2" Grid.Column="2" Text="slides" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="3" Text="Cache size:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Upscaled pictures are kept in a temporary folder, deleted when the app quits (50 to 20000)"/>
+                            <TextBox Grid.Row="3" Grid.Column="1" x:Name="UpCache" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="3" Grid.Column="2" Text="MB" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="4" Text="Fade length:" VerticalAlignment="Center" Margin="0,0,10,6"
+                                       ToolTip="Cross-fade from the ordinary picture to the upscale (0 to 3000)"/>
+                            <TextBox Grid.Row="4" Grid.Column="1" x:Name="UpFadeMs" TextAlignment="Right" Margin="0,0,0,6"/>
+                            <TextBlock Grid.Row="4" Grid.Column="2" Text="ms" VerticalAlignment="Center" Margin="6,0,0,6"/>
+                            <TextBlock Grid.Row="5" Text="Longest wait for an upscale:" VerticalAlignment="Center" Margin="0,0,10,0"
+                                       ToolTip="When holding slides back: after this the slide is shown as it is and the upscale fades in (0 to 30000)"/>
+                            <TextBox Grid.Row="5" Grid.Column="1" x:Name="UpWaitMs" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="5" Grid.Column="2" Text="ms" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </Grid>
+                    </GroupBox>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Beat">                <StackPanel Margin="8">
                     <GroupBox Header="Tempo">
                         <Grid>
                             <Grid.ColumnDefinitions>

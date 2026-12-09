@@ -72,6 +72,21 @@ public partial class PreferencesWindow : Window
         BeatRelease.Text = settings.BeatReleaseConfidence.ToString("0.##", culture);
         BeatDebug.IsChecked = settings.BeatShowDebug;
 
+        UpEnabled.IsChecked = settings.UpscaleEnabled;
+        UpFade.IsChecked = settings.UpscaleMode == UpscaleMode.FadeIn;
+        UpWait.IsChecked = settings.UpscaleMode == UpscaleMode.WaitForIt;
+        UpIndicator.IsChecked = settings.UpscaleIndicator;
+        UpMinGain.Text = settings.UpscaleMinGain.ToString("0.##", culture);
+        UpMaxMp.Text = settings.UpscaleMaxMegapixels.ToString("0.##", culture);
+        UpAhead.Text = settings.UpscaleAhead.ToString(culture);
+        UpCache.Text = settings.UpscaleCacheMegabytes.ToString(culture);
+        UpFadeMs.Text = settings.UpscaleFadeMs.ToString(culture);
+        UpWaitMs.Text = settings.UpscaleWaitMs.ToString(culture);
+        using (var models = new Upscaling.DirectMlTileModel())
+            UpStatus.Text = models.Shapes.Count > 0
+                ? $"Model found ({string.Join(", ", models.Shapes.Select(s => $"{s.Width}x{s.Height}"))}). Changes apply from the next slide."
+                : "No model installed. Put the RealESRGANx2-fp16-<width>x<height>.onnx files in " + Upscaling.DirectMlTileModel.ModelsFolders[^1] + " (see tools/upscale-bench).";
+
         foreach (var ext in types.AllExtensions)
         {
             var box = new CheckBox { Content = ext, IsChecked = types.IsEnabled(ext), Margin = new Thickness(0, 0, 0, 4) };
@@ -167,6 +182,38 @@ public partial class PreferencesWindow : Window
         _settings.SlideshowGifsFinish = GifsFinish.IsChecked == true;
         _settings.SlideshowBackgroundColor = BackgroundColor.Text.Trim();
         _settings.TransparentImageBackgroundColor = TransparentColor.Text.Trim();
+
+        double upMinGain = 0, upMaxMp = 0, upAhead = 0, upCache = 0, upFade = 0, upWait = 0;
+        (TextBox Box, string Name, double Min, double Max, Action<double> Set)[] upFields =
+        [
+            (UpMinGain, "Only if enlarged at least", 1, 4, v => upMinGain = v),
+            (UpMaxMp, "Skip pictures bigger than", 0.25, 50, v => upMaxMp = v),
+            (UpAhead, "Upscale ahead", 0, 30, v => upAhead = Math.Round(v)),
+            (UpCache, "Cache size", 50, 20000, v => upCache = Math.Round(v)),
+            (UpFadeMs, "Fade length", 0, 3000, v => upFade = Math.Round(v)),
+            (UpWaitMs, "Longest wait for an upscale", 0, 30000, v => upWait = Math.Round(v)),
+        ];
+        foreach (var (box, name, min, max, set) in upFields)
+        {
+            if (!PreferencesInput.TryParseInRange(box.Text, culture, min, max, out double v))
+            {
+                MessageBox.Show(this, PreferencesInput.RangeError(name, min, max, culture), "Preferences",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                box.Focus();
+                return;
+            }
+            set(v);
+        }
+
+        _settings.UpscaleEnabled = UpEnabled.IsChecked == true;
+        _settings.UpscaleMode = UpWait.IsChecked == true ? UpscaleMode.WaitForIt : UpscaleMode.FadeIn;
+        _settings.UpscaleIndicator = UpIndicator.IsChecked == true;
+        _settings.UpscaleMinGain = upMinGain;
+        _settings.UpscaleMaxMegapixels = upMaxMp;
+        _settings.UpscaleAhead = (int)upAhead;
+        _settings.UpscaleCacheMegabytes = (int)upCache;
+        _settings.UpscaleFadeMs = (int)upFade;
+        _settings.UpscaleWaitMs = (int)upWait;
 
         _settings.BeatHalveAboveBpm = halve;
         _settings.BeatWindowSeconds = window;

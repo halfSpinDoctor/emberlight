@@ -32,7 +32,7 @@ public enum SlideshowHelpTopic
     Next, Previous, InOrder, FirstLast, Folders, Subfolders, Pages,
     Timer, StopTimer, QuickTimer, Pause,
     Zoom, ActualSize, ResetView, Rotate, Flip, Pan,
-    Info, Exif, MoreExif, Path, Delete, Random, Reshuffle, BeatSync, BeatVisualizer, Help, Quit,
+    Info, Exif, MoreExif, Path, Delete, Random, Reshuffle, BeatSync, BeatVisualizer, Upscale, UpscaleIndicator, Help, Quit,
 }
 
 /// <param name="Commands">The commands this line documents (so a test can check that every command is documented).</param>
@@ -85,6 +85,8 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.Reshuffle, "reshuffle (random order off: jump to a random image)", SlideshowCommand.Reshuffle),
             Entry(SlideshowHelpTopic.BeatSync, "beat sync: change slides to the music playing on this computer (again, or a timer key, turns it off)", SlideshowCommand.ToggleBeatSync),
             Entry(SlideshowHelpTopic.BeatVisualizer, "beat debug graph on / off (while beat sync is on)", SlideshowCommand.ToggleBeatVisualizer),
+            Entry(SlideshowHelpTopic.Upscale, "AI upscaling of small pictures on / off", SlideshowCommand.ToggleUpscale),
+            Entry(SlideshowHelpTopic.UpscaleIndicator, "AI indicator on / off (lit = this slide is upscaled; the pie fills as the upscale queue empties)", SlideshowCommand.ToggleUpscaleIndicator),
             Entry(SlideshowHelpTopic.Help, "this help", SlideshowCommand.Help),
             Entry(SlideshowHelpTopic.Quit, "quit", SlideshowCommand.Quit),
         ],

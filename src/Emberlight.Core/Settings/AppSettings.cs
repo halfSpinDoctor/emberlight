@@ -65,6 +65,27 @@ public sealed class AppSettings
     public double BeatLeadMs { get; set; } = 100;
     /// <summary>Beat-synced slideshow: show the beat lines (BPM, lock, confidence, level) in the info overlay (I).</summary>
     public bool BeatShowDebug { get; set; } = true;
+
+    // ---- AI upscaling of small slides (Real-ESRGAN x2 through DirectML; see Imaging/UpscalePlan.cs). Needs the model file in
+    // %APPDATA%\Emberlight\Models; without it the feature is simply unavailable. Same meanings and defaults as on the Mac.
+    /// <summary>AI upscaling switched on.</summary>
+    public bool UpscaleEnabled { get; set; } = true;
+    /// <summary>Shows the small "AI" indicator in the slideshow's lower-left corner (Y toggles it).</summary>
+    public bool UpscaleIndicator { get; set; } = true;
+    /// <summary>How an upscaled slide is shown.</summary>
+    public UpscaleMode UpscaleMode { get; set; } = UpscaleMode.FadeIn;
+    /// <summary>A picture is only upscaled if the slideshow would enlarge it by at least this factor.</summary>
+    public double UpscaleMinGain { get; set; } = UpscalePlan.DefaultMinGain;
+    /// <summary>Pictures with more megapixels than this are not upscaled (it would take too long).</summary>
+    public double UpscaleMaxMegapixels { get; set; } = 2.5;
+    /// <summary>How many slides ahead of the one on screen get upscaled in the background.</summary>
+    public int UpscaleAhead { get; set; } = 3;
+    /// <summary>Size limit (MB) of the temporary folder the upscaled pictures are cached in (deleted when the app quits).</summary>
+    public int UpscaleCacheMegabytes { get; set; } = 1024;
+    /// <summary>Length (ms) of the cross-fade from the ordinary picture to the upscaled one.</summary>
+    public int UpscaleFadeMs { get; set; } = 400;
+    /// <summary>In <see cref="UpscaleMode.WaitForIt"/>: the longest (ms) a slide is held back for its upscale.</summary>
+    public int UpscaleWaitMs { get; set; } = 2000;
     public string SlideshowBackgroundColor { get; set; } = "#000000";
     public string TransparentImageBackgroundColor { get; set; } = "#FFFFFF";   // white behind transparent areas
 
@@ -137,6 +158,13 @@ public sealed class AppSettings
         if (!(BeatLockConfidence is > 0 and <= 1)) BeatLockConfidence = 0.10;
         if (!(BeatReleaseConfidence > 0 && BeatReleaseConfidence <= BeatLockConfidence))
             BeatReleaseConfidence = Math.Min(0.05, BeatLockConfidence);
+        if (!Enum.IsDefined(UpscaleMode)) UpscaleMode = UpscaleMode.FadeIn;
+        if (!(UpscaleMinGain is >= 1 and <= 4)) UpscaleMinGain = UpscalePlan.DefaultMinGain;
+        if (!(UpscaleMaxMegapixels is >= 0.25 and <= 50)) UpscaleMaxMegapixels = 2.5;
+        if (!(UpscaleAhead is >= 0 and <= 30)) UpscaleAhead = 3;
+        if (!(UpscaleCacheMegabytes is >= 50 and <= 20000)) UpscaleCacheMegabytes = 1024;
+        if (!(UpscaleFadeMs is >= 0 and <= 3000)) UpscaleFadeMs = 400;
+        if (!(UpscaleWaitMs is >= 0 and <= 30000)) UpscaleWaitMs = 2000;
         SlideshowBackgroundColor ??= "#000000";
         TransparentImageBackgroundColor ??= "#FFFFFF";
     }

@@ -28,6 +28,12 @@ public partial class App : Application
                 Settings.SlideshowDefaultFullScreen);
     }
 
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Upscaling.UpscaleService.ShutdownIfCreated();   // deletes the temporary upscale cache
+        base.OnExit(e);
+    }
+
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         MessageBox.Show(e.Exception.Message, "Emberlight", MessageBoxButton.OK, MessageBoxImage.Error);

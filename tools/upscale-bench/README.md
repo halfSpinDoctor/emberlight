@@ -1,4 +1,4 @@
-﻿# upscale-bench
+# upscale-bench
 
 Throwaway benchmark for **real-time AI upscaling on Windows** (the Windows counterpart of the Mac's Core ML upscaler).
 Nothing here is part of the app. It answers one question before any app code is written: *which way of running a
@@ -94,9 +94,9 @@ which `cuda-libs/pixi.toml` installs (it also installs TensorRT 10 from the `ten
 ## Open questions
 - 3080 numbers (DirectML vs CUDA vs TensorRT; fp16; tile sizes; two tiles in flight at once).
 - Whether the iGPU and NPU together (two sessions, alternating tiles) roughly doubles Intel throughput.
-- Does ONNX Runtime's native DLL set survive `PublishSingleFile` (and size cost)? Does ONNX Runtime pick the right GPU on laptops with iGPU + dGPU?
+- ~~Does ONNX Runtime's native DLL set survive `PublishSingleFile`?~~ Yes (checked 2026-12-08 in the App: framework-dependent single file is 37.7 MB and upscaled a picture). Still open: does ONNX Runtime pick the right GPU on laptops with iGPU + dGPU?
 - Quality at fp16 on real photos (so far only random-noise input vs PyTorch); an int8 model for GPUs would need calibration like the Mac's.
-- Decision: NuGet package behind `IImageUpscaler` (ONNX Runtime + DirectML is the simplest broad option) vs one of the no-NuGet routes. Needs a decision from the user (the CLAUDE.md rule says only for a strong reason).
+- Decided 2026-12-08: ONNX Runtime + DirectML fp16, now implemented in the App (see CLAUDE.md "AI upscaling"). Old question: NuGet package behind `IImageUpscaler` (ONNX Runtime + DirectML is the simplest broad option) vs one of the no-NuGet routes. Needs a decision from the user (the CLAUDE.md rule says only for a strong reason).
 
 ## Status of the repo
 Nothing in `src/`, `tests/` or the packaging has changed for upscaling; v0.3.0 (version bump in the App `.csproj` and the `.iss`, `CHANGELOG.md` section) is waiting for this feature.

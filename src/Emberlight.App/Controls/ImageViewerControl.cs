@@ -22,6 +22,9 @@ public sealed class ImageViewerControl : Grid
     private readonly Canvas _canvas = new() { ClipToBounds = true };
     private readonly Border _host = new() { Visibility = Visibility.Collapsed, SnapsToDevicePixels = false };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
+    private readonly Image _fadeImage = new() { Stretch = Stretch.Fill, Opacity = 0, Visibility = Visibility.Collapsed };   // the upscale fading in over _image
+    private readonly Grid _layers = new();
+    private int _fadeVersion;
     private readonly ImageViewport _viewport = new();
 
     private int _pixelWidth, _pixelHeight;
@@ -36,10 +39,13 @@ public sealed class ImageViewerControl : Grid
         Background = Brushes.Transparent;   // a Grid with no background doesn't receive mouse input
         ClipToBounds = true;
         Focusable = false;
-        _host.Child = _image;
+        _layers.Children.Add(_image);
+        _layers.Children.Add(_fadeImage);
+        _host.Child = _layers;
         _canvas.Children.Add(_host);
         Children.Add(_canvas);
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(_fadeImage, BitmapScalingMode.HighQuality);
     }
 
     // ---- public state ---------------------------------------------------------------------
@@ -77,6 +83,7 @@ public sealed class ImageViewerControl : Grid
 
     public void SetImage(BitmapSource bitmap, int pixelWidth, int pixelHeight, ImageOrientation orientation, ZoomInfo? zoom)
     {
+        CancelFade();
         _pixelWidth = pixelWidth;
         _pixelHeight = pixelHeight;
         _orientation = orientation;
@@ -91,10 +98,49 @@ public sealed class ImageViewerControl : Grid
     }
 
     /// <summary>Swaps in a different-resolution bitmap of the same picture without touching zoom or pan.</summary>
-    public void ReplaceBitmap(BitmapSource bitmap) => _image.Source = bitmap;
+    public void ReplaceBitmap(BitmapSource bitmap)
+    {
+        CancelFade();
+        _image.Source = bitmap;
+    }
+
+    /// <summary>Swaps in another bitmap of the same picture (the AI upscale) with a cross-fade lasting <paramref name="seconds"/>
+    /// (at once if 0). Zoom and pan stay as they are. Anything that changes the bitmap meanwhile cancels the fade.</summary>
+    public void CrossfadeTo(BitmapSource bitmap, double seconds)
+    {
+        CancelFade();
+        if (seconds <= 0 || !HasImage) { _image.Source = bitmap; return; }
+        int version = ++_fadeVersion;
+        _fadeImage.Source = bitmap;
+        _fadeImage.Visibility = Visibility.Visible;
+        var animation = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromSeconds(seconds));
+        animation.Completed += (_, _) =>
+        {
+            if (version != _fadeVersion) return;
+            _image.Source = bitmap;
+            EndFade();
+        };
+        _fadeImage.BeginAnimation(OpacityProperty, animation);
+    }
+
+    /// <summary>Stops a running cross-fade and removes its overlay at once (the old picture stays).</summary>
+    public void CancelFade()
+    {
+        _fadeVersion++;
+        EndFade();
+    }
+
+    private void EndFade()
+    {
+        _fadeImage.BeginAnimation(OpacityProperty, null);
+        _fadeImage.Opacity = 0;
+        _fadeImage.Visibility = Visibility.Collapsed;
+        _fadeImage.Source = null;
+    }
 
     public void Clear()
     {
+        CancelFade();
         _image.Source = null;
         _host.Visibility = Visibility.Collapsed;
         _pixelWidth = _pixelHeight = 0;
@@ -156,7 +202,9 @@ public sealed class ImageViewerControl : Grid
         _host.RenderTransform = group;
 
         // Crisp pixels when zoomed well in; smooth resampling otherwise.
-        RenderOptions.SetBitmapScalingMode(_image, ViewerInput.UseNearestNeighbour(s) ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+        var scaling = ViewerInput.UseNearestNeighbour(s) ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality;
+        RenderOptions.SetBitmapScalingMode(_image, scaling);
+        RenderOptions.SetBitmapScalingMode(_fadeImage, scaling);
         Cursor = _viewport.CanPan ? Cursors.Hand : Cursors.Arrow;
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }

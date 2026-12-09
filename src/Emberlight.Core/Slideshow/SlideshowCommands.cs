@@ -46,6 +46,10 @@ public enum SlideshowCommand
     ToggleBeatSync,
     /// <summary>N: shows or hides the beat debug window (needs beat sync on).</summary>
     ToggleBeatVisualizer,
+    /// <summary>U: AI upscaling of small pictures on or off (the same switch as Preferences > Upscaling).</summary>
+    ToggleUpscale,
+    /// <summary>Y: shows or hides the small "AI" indicator in the lower-left corner.</summary>
+    ToggleUpscaleIndicator,
     Quit,
 }
 

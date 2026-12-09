@@ -52,6 +52,7 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
   `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`.
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
+- **Imaging/** also holds the upscaling logic: `UpscalePlan`, `SizeBudgetLru`, `ColourMatch`, `TileUpscaler`/`ITileModel` (see "AI upscaling" below).
 - **Audio/** - beat-synced slideshow (ported from the `mac` branch, 2026-12-08): `Fft`, `OnsetEnvelope`, `BeatTracker`,
   `BeatAnalyzer`/`BeatDiagnostics` (pure, tuned on the Mac against real music with `tools/beatlab`), `BeatEngine` (source ->
   worker thread -> analyzer), `BeatText` (overlay lines, options from settings), `ISystemAudioSource`, `AudioConvert`/`StreamResampler`.
@@ -68,7 +69,7 @@ As of 2026-10-16 nothing is left to move out of the App, and the plan is to stop
 
 ## Tests
 Custom dependency-free runner in `tests/Emberlight.Tests` (helpers in `TestHarness.cs`; synthetic EXIF/JPEG/PNG
-builder in `ExifTestBuilder.cs`). No NuGet packages are used anywhere; keep it that way unless there is a strong
+builder in `ExifTestBuilder.cs`). No NuGet packages are used in Core or the tests (the App has one exception, ONNX Runtime for upscaling; see "AI upscaling"); keep it that way unless there is a strong
 reason (a JPEG 2000 decoder would be one). Register new test groups in `Program.cs`. `TESTS.md` (repo root)
 describes every test in a line or two: update it whenever tests are added, renamed or removed. The `FolderWatcher` tests
 are timing based and could be flaky on a loaded CI machine.
@@ -275,8 +276,25 @@ truly silent output. `N` shows the tempo-graph debug window (`App/BeatVisualizer
 the slideshow, drag to move, 30 Hz from `BeatEngine.Diagnostics()`; ported from the Mac, layout checked by rendering it with a real analyzer).
 The Mac's per-window "occluded" hold isn't needed here. Only the default output device is listened to (not per-app).
 
-## Not ported / ideas
-Lossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias
+## AI upscaling (U in the slideshow) - added 2026-12-08
+Real-ESRGAN x2plus on the GPU, for pictures the slideshow would enlarge by at least `UpscaleMinGain` (default 2x). Design copied from the Mac
+build (`mac` branch). Core: `UpscalePlan` (verdicts, tile layout, look-ahead), `SizeBudgetLru`, `ColourMatch`, `TileUpscaler` (cuts into windows, runs
+an `ITileModel`, stitches, optional colour match), `UpscaleText`, upscale fields in `AppSettings`. App (`Upscaling/`): `DirectMlTileModel` (ONNX Runtime +
+DirectML, fp16 model, one session per window shape), `UpscaleCache` (PNG files in `%TEMP%\Emberlight-upscale\pid-N`, deleted at exit, orphans removed next run),
+`UpscaleService` (one worker, priority queue); `SlideshowWindow.Upscale.cs` is the slideshow side (fade-in or wait mode, look-ahead, U and Y keys, `Controls/UpscaleIndicator`,
+info lines); `ImageViewerControl.CrossfadeTo`; Preferences > Upscaling. The viewer keeps the picture's own pixel size and just swaps in the 2x bitmap.
+- **The one NuGet dependency** (the user agreed 2026-12-08, as the strong reason for the no-NuGet rule): `Microsoft.ML.OnnxRuntime.DirectML` 1.24.4 plus `Microsoft.AI.DirectML` 1.15.4.
+  Windows 10's own `DirectML.dll` is too old for ONNX Runtime (error 887A0004), so the newer one is copied beside the exe (csproj `Content` item; it is bundled in a single-file publish).
+  Measured by `tools/upscale-bench`: DirectML fp16 22 ms per 256 px window on an RTX 3080 (about the Mac's Neural Engine), 10x faster than the Intel iGPU.
+  Single-file framework-dependent publish works (exe 37.7 MB) and upscaled in the published exe; `onnxruntime.lib` and two `DirectML*.pdb` files also land in the publish folder (unneeded).
+- **The model is not in the repository or the installer yet.** `DirectMlTileModel` looks for `RealESRGANx2-fp16-<W>x<H>.onnx` (shapes 256x256, 384x384, 384x256, 256x384) in `Models` beside the exe,
+  then `%APPDATA%\Emberlight\Models`; a missing shape is just not used, and with none the feature says "model not installed". Made with `tools/upscale-bench/py/export.py W H` (33 MB each, the fp16 one).
+  How users get them (installer, download, bundled) is undecided.
+- Pictures with any transparency are skipped (the result is opaque). The result is cached per path+size+date. GPU is DirectML device 0: on a laptop with iGPU + dGPU
+  that may be the wrong one (untested). Only tried on the RTX 3080 / Windows 10 so far. **Colour match is switched off** (user's decision 2026-12-08, "for now"): the setting and Preferences checkbox were removed and the service passes `false`; `ColourMatch` and `TileUpscaler`'s `matchColour` parameter stay in Core, tested, for later (it was tuned for the Mac's int8 model; unmeasured for fp16).
+- Not yet done: the user hasn't looked at it in use (fade, wait mode, indicator, Preferences tab); only a smoke test (the real app and the published exe both upscaled a picture into the cache).
+
+## Not ported / ideasLossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias
 resolution, localization (original has 6 languages), app icon, JPEG 2000 (WIC has no built-in decoder; would need a
 managed decoder such as CSJ2K via NuGet). Possible extra: a separate key for stepping through subfolders inside the
 starting folder when "include subfolders" is on.
