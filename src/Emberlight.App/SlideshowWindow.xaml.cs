@@ -189,6 +189,7 @@ public partial class SlideshowWindow : Window
                 UpdateUpscaleIndicator();
                 ShowMessage(DisplayText.PastEnd(_state.Files.Count));
                 UpdateInfo();
+                ShowDeferredToast();
                 return;
             }
 
@@ -211,6 +212,7 @@ public partial class SlideshowWindow : Window
             if (version != _displayVersion) return;
 
             ShowLoaded(path, img, upscaled);
+            ShowDeferredToast();
             _waitingForUpscale = upscalePending;
             UpdateUpscaleIndicator();
             if (upscalePending) _ = FadeToUpscaleAsync(path, version, upscaleStart);
@@ -767,16 +769,19 @@ public partial class SlideshowWindow : Window
     private async Task JumpToSiblingFolderAsync(int direction)
     {
         if (_closed) return;
-        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 10));
+        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 0));   // stays up until the search is done and the new slide is on screen
         if (_closed || result.Outcome == FolderJumpOutcome.Busy) return;
         if (result.ShouldBeep) SystemSounds.Beep.Play();
         if (result.Target is { } target)
         {
             // Keep a shuffled slideshow shuffled; the new folder starts on its first image and is then shuffled.
+            // The "Next folder..." toast stays up until that slide is on screen; the result message replaces it then.
+            _toastAfterDisplay = result.Message;
             _state.Load(target.Files, 0, _state.RandomMode);     // raises CurrentChanged -> shows the first slide
             FolderJumped?.Invoke(target.Path);
         }
-        if (result.Message is { } message) ShowToast(message);
+        else if (result.Message is { } message) ShowToast(message);
+        else { _toastTimer.Stop(); ToastPanel.Visibility = Visibility.Collapsed; }
     }
 
     /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
@@ -811,11 +816,23 @@ public partial class SlideshowWindow : Window
         UpdateInfo();
     }
 
+    /// <summary>A toast to show once the slide being loaded is on screen (see <see cref="JumpToSiblingFolderAsync"/>).</summary>
+    private string? _toastAfterDisplay;
+
+    private void ShowDeferredToast()
+    {
+        if (_toastAfterDisplay is not { } text) return;
+        _toastAfterDisplay = null;
+        ShowToast(text);
+    }
+
+    /// <param name="seconds">How long it stays; 0 or less = until another toast replaces it.</param>
     private void ShowToast(string text, double seconds = 2.4)
     {
         ToastText.Text = text;
         ToastPanel.Visibility = Visibility.Visible;
         _toastTimer.Stop();
+        if (seconds <= 0) return;
         _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
         _toastTimer.Start();
     }
