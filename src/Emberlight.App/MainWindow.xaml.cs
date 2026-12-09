@@ -1323,14 +1323,26 @@ public partial class MainWindow : Window
     {
         var sel = SelectedItems();
         if (sel.Count == 0) return;
-        if (MessageBox.Show(this, FileDeletion.ConfirmationText(sel.Select(i => i.Path).ToList()), "Emberlight",
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-
         int index = ThumbList.SelectedIndex;
-        var result = FileDeletion.Delete(sel.Select(i => i.Path), RecycleBin.Instance, RemoveItem);
+        // Files on a network share or USB stick have no Recycle Bin: Run asks about those separately (default No)
+        // and deletes them for good only if confirmed.
+        var result = FileDeletion.Run(sel.Select(i => i.Path).ToList(), RecycleBin.Instance, AskDelete, RemoveItem);
+        if (result == null) return;
         if (FileDeletion.SelectionAfter(index, _items.Count) is { } next) SelectOnly(next);
         UpdateStatus();
         if (result.FailureText is { } failure) StatusText.Text = failure;
+    }
+
+    /// <summary>The Yes/No questions of <see cref="FileDeletion.Run"/>; the warning about deleting for good defaults to No.</summary>
+    private bool AskDelete(string text, bool permanent) => MessageBox.Show(this, text, "Emberlight",
+        MessageBoxButton.YesNo, permanent ? MessageBoxImage.Warning : MessageBoxImage.Question,
+        permanent ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes;
+
+    /// <summary>File > Show in Explorer: opens the folder(s) of the selected files with the files highlighted.</summary>
+    private void OnShowInExplorer(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedItems();
+        if (sel.Count > 0) ExplorerShell.Reveal(sel.Select(i => i.Path).ToList());
     }
 
     /// <summary>

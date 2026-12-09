@@ -73,7 +73,7 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
   Pinned Folders; `Ctrl+1` to `Ctrl+9` open the first nine. Right-click a pin to rename it (`F2`; the name is
   only for the pin, the folder isn't renamed), unpin it, or move it up or down.
   Pins are remembered between sessions.
-* **Right-click menu on thumbnails** - Copy To, Move To, Rename and Move to Recycle Bin (the same commands as the
+* **Right-click menu on thumbnails** - Copy To, Move To, Rename, Show in Explorer and Move to Recycle Bin (the same commands as the
   File menu).
 * **Rename** - `F2`, or File > Rename, renames the selected file in a small dialog. The name is checked as you type,
   and changing the extension asks first.

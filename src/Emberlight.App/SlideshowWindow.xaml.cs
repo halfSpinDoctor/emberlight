@@ -829,15 +829,12 @@ public partial class SlideshowWindow : Window
         if (_state.CurrentFile is not { } path) return;
         // Hold auto-advance while asking, so the slide being asked about stays on screen.
         _timer.Stop();
-        if (MessageBox.Show(this, FileDeletion.ConfirmationText([path]), "Emberlight",
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        var result = FileDeletion.Run([path], RecycleBin.Instance, (text, permanent) => MessageBox.Show(this, text, "Emberlight",
+            MessageBoxButton.YesNo, permanent ? MessageBoxImage.Warning : MessageBoxImage.Question,
+            permanent ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes);
+        if (result == null || result.Deleted.Count == 0)
         {
-            RestartTimer();
-            return;
-        }
-        if (!RecycleBin.Instance.TryDelete(path, out string? error))
-        {
-            ShowMessage(DisplayText.RecycleFailed(error));
+            if (result is { Failed: > 0 }) ShowMessage(DisplayText.RecycleFailed(result.FirstError));
             RestartTimer();
             return;
         }

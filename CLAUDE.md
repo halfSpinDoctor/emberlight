@@ -114,7 +114,7 @@ are timing based and could be flaky on a loaded CI machine.
   stall the window); a pin is looked for on a worker thread when opened, and a missing one gives a status-bar message
   and stays pinned.
 - **Thumbnail right-click menu** (`ThumbContextMenu` in `MainWindow.xaml`, set on each grid cell by
-  `ThumbContainerStyle`): Copy To, Move To, Rename, then Move to Recycle Bin. The File menu lists them in the same
+  `ThumbContainerStyle`): Copy To, Move To, Rename, Show in Explorer (opens the folder with the selected files highlighted, one window per folder; `ExplorerShell`, added 2026-12-09 to match the Mac's Show in Finder), then Move to Recycle Bin. The File menu lists them in the same
   order. Right-clicking an unselected thumbnail selects just it; inside a selection it keeps the selection (the
   ListBox's own behaviour). No menu on empty grid space.
 - **Rename** (File menu, right-click menu, `F2` in the grid): one file at a time (greyed out otherwise; F2 then says
@@ -228,6 +228,7 @@ are timing based and could be flaky on a loaded CI machine.
   user's wording: `Are you sure you want to send "<filename>" to the Recycle Bin?`; several files: "these N files"
   (`FileDeletion.ConfirmationText`). This replaced asking only above 10 files. The slideshow holds auto-advance while
   asking.
+  **Volumes without a Recycle Bin** (found 2026-12-09, tested: a UNC path made `FileSystem.DeleteFile(..., SendToRecycleBin)` delete the file for good, silently): `RecycleBin.CanRecycle` says only fixed local drives have one (UNC shares, mapped network drives and USB sticks do not; it does not know about a fixed drive whose bin is turned off). `FileDeletion.Run` (Core) asks the usual question for the recyclable files and a separate warning (Warning icon, default No: "can't be moved to the Recycle Bin. Do you want to delete it permanently? This can't be undone.") for the others, and deletes those with `File.Delete` only if confirmed. Declining the warning leaves them. Same as the Mac's "Delete Immediately". Not yet tried on a real share or USB stick from the app.
 - **Move To:** read-only files move like any other (as in Explorer; the user chose to keep it). Moving files into the
   folder they are already in leaves them where they are and in the grid ("N already in that folder").
 

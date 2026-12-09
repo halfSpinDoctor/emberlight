@@ -743,6 +743,14 @@ The browser's Delete command, with a fake Recycle Bin.
 - **the question names the trash as the platform calls it**: "the Trash" when a front end passes that name.
 - **deletes each file, reports each one that went, and keeps the first error**: Every file is tried in order; the
   failure line names the count and the first error, and there is none when everything went.
+- **files on a volume without a Recycle Bin are asked about apart and deleted for good only if confirmed**: With a fake
+  bin that refuses one file's volume, the recyclable file gets the usual question and goes to the bin, the other gets
+  its own warning (flagged permanent, exact text checked) and is left alone on No; when only such files are left, no
+  recycle question is asked and Yes deletes the real file.
+- **saying no to the recycle question deletes nothing, not even the files without a bin**: The result is null and the
+  other file is untouched.
+- **a file that can't be deleted for good is counted as failed**: Reported in the result and its failure text, not thrown.
+- **the warning names one file or counts several**: And is null when there is nothing to warn about.
 - **afterwards the item at the old position is selected, or the last one**: And nothing when the list is empty.
 
 ### FileRename
