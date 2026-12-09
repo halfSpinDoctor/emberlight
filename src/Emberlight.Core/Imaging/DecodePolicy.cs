@@ -51,6 +51,20 @@ public static class DecodePolicy
         => Math.Max(previewWidth, previewHeight) >= 0.75 * Math.Min(maxDimension, Math.Max(pixelWidth, pixelHeight));
 
     /// <summary>
+    /// Whether an embedded preview is turned the same way as the photo's stored pixels (both landscape or both
+    /// portrait). Some cameras' exports (e.g. Canon 5D) carry a sideways, untagged preview next to an upright main
+    /// image; the photo's orientation tag is applied to whatever is shown, so such a preview would come out rotated
+    /// and must not be used. A square-ish shape on either side (within 2%) can't tell, so it is accepted.
+    /// </summary>
+    public static bool EmbeddedPreviewHasSameShape(int previewWidth, int previewHeight, int pixelWidth, int pixelHeight)
+    {
+        if (NearlySquare(previewWidth, previewHeight) || NearlySquare(pixelWidth, pixelHeight)) return true;
+        return (previewWidth > previewHeight) == (pixelWidth > pixelHeight);
+    }
+
+    private static bool NearlySquare(int w, int h) => Math.Abs(w - h) <= 0.02 * Math.Max(w, h);
+
+    /// <summary>
     /// Whether a slide decoded at <paramref name="bitmapWidth"/> x <paramref name="bitmapHeight"/> from a picture of
     /// <paramref name="pixelWidth"/> x <paramref name="pixelHeight"/> looks soft at <paramref name="scale"/> (screen
     /// pixels per picture pixel), so the full-resolution decode should replace it.

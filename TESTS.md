@@ -572,6 +572,8 @@ How big pictures are decoded.
   and a very thin picture.
 - **embedded EXIF previews are used when at least 3/4 of the wanted size**: The 3/4 rule, including small photos and
   portrait previews.
+- **embedded preview must be turned the same way as the photo**: A sideways preview next to an upright photo (Canon 5D
+  exports) is rejected; same orientation, and square-ish shapes on either side, are accepted.
 - **full resolution is needed once zoom passes what the decoded bitmap holds**: A reduced decode is replaced once the
   zoom exceeds its detail (with a 0.1% tolerance); a full-size bitmap never is.
 
