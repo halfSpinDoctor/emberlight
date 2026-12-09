@@ -1,0 +1,18 @@
+# Python environment for exporting the upscaling model to ONNX (see README.md). Windows and macOS/Linux x64 both work;
+# torch is only used to export and to make a reference output, so the CPU build from PyPI is enough (no CUDA needed here).
+[workspace]
+name = "upscale-bench"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+python = "3.12.*"
+
+[pypi-dependencies]
+torch = "*"
+onnx = "*"
+onnxconverter-common = "*"   # fp32 -> fp16 conversion
+numpy = "*"
+
+[tasks]
+export = "python py/export.py 256 256"
