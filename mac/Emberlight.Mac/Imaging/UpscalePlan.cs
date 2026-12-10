@@ -5,9 +5,8 @@ public enum UpscaleModel
 {
     /// <summary>Real-ESRGAN x2plus, 8-bit quantized, in four window shapes: crisper, more "enhanced" look; about 316 ms per input megapixel.</summary>
     RealEsrgan = 0,
-    /// <summary>PiperSR-2x (ModelPiper, Apache 2.0): a small Neural Engine network, about 4x faster, closer to a clean sharper
-    /// bicubic; one 256x256 window shape.</summary>
-    PiperSR = 1,
+    // To add a model: a member here, then its entries in ImageUpscaler.TileShapes/FeatureNames, AppPaths.UpscaleModelName
+    // and the Preferences > Upscaling > Model list (the popup index is the enum value). PiperSR-2x was tried and dropped (2026-12-10).
 }
 
 /// <summary>How a slide that gets an AI upscale is shown (the global on/off is <see cref="MacSettings.UpscaleEnabled"/>).</summary>

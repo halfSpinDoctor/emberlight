@@ -22,14 +22,20 @@ internal sealed class ImageUpscaler
     /// efficiently (measured: 1.31 times the picture's pixels in model work, the same as with 512) and a 512 model could not be
     /// quantized on a 16 GB Mac.</summary>
     private static readonly (int Width, int Height)[] RealEsrganShapes = { (256, 256), (384, 384), (384, 256), (256, 384) };
-    private static readonly (int Width, int Height)[] PiperShapes = { (256, 256) };
 
     /// <summary>The window shapes a model has been converted for.</summary>
-    public static (int Width, int Height)[] TileShapes(UpscaleModel model) => model == UpscaleModel.PiperSR ? PiperShapes : RealEsrganShapes;
+    public static (int Width, int Height)[] TileShapes(UpscaleModel model) => model switch
+    {
+        UpscaleModel.RealEsrgan => RealEsrganShapes,
+        _ => Array.Empty<(int Width, int Height)>(),
+    };
 
-    /// <summary>Names of the model's image input and output (the two networks were converted differently).</summary>
-    private static (string Input, string Output) FeatureNames(UpscaleModel model)
-        => model == UpscaleModel.PiperSR ? ("input_image", "output_image") : ("image", "upscaled");
+    /// <summary>Names of the model's image input and output (each network is converted its own way).</summary>
+    private static (string Input, string Output) FeatureNames(UpscaleModel model) => model switch
+    {
+        UpscaleModel.RealEsrgan => ("image", "upscaled"),
+        _ => throw new ArgumentOutOfRangeException(nameof(model)),
+    };
     public const int Factor = 2;
     /// <summary>Picture around every kept pixel inside its tile, in source pixels (Real-ESRGAN's own tiling uses 10); the
     /// layout adds more when the picture's size leaves room (<see cref="UpscalePlan.Axis"/>).</summary>

@@ -34,7 +34,7 @@ internal static class Program
     private static void UpscaleTest(string[] args)
     {
         var up = new ImageUpscaler();
-        var model = args.Length > 4 && args[4] == "piper" ? UpscaleModel.PiperSR : UpscaleModel.RealEsrgan;
+        var model = UpscaleModel.RealEsrgan;
         Console.WriteLine($"model {model} available: {ImageUpscaler.IsInstalled(model)}");
         var loaded = SlideDecoder.Load(args[1], 0);
         if (loaded == null) { Console.WriteLine("cannot read " + args[1]); return; }

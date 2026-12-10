@@ -103,6 +103,7 @@ internal static class PreferencesWindow
 
         window.MakeKeyAndOrderFront(null);
         NSApplication.SharedApplication.RunModalForWindow(window);
+        _downloadCts?.Cancel();   // a model download does not outlive the window
         window.Close();
         return result;
     }
@@ -403,7 +404,77 @@ internal static class PreferencesWindow
     // ---- Upscaling tab -------------------------------------------------------------------------------
 
     private const string ModelPageUrl = "https://github.com/xinntao/Real-ESRGAN";
-    private const string PiperPageUrl = "https://huggingface.co/ModelPiper/PiperSR-2x";
+
+    private static readonly HttpClient ModelHttp = new() { Timeout = TimeSpan.FromSeconds(60) };   // covers waiting for a reply, not the body
+    private static CancellationTokenSource? _downloadCts;   // set while a model download runs
+
+    private static string InstalledNote() => ImageUpscaler.IsInstalled(UpscaleModel.RealEsrgan)
+        ? "Real-ESRGAN is installed."
+        : "Not installed, so nothing is upscaled. Download it below, or put the RealESRGANx2-W8A8-*.mlpackage files in ~/Library/Application Support/Emberlight/Models/.";
+
+    private static string DownloadButtonTitle() =>
+        ModelInstaller.TryParseUrl(AppDelegate.MacSettings.ModelDownloadUrl, out _, out _) ? "Download models" : "Set a download URL";
+
+    /// <summary>The button: reads the address again from mac-settings.json (so one typed in since the app started counts), and either explains
+    /// where to put it or downloads the models. The window stays usable meanwhile; the button turns into Cancel.</summary>
+    private static async void StartModelDownload(NSButton button, NSTextField status, NSTextField installNote)
+    {
+        var mac = AppDelegate.MacSettings;
+        if (File.Exists(AppPaths.MacSettingsPath)) mac.ModelDownloadUrl = MacSettings.Load(AppPaths.MacSettingsPath).ModelDownloadUrl;   // so OK doesn't write the old one back
+        button.Title = DownloadButtonTitle();
+        if (!ModelInstaller.TryParseUrl(mac.ModelDownloadUrl, out var manifestUrl, out string urlError))
+        {
+            ExplainDownloadUrl(urlError);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _downloadCts = cts;
+        button.Title = "Cancel";
+        status.StringValue = "Starting…";
+        var wanted = ImageUpscaler.TileShapes(UpscaleModel.RealEsrgan)
+            .Select(t => Path.GetFileName(AppPaths.UpscaleModelPath(UpscaleModel.RealEsrgan, t.Width, t.Height))).ToList();
+        var progress = new Progress<string>(text => { if (!cts.IsCancellationRequested) status.StringValue = text; });
+        try
+        {
+            var installed = await Task.Run(() => ModelInstaller.InstallAsync(manifestUrl, AppPaths.UpscaleModelsFolder, wanted, ModelHttp,
+                ModelInstaller.DittoExtract, progress, cts.Token));
+            status.StringValue = $"Installed {installed.Count} model file{(installed.Count == 1 ? "" : "s")}. A model already loaded is replaced the next time Emberlight starts.";
+            installNote.StringValue = InstalledNote();
+            UpscaleService.WarmUpIfEnabled();
+        }
+        catch (OperationCanceledException)
+        {
+            status.StringValue = "Cancelled. Nothing was changed.";
+        }
+        catch (Exception ex)
+        {
+            status.StringValue = ex is ModelInstallException ? ex.Message + " Nothing was changed." : "The download failed: " + ex.Message;
+        }
+        finally
+        {
+            _downloadCts = null;
+            cts.Dispose();
+            button.Title = DownloadButtonTitle();
+        }
+    }
+
+    private static void ExplainDownloadUrl(string problem)
+    {
+        using var alert = new NSAlert
+        {
+            AlertStyle = NSAlertStyle.Informational,
+            MessageText = "Set a download URL",
+            InformativeText = problem + "\n\nAdd the address of your model list to mac-settings.json, for example:\n\n" +
+                              "\"ModelDownloadUrl\": \"https://example.com/emberlight/models.json\"\n\n" +
+                              "then click the button again; no restart is needed. The list names each model file, its zip and its SHA-256 hash.",
+        };
+        alert.AddButton("Show mac-settings.json");
+        alert.AddButton("OK");
+        if (alert.RunModal() != (nint)NSAlertButtonReturn.First) return;
+        if (!File.Exists(AppPaths.MacSettingsPath)) MacSettings.Save(AppDelegate.MacSettings, AppPaths.MacSettingsPath);   // so there is a file to open (it now holds the empty ModelDownloadUrl entry)
+        NSWorkspace.SharedWorkspace.ActivateFileViewer(new[] { NSUrl.FromFilename(AppPaths.MacSettingsPath) });
+    }
 
     private static (NSView View, double Height) BuildUpscalingTab(out Func<(string? error, Action apply)> commit)
     {
@@ -454,26 +525,26 @@ internal static class PreferencesWindow
         layout.GroupHeader("Model");
         var modelPopup = layout.PopUp(new[]
         {
-            "Real-ESRGAN x2plus (sharper, slower)",
-            "PiperSR-2x (about 4 times faster, softer)",
-        }, 320);
+            "Real-ESRGAN x2plus",
+        }, 320);   // one entry for now; the list is indexed by UpscaleModel, so more models are just more entries
         modelPopup.SelectItem((nint)(int)mac.UpscaleModel);
-        modelPopup.ToolTip = "Real-ESRGAN gives crisper, higher-contrast edges but smooths fine texture; PiperSR looks like a clean, slightly sharper normal scaling. " +
-                             "Pictures already upscaled are kept per model, so switching starts afresh.";
+        modelPopup.ToolTip = "The network that upscales. Pictures already upscaled are kept per model, so switching starts afresh.";
         var matchColour = layout.Checkbox("Colour correct Real-ESRGAN output");
         matchColour.State = mac.UpscaleMatchColour ? NSCellStateValue.On : NSCellStateValue.Off;
         matchColour.ToolTip = "Real-ESRGAN makes colours slightly less saturated and shifts them away from yellow, by different amounts in different pictures. " +
                               "This puts the original's broad colours back after upscaling (detail is untouched) and adds a few percent to the time.";
-        bool esrganInstalled = ImageUpscaler.IsInstalled(UpscaleModel.RealEsrgan), piperInstalled = ImageUpscaler.IsInstalled(UpscaleModel.PiperSR);
-        layout.Note(esrganInstalled && piperInstalled ? "Both models are installed."
-            : "Installed: " + (esrganInstalled ? "Real-ESRGAN" : "") + (esrganInstalled && piperInstalled ? ", " : "") + (piperInstalled ? "PiperSR" : "") +
-              (!esrganInstalled && !piperInstalled ? "none, so nothing is upscaled" : "") +
-              ". A model that is not installed upscales nothing: put the RealESRGANx2-W8A8-*.mlpackage or PiperSR-2x-256x256.mlpackage files in ~/Library/Application Support/Emberlight/Models/.",
-            esrganInstalled && piperInstalled ? 18 : 44);
+        var installNote = layout.Note(InstalledNote(), 30);
+        var downloadButton = layout.PushButton(DownloadButtonTitle(), 150);
+        var downloadStatus = layout.Note("", 30);
+        downloadButton.ToolTip = "Downloads the model files from your own server into ~/Library/Application Support/Emberlight/Models/. " +
+                                 "The server's address is the \"ModelDownloadUrl\" entry in mac-settings.json.";
+        downloadButton.Activated += (_, _) =>
+        {
+            if (_downloadCts != null) _downloadCts.Cancel();
+            else StartModelDownload(downloadButton, downloadStatus, installNote);
+        };
         layout.Note("Real-ESRGAN x2plus by Xintao Wang et al. (BSD-3-Clause), converted to Core ML and quantized to 8 bits for this app.", 30);
         layout.LinkRow("github.com/xinntao/Real-ESRGAN", ModelPageUrl);
-        layout.Note("PiperSR-2x by ModelPiper (Apache-2.0), used as published.", 18);
-        layout.LinkRow("huggingface.co/ModelPiper/PiperSR-2x", PiperPageUrl);
 
         commit = () =>
         {
@@ -722,6 +793,15 @@ internal static class PreferencesWindow
             _view.AddSubview(unitLabel);
             _y += RowHeight;
             return field;
+        }
+
+        /// <summary>A push button at the left margin, on its own row.</summary>
+        public NSButton PushButton(string title, double width)
+        {
+            var button = new NSButton(new CGRect(Margin, _y, width, RowHeight)) { Title = title };
+            _view.AddSubview(button);
+            _y += RowHeight + 2;
+            return button;
         }
 
         /// <summary>A wrapped, small, grey paragraph.</summary>

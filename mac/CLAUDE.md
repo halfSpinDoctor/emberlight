@@ -33,13 +33,19 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
   mean colour-only dE 1.87, worst crop 4.6; half from the network, half from quantization). After the tiles are stitched, the result's 2x2 average is compared with the original and the
   broad difference (averaged over 2x2 blocks, blurred, enlarged 4x) is added back: dE 0.35 / worst 0.46, +1 dB PSNR, detail untouched, ~2% of the time. Sigma 0 (exact) looks soft and ghosted; don't "improve"
   the blur to 0. The cache key includes the setting. The app's output equals the Python prototype (`tools/upscalepy/colour_fix_proto.py`) to rounding; see README "Colour fix".
-- **Model choice (Preferences > Upscaling > Model, `MacSettings.UpscaleModel`):** Real-ESRGAN W8A8 (above) or **PiperSR-2x** (ModelPiper, Apache-2.0, 453K parameters,
-  published `PiperSR_2x_256.mlpackage` installed as `PiperSR-2x-256x256.mlpackage`, one 256x256 shape, tensors `input_image`/`output_image`). PiperSR is ~3.7x faster
-  (85 vs 316 ms/MP; 1280x720 in ~130 ms vs ~450 ms in the app) and scores higher against ground truth (34.6 vs 27.7 dB PSNR), but is softer; Real-ESRGAN looks crisper. The
-  user is comparing them by eye (2026-12-07). The disk cache key includes the model. See `tools/upscalepy/README.md` Round 4.
+- **Model choice (Preferences > Upscaling > Model, `MacSettings.UpscaleModel`):** a dropdown with a single entry, Real-ESRGAN x2plus W8A8. **PiperSR-2x was removed 2026-12-10** (the user judged it
+  didn't work well: ~3.7x faster and higher PSNR but too soft). The dropdown and the `UpscaleModel` enum stay so another model can be added later: a new enum member (the popup index is the
+  enum value), its entries in `ImageUpscaler.TileShapes`/`FeatureNames` and `AppPaths.UpscaleModelName`, a popup item, and a credit line. The disk cache key includes the model. A saved
+  `UpscaleModel` of 1 (old PiperSR) is reset to Real-ESRGAN by `MacSettings.Sanitize`. Leftover `PiperSR-2x-256x256.mlpackage` files in the Models folder are ignored and can be deleted. History: `tools/upscalepy/README.md` Round 4.
 - **Models:** not in the repo; four fixed-shape W8A8 packages `RealESRGANx2-W8A8-<W>x<H>.mlpackage` for 256x256, 384x384, 384x256 and 256x384 in
   `~/Library/Application Support/Emberlight/Models/` (a compiled `.mlmodelc` is made beside each on first use; a missing shape is simply not used; none = the
   feature quietly does nothing). Built by `mac/tools/upscalepy` (`convert.py WxH`, then `quantize.py ... --calib 32 --bright --tag _br`).
+- **Model download (2026-12-10):** Preferences > Upscaling > Model has a "Download models" button that fetches the models from the user's own server into the Models folder. The address is
+  `MacSettings.ModelDownloadUrl` in mac-settings.json, **empty by default and typed in by hand** (never hard-code it: the `mac` branch is on GitHub); with no valid URL the button says "Set a download URL" and
+  explains the entry (https only, http only for localhost), with a Show mac-settings.json button. The file is re-read on each click, so no restart is needed. The URL points to `models.json` (`ModelManifest`: name, url, sha256, size per
+  zipped `.mlpackage`; made by `tools/upscalepy/make_manifest.sh`). `Imaging/ModelDownload.cs` (`ModelInstaller`, no AppKit, unit tested in `ModelDownloadTests`): files must be on the manifest's own host, only names the app wants are taken,
+  SHA-256 and size are checked, unpacking is `/usr/bin/ditto -x -k` into a `.download-*` work folder inside Models, the zip must hold exactly the package folder, and only when everything checked out are old packages (and their compiled `.mlmodelc`) replaced, so a
+  failure or Cancel changes nothing. The download stops when Preferences closes. A model already loaded in memory is replaced at the next launch. The hash guards against corruption, not a hacked server. Built and unit tested; the button and a real download are **not yet tried by hand**.
 - **Files:** `Imaging/ImageUpscaler.cs` (`UpscalePlan.Choose` picks the shape with the least work = windows x area; `Axis` lays windows out: as few as keep >= 8 px of margin, spread evenly inside the picture; the model is ~94% of the time, ~21-50 ms per window), `Imaging/UpscaleCache.cs`
   (PNGs in `$TMPDIR/Emberlight-upscale/pid-N`, deleted at quit, orphans of crashed runs swept at start, size limit via
   `SizeBudgetLru`, default 1 GB, key = path + mtime + size), `Slideshow/UpscaleService.cs` (one worker thread, priority queue,
@@ -67,7 +73,7 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
   (`--bright`; plain random crops clipped highlights: 27 dB mean/18 dB worst became 33/28), weights-only int8 gives no speed, `RangeDim` models run ~15x slower
   (off the ANE), an enumerated-shape W8A8 model never finished loading (ANECompilerService wedged, had to be restarted by the user), 512 W8A8 calibration doesn't
   fit a 16 GB Mac's memory. Result in the app (`--upscale-test`): 1280x720 -> 2560x1440 in ~0.55 s, 1920x1080 in ~0.8 s, 2000x1500 -> 4000x3000 in ~1.5 s.
-  PiperSR-2x (CC-BY-4.0) was found as another fast option but is not tried.
+  PiperSR-2x was found as another fast option; tried later and dropped (see Model choice).
 - `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
 
 ## Beat sync (B in the slideshow) - added 2026-11-30

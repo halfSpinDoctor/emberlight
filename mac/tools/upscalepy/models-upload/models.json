@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "files": [
+    {"name": "RealESRGANx2-W8A8-256x256.mlpackage", "url": "RealESRGANx2-W8A8-256x256.mlpackage.zip", "sha256": "560703cd96e5cafe027b6d6c8c298e7286ab12e4e75455733da609ffdbfc97be", "size": 13294995},
+    {"name": "RealESRGANx2-W8A8-256x384.mlpackage", "url": "RealESRGANx2-W8A8-256x384.mlpackage.zip", "sha256": "9cdb20b53c1a75982a7b7ba5a0ebedc0783e7702ce4fa5bb5a8d9c1a1be87326", "size": 13293322},
+    {"name": "RealESRGANx2-W8A8-384x256.mlpackage", "url": "RealESRGANx2-W8A8-384x256.mlpackage.zip", "sha256": "829e165eb7aee31b695a9fc7be41bd8680f71cfc8d44279cb42d41ee86e97288", "size": 13292579},
+    {"name": "RealESRGANx2-W8A8-384x384.mlpackage", "url": "RealESRGANx2-W8A8-384x384.mlpackage.zip", "sha256": "1bd4fe2e471baf5442241273cac5cec06e76d8e14d7e06a994e12bdec4b5ed5e", "size": 13295308}
+  ]
+}

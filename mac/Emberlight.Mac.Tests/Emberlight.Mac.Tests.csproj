@@ -15,6 +15,7 @@
     <Compile Include="..\Emberlight.Mac\Imaging\UpscalePlan.cs" Link="Imaging\UpscalePlan.cs" />
     <Compile Include="..\Emberlight.Mac\Imaging\SizeBudgetLru.cs" Link="Imaging\SizeBudgetLru.cs" />
     <Compile Include="..\Emberlight.Mac\Imaging\ColourMatch.cs" Link="Imaging\ColourMatch.cs" />
+    <Compile Include="..\Emberlight.Mac\Imaging\ModelDownload.cs" Link="Imaging\ModelDownload.cs" />
     <ProjectReference Include="..\..\src\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>
 

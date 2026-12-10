@@ -34,8 +34,13 @@ public sealed class MacSettings
     /// <summary>Which network upscales (Preferences > Upscaling > Model).</summary>
     public UpscaleModel UpscaleModel { get; set; } = UpscaleModel.RealEsrgan;
 
+    /// <summary>Address of the model list on the user's own server (Preferences > Upscaling > Model > Download). Empty by default: the
+    /// button then says "Set a download URL", and the address is typed into mac-settings.json by hand. https only (http for this machine).
+    /// See <see cref="ModelManifest"/> for the file it points to.</summary>
+    public string ModelDownloadUrl { get; set; } = "";
+
     /// <summary>Puts the original's broad colours back into a Real-ESRGAN upscale (<see cref="ColourMatch"/>): the network drifts a little
-    /// (less saturated, shifted away from yellow). Not used for PiperSR, which keeps colour on its own.</summary>
+    /// (less saturated, shifted away from yellow).</summary>
     public bool UpscaleMatchColour { get; set; } = true;
 
     /// <summary>Shows the small "AI" badge with the upscale queue pie in the slideshow's lower-left corner (Y toggles it; it only appears while
@@ -67,6 +72,7 @@ public sealed class MacSettings
 
     public void Sanitize()
     {
+        ModelDownloadUrl = (ModelDownloadUrl ?? "").Trim();
         if (!Enum.IsDefined(UpscaleModel)) UpscaleModel = UpscaleModel.RealEsrgan;
         if ((int)UpscaleMode == 0) UpscaleEnabled = false;   // the first version had an "Off" mode; it became the UpscaleEnabled switch
         if (!Enum.IsDefined(UpscaleMode) || (int)UpscaleMode == 0) UpscaleMode = UpscaleMode.FadeIn;

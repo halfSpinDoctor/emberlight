@@ -386,6 +386,24 @@ internal static class UpscaleTests
             T.True(!s.UpscaleEnabled);
             T.Eq(UpscaleMode.FadeIn, s.UpscaleMode);
         });
+        T.Run("model download URL: empty by default, saved, trimmed, and a missing entry in an old file stays empty", () =>
+        {
+            T.Eq("", new MacSettings().ModelDownloadUrl);
+            string dir = Path.Combine(Path.GetTempPath(), "emberlight-modelurl-" + Guid.NewGuid().ToString("N"));
+            string path = Path.Combine(dir, "m.json");
+            try
+            {
+                T.True(MacSettings.Save(new MacSettings { ModelDownloadUrl = "https://example.com/models.json" }, path));
+                T.Eq("https://example.com/models.json", MacSettings.Load(path).ModelDownloadUrl);
+                File.WriteAllText(path, "{ \"ModelDownloadUrl\": \"  https://example.com/m.json \\n\" }");
+                T.Eq("https://example.com/m.json", MacSettings.Load(path).ModelDownloadUrl);
+                File.WriteAllText(path, "{ \"UpscaleAhead\": 5 }");
+                T.Eq("", MacSettings.Load(path).ModelDownloadUrl);
+                File.WriteAllText(path, "{ \"ModelDownloadUrl\": null }");
+                T.Eq("", MacSettings.Load(path).ModelDownloadUrl);
+            }
+            finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
+        });
         T.Run("upscale settings survive a save and load", () =>
         {
             string path = Path.Combine(Path.GetTempPath(), "emberlight-upscale-settings-" + Guid.NewGuid().ToString("N"), "m.json");
