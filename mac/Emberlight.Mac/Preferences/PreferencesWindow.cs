@@ -443,7 +443,7 @@ internal static class PreferencesWindow
         {
             var installed = await Task.Run(() => ModelInstaller.InstallAsync(manifestUrl, AppPaths.UpscaleModelsFolder, wanted, ModelHttp,
                 ModelInstaller.DittoExtract, progress, cts.Token));
-            status.StringValue = $"Installed {installed.Count} model file{(installed.Count == 1 ? "" : "s")}. A model already loaded is replaced the next time Emberlight starts.";
+            status.StringValue = $"Installed {installed.Count} model file{(installed.Count == 1 ? "" : "s")}. Restart Emberlight to reload models.";
             installNote.StringValue = InstalledNote();
             UpscaleService.WarmUpIfEnabled();
         }
