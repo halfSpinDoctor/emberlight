@@ -35,7 +35,7 @@ public sealed class MacSettings
     public UpscaleModel UpscaleModel { get; set; } = UpscaleModel.RealEsrgan;
 
     /// <summary>Address of the model list on the user's own server (Preferences > Upscaling > Model > Download). Empty by default: the
-    /// button then says "Set a download URL", and the address is typed into mac-settings.json by hand. https only (http for this machine).
+    /// button then says "Set a download URL…" and asks for it in a dialog (which saves it); it can also be edited in mac-settings.json by hand. https only (http for this machine).
     /// See <see cref="ModelManifest"/> for the file it points to.</summary>
     public string ModelDownloadUrl { get; set; } = "";
 

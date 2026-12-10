@@ -413,18 +413,22 @@ internal static class PreferencesWindow
         : "Not installed, so nothing is upscaled. Download it below, or put the RealESRGANx2-W8A8-*.mlpackage files in ~/Library/Application Support/Emberlight/Models/.";
 
     private static string DownloadButtonTitle() =>
-        ModelInstaller.TryParseUrl(AppDelegate.MacSettings.ModelDownloadUrl, out _, out _) ? "Download models" : "Set a download URL";
+        ModelInstaller.TryParseUrl(AppDelegate.MacSettings.ModelDownloadUrl, out _, out _) ? "Download models" : "Set a download URL…";
 
-    /// <summary>The button: reads the address again from mac-settings.json (so one typed in since the app started counts), and either explains
-    /// where to put it or downloads the models. The window stays usable meanwhile; the button turns into Cancel.</summary>
+    /// <summary>The button: with no valid address saved it asks for one (<see cref="PromptForDownloadUrl"/>); otherwise it downloads the models. It reads
+    /// the address again from mac-settings.json first, so a hand edit counts. The window stays usable meanwhile; the button turns into Cancel.</summary>
     private static async void StartModelDownload(NSButton button, NSTextField status, NSTextField installNote)
     {
         var mac = AppDelegate.MacSettings;
         if (File.Exists(AppPaths.MacSettingsPath)) mac.ModelDownloadUrl = MacSettings.Load(AppPaths.MacSettingsPath).ModelDownloadUrl;   // so OK doesn't write the old one back
         button.Title = DownloadButtonTitle();
-        if (!ModelInstaller.TryParseUrl(mac.ModelDownloadUrl, out var manifestUrl, out string urlError))
+        if (!ModelInstaller.TryParseUrl(mac.ModelDownloadUrl, out var manifestUrl, out _))
         {
-            ExplainDownloadUrl(urlError);
+            if (PromptForDownloadUrl())
+            {
+                button.Title = DownloadButtonTitle();
+                status.StringValue = "Download URL saved. Click Download models to start.";
+            }
             return;
         }
 
@@ -459,21 +463,33 @@ internal static class PreferencesWindow
         }
     }
 
-    private static void ExplainDownloadUrl(string problem)
+    /// <summary>Asks for the address of the model list; OK checks it, saves it in mac-settings.json at once and returns true. Cancel returns false.
+    /// A bad address is explained and asked for again.</summary>
+    private static bool PromptForDownloadUrl()
     {
-        using var alert = new NSAlert
+        string text = AppDelegate.MacSettings.ModelDownloadUrl, error = "";
+        while (true)
         {
-            AlertStyle = NSAlertStyle.Informational,
-            MessageText = "Set a download URL",
-            InformativeText = problem + "\n\nAdd the address of your model list to mac-settings.json, for example:\n\n" +
-                              "\"ModelDownloadUrl\": \"https://example.com/emberlight/models.json\"\n\n" +
-                              "then click the button again; no restart is needed. The list names each model file, its zip and its SHA-256 hash.",
-        };
-        alert.AddButton("Show mac-settings.json");
-        alert.AddButton("OK");
-        if (alert.RunModal() != (nint)NSAlertButtonReturn.First) return;
-        if (!File.Exists(AppPaths.MacSettingsPath)) MacSettings.Save(AppDelegate.MacSettings, AppPaths.MacSettingsPath);   // so there is a file to open (it now holds the empty ModelDownloadUrl entry)
-        NSWorkspace.SharedWorkspace.ActivateFileViewer(new[] { NSUrl.FromFilename(AppPaths.MacSettingsPath) });
+            using var alert = new NSAlert
+            {
+                AlertStyle = NSAlertStyle.Informational,
+                MessageText = "Model download URL",
+                InformativeText = (error.Length > 0 ? error + "\n\n" : "") +
+                                  "The address of the model list (models.json) on your own server. It must start with https://.",
+            };
+            var field = new NSTextField(new CGRect(0, 0, 380, 24)) { StringValue = text, PlaceholderString = "https://example.com/emberlight/models.json" };
+            alert.AccessoryView = field;
+            alert.AddButton("OK");
+            alert.AddButton("Cancel");
+            alert.Window.InitialFirstResponder = field;
+            if (alert.RunModal() != (nint)NSAlertButtonReturn.First) return false;
+
+            text = field.StringValue.Trim();
+            if (!ModelInstaller.TryParseUrl(text, out _, out error)) continue;
+            AppDelegate.MacSettings.ModelDownloadUrl = text;
+            if (MacSettings.Save(AppDelegate.MacSettings, AppPaths.MacSettingsPath)) return true;
+            error = "The address could not be saved to mac-settings.json.";
+        }
     }
 
     private static (NSView View, double Height) BuildUpscalingTab(out Func<(string? error, Action apply)> commit)
@@ -537,7 +553,7 @@ internal static class PreferencesWindow
         var downloadButton = layout.PushButton(DownloadButtonTitle(), 150);
         var downloadStatus = layout.Note("", 30);
         downloadButton.ToolTip = "Downloads the model files from your own server into ~/Library/Application Support/Emberlight/Models/. " +
-                                 "The server's address is the \"ModelDownloadUrl\" entry in mac-settings.json.";
+                                 "The server's address is saved as the \"ModelDownloadUrl\" entry in mac-settings.json.";
         downloadButton.Activated += (_, _) =>
         {
             if (_downloadCts != null) _downloadCts.Cancel();
