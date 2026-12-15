@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Media;
 using System.Windows;
@@ -51,6 +52,7 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.BeatSync] = "B",
         [SlideshowHelpTopic.BeatVisualizer] = "N",
+        [SlideshowHelpTopic.FastMode] = "`",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -171,12 +173,14 @@ public partial class SlideshowWindow : Window
             if (!_cache.TryGet(path, out var img) || !img.Info.MatchesFile(path))
             {
                 int decode = DecodeTarget();
-                img = await Task.Run(() => version != _displayVersion ? null : ImageService.LoadDisplay(path, decode, () => version != _displayVersion, _settings.SlideshowPlayGifs));
+                img = await Task.Run(() => version != _displayVersion ? null : LoadTimed(path, decode, () => version != _displayVersion));
                 if (version != _displayVersion) return;     // the user has already moved on
                 if (img != null) _cache.Set(path, img);
             }
 
+            long shownAt = Stopwatch.GetTimestamp();
             ShowLoaded(path, img);
+            if (img != null) _pace.RecordDisplay(Stopwatch.GetElapsedTime(shownAt));
             EnsureFullResolutionIfNeeded();
             RestartTimer();
             Preload();
@@ -185,6 +189,15 @@ public partial class SlideshowWindow : Window
         {
             ShowMessage(ex.Message);
         }
+    }
+
+    /// <summary>Decodes a slide for display and, if it worked, tells <see cref="_pace"/> how long that took.</summary>
+    private LoadedImage? LoadTimed(string path, int decode, Func<bool>? cancelled = null)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var img = ImageService.LoadDisplay(path, decode, cancelled, _settings.SlideshowPlayGifs);
+        if (img != null) _pace.RecordLoad(Stopwatch.GetElapsedTime(start));
+        return img;
     }
 
     private void StopGif()
@@ -275,9 +288,11 @@ public partial class SlideshowWindow : Window
     private void Preload()
     {
         // While the user is holding down an arrow key, don't burn CPU on slides they'll skip.
-        if (!SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
+        // Fast mode navigates constantly, and its pacing depends on the next slides being ready, so it always preloads
+        // (and only ahead).
+        if (!_fast && !SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
         int decode = DecodeTarget();
-        foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex))
+        foreach (string p in SlidePreload.Candidates(_state.Files, _state.CurrentIndex, behind: _fast ? 0 : 1))
         {
             if (_cache.ContainsKey(p)) continue;
             lock (_preloadLock) { if (!_preloading.Add(p)) continue; }
@@ -285,7 +300,7 @@ public partial class SlideshowWindow : Window
             {
                 try
                 {
-                    var li = ImageService.LoadDisplay(p, decode, animateGifs: _settings.SlideshowPlayGifs);
+                    var li = LoadTimed(p, decode);
                     if (li != null) _cache.Set(p, li);   // the cache is thread-safe and the bitmap is frozen
                 }
                 finally
@@ -306,6 +321,7 @@ public partial class SlideshowWindow : Window
         _timer.Stop();
         if (!_state.IsTimerActive) return;
         // An animated GIF gets to play through at least once before the slideshow moves on (a preference).
+        if (_fast) _state.SetAutoAdvance(_pace.Seconds);     // follow the measured load times (not paused: IsTimerActive)
         _timer.Interval = _state.AutoAdvanceInterval(_settings.SlideshowGifsFinish ? _current?.Info.Animation?.Duration : null);
         _timer.Start();
     }
@@ -343,6 +359,7 @@ public partial class SlideshowWindow : Window
             return;
         }
         if (_state.Files.Count == 0) { SystemSounds.Beep.Play(); return; }
+        StopFastMode(restoreInterval: true);
 
         var engine = BeatEngine.TryStart(() => new WasapiLoopbackSource(), BeatText.OptionsFrom(_settings), out string? error);
         if (engine == null)
@@ -402,8 +419,49 @@ public partial class SlideshowWindow : Window
         Navigate(() => _state.Jump(1));
     }
 
+    // ============================================================================================
+    // Fast as possible (`): the auto-advance interval follows how long slides take to decode and show (SlidePace),
+    // so they come at the fastest even rate this computer sustains. Like beat sync it uses the Core timer state with
+    // a changing interval (kept up to date by RestartTimer), so Space-to-pause and the end of the show still work.
+    // ============================================================================================
+
+    private readonly SlidePace _pace = new();
+    private bool _fast;
+    private double _intervalBeforeFast;
+
+    private void ToggleFastMode()
+    {
+        if (_fast)
+        {
+            StopFastMode(restoreInterval: true);
+            ShowToast("Fast mode off");
+            return;
+        }
+        if (_state.Files.Count == 0) { SystemSounds.Beep.Play(); return; }
+        StopBeatSync(restoreInterval: true);
+        _intervalBeforeFast = _state.AutoAdvanceSeconds;
+        _fast = true;
+        _state.SetAutoAdvance(_pace.Seconds);
+        ShowToast("Fast mode on: pace follows load times (` again to stop)");
+        Preload();
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <param name="restoreInterval">Go back to the interval that was running before fast mode (` again). False when a
+    /// timer key or beat sync is replacing it anyway.</param>
+    private void StopFastMode(bool restoreInterval)
+    {
+        if (!_fast) return;
+        _fast = false;
+        if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeFast);
+        RestartTimer();
+        UpdateInfo();
+    }
+
     private void SetAutoAdvance(double seconds)
     {
+        StopFastMode(restoreInterval: false);
         StopBeatSync(restoreInterval: false);
         _state.SetAutoAdvance(seconds);
         RestartTimer();
@@ -523,6 +581,7 @@ public partial class SlideshowWindow : Window
             Key.D => new(Cmd.Reshuffle),
             Key.B => new(Cmd.ToggleBeatSync),
             Key.N => new(Cmd.ToggleBeatVisualizer),
+            Key.OemTilde => shift ? default : new(Cmd.ToggleFastMode),   // ` (US layout; shifted is ~)
             Key.Space => shift ? new(Cmd.Previous) : new(Cmd.PauseOrNext, InOrder: alt),
             Key.Right or Key.Down => new(Cmd.Next, InOrder: alt),
             Key.Left or Key.Up => new(Cmd.Previous, InOrder: alt),
@@ -555,6 +614,7 @@ public partial class SlideshowWindow : Window
             case Cmd.Reshuffle: Reshuffle(); break;
             case Cmd.ToggleBeatSync: ToggleBeatSync(); break;
             case Cmd.ToggleBeatVisualizer: ToggleVisualizer(); break;
+            case Cmd.ToggleFastMode: ToggleFastMode(); break;
 
             case Cmd.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
             case Cmd.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
@@ -571,6 +631,7 @@ public partial class SlideshowWindow : Window
             case Cmd.PreviousSubfolder: JumpToSubfolder(-1); break;
 
             case Cmd.StartAutoAdvance:
+                StopFastMode(restoreInterval: false);
                 StopBeatSync(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
                 RestartTimer();

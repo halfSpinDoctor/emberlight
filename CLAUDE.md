@@ -210,6 +210,13 @@ are timing based and could be flaky on a loaded CI machine.
   Not yet run on Windows.
 - **Slideshow `S`:** toggles random for the *running* slideshow only (does not change the saved setting). Off = continue in
   sort order from the current slide; on = current slide first, rest reshuffled. Shows a toast. Quit keys: `Q`, `Esc`, `.`.
+- **Slideshow `` ` `` (fast as possible, 2026-12-15):** auto-advance whose interval follows measured load times
+  (`SlidePace` in `Slideshow/`: average decode time + average display time over the last 12 slides; clamped 0.03-10 s,
+  0.5 s until the first slide is timed). Decodes are timed wherever they happen (foreground and preload,
+  `SlideshowWindow.LoadTimed`); `RestartTimer` pushes the current value into `SlideshowState`, so Space-to-pause and the
+  end of the show work as for any timer. While on, preloading ignores the 200 ms settle rule and looks only ahead.
+  Like beat sync it is left by a timer key or by `B` (and `B` leaves it), and `` ` `` again restores the old interval.
+  Not yet run on Windows; the 12-slide window and the "load + display" formula are untuned guesses.
 - **Slideshow `D`:** random on = reshuffle (current slide first); random off = jump to a random *other* slide and
   carry on in sort order (random stays off; the user changed this from "turn random on" after trying it). Toast says
   which. Running slideshow only, like `S`.

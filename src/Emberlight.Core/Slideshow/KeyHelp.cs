@@ -32,7 +32,7 @@ public enum SlideshowHelpTopic
     Next, Previous, InOrder, FirstLast, Folders, Subfolders, Pages,
     Timer, StopTimer, QuickTimer, Pause,
     Zoom, ActualSize, ResetView, Rotate, Flip, Pan,
-    Info, Exif, MoreExif, Path, Delete, Random, Reshuffle, BeatSync, BeatVisualizer, Help, Quit,
+    Info, Exif, MoreExif, Path, Delete, Random, Reshuffle, BeatSync, BeatVisualizer, FastMode, Help, Quit,
 }
 
 /// <param name="Commands">The commands this line documents (so a test can check that every command is documented).</param>
@@ -85,6 +85,7 @@ public static class SlideshowHelp
             Entry(SlideshowHelpTopic.Reshuffle, "reshuffle (random order off: jump to a random image)", SlideshowCommand.Reshuffle),
             Entry(SlideshowHelpTopic.BeatSync, "beat sync: change slides to the music playing on this computer (again, or a timer key, turns it off)", SlideshowCommand.ToggleBeatSync),
             Entry(SlideshowHelpTopic.BeatVisualizer, "beat debug graph on / off (while beat sync is on)", SlideshowCommand.ToggleBeatVisualizer),
+            Entry(SlideshowHelpTopic.FastMode, "fast as possible: auto-advance paced by how long slides take to load (again, or a timer key, turns it off)", SlideshowCommand.ToggleFastMode),
             Entry(SlideshowHelpTopic.Help, "this help", SlideshowCommand.Help),
             Entry(SlideshowHelpTopic.Quit, "quit", SlideshowCommand.Quit),
         ],

@@ -46,6 +46,8 @@ public enum SlideshowCommand
     ToggleBeatSync,
     /// <summary>N: shows or hides the beat debug window (needs beat sync on).</summary>
     ToggleBeatVisualizer,
+    /// <summary>` (backtick): fast-as-possible mode, where the auto-advance interval follows how long slides take to load and show.</summary>
+    ToggleFastMode,
     Quit,
 }
 

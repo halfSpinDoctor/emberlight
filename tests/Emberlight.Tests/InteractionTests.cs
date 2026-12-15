@@ -67,6 +67,7 @@ internal static class InteractionTests
         GridMoveTests();
         ViewerInputTests();
         PreloadTests();
+        PaceTests();
         RotateTests();
         DeleteTests();
         RenameTests();
@@ -438,6 +439,61 @@ internal static class InteractionTests
             var (dx, dy) = ViewerInput.KeypadPan(7, v.ViewWidth, v.ViewHeight)!.Value;   // top-left
             v.PanBy(dx, dy);
             T.True(v.CenterX < 200 && v.CenterY < 200, "shows more of the top-left");
+        });
+    }
+
+    static void PaceTests()
+    {
+        T.Group("Fast-as-possible pacing (SlidePace)");
+        static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+
+        T.Run("starts at the initial interval until a slide has been timed", () =>
+        {
+            var p = new SlidePace();
+            T.Eq(SlidePace.InitialSeconds, p.Seconds);
+            p.RecordDisplay(Ms(40));
+            T.Eq(SlidePace.InitialSeconds, p.Seconds, "display times alone don't count");
+        });
+
+        T.Run("interval is the average load time plus the average display time", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(100)); p.RecordLoad(Ms(300));
+            p.RecordDisplay(Ms(20)); p.RecordDisplay(Ms(40));
+            T.True(Math.Abs(p.Seconds - 0.23) < 1e-9, $"was {p.Seconds}");
+        });
+
+        T.Run("only the last 12 samples count", () =>
+        {
+            var p = new SlidePace();
+            for (int i = 0; i < 50; i++) p.RecordLoad(Ms(1000));
+            for (int i = 0; i < SlidePace.WindowSize; i++) p.RecordLoad(Ms(200));
+            T.True(Math.Abs(p.Seconds - 0.2) < 1e-9, $"was {p.Seconds}");
+        });
+
+        T.Run("kept within the minimum and maximum", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(0));
+            T.Eq(SlidePace.MinSeconds, p.Seconds);
+            p.Reset();
+            p.RecordLoad(TimeSpan.FromMinutes(5));
+            T.Eq(SlidePace.MaxSeconds, p.Seconds);
+        });
+
+        T.Run("Reset forgets the samples", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(300));
+            p.Reset();
+            T.Eq(SlidePace.InitialSeconds, p.Seconds);
+        });
+
+        T.Run("safe to record from several threads", () =>
+        {
+            var p = new SlidePace();
+            Parallel.For(0, 1000, i => { p.RecordLoad(Ms(40)); p.RecordDisplay(Ms(20)); _ = p.Seconds; });
+            T.True(Math.Abs(p.Seconds - 0.06) < 1e-9, $"was {p.Seconds}");
         });
     }
 

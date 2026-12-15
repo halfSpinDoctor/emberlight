@@ -718,6 +718,13 @@ Mouse and keypad input on the slideshow picture.
 - **keypad keys pan half a view towards their side; 5 and non-digits do nothing**: All eight directions.
 - **keypad pans move the viewport the right way**: Key 7 on a zoomed-in picture shows more of its top-left.
 
+### Fast-as-possible pacing (SlidePace)
+- **starts at the initial interval** until a slide has been timed (display times alone don't count).
+- **interval = average load time + average display time.**
+- **only the last 12 samples count** (a sliding window).
+- **clamped** between the minimum (0.03 s) and maximum (10 s); Reset forgets the samples.
+- **thread-safe**: preloads report from worker threads.
+
 ### Slide preloading
 - **the next two slides, then the previous one**: At the start, the end, and in one-slide and empty slideshows.
 - **works on a shuffled slideshow's list order**.
