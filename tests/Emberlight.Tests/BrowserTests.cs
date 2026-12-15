@@ -933,6 +933,16 @@ internal static class BrowserTests
             T.True(DecodePolicy.EmbeddedPreviewIsBigEnough(90, 120, 160, 4000, 6000), "portrait preview");
         });
 
+        T.Run("embedded preview must be turned the same way as the photo", () =>
+        {
+            T.True(DecodePolicy.EmbeddedPreviewHasSameShape(160, 120, 6000, 4000));
+            T.True(DecodePolicy.EmbeddedPreviewHasSameShape(120, 160, 4000, 6000), "portrait both");
+            T.True(!DecodePolicy.EmbeddedPreviewHasSameShape(160, 120, 4000, 6000), "sideways preview (Canon 5D export)");
+            T.True(!DecodePolicy.EmbeddedPreviewHasSameShape(120, 160, 6000, 4000));
+            T.True(DecodePolicy.EmbeddedPreviewHasSameShape(160, 158, 6000, 4000), "square-ish preview can't tell");
+            T.True(DecodePolicy.EmbeddedPreviewHasSameShape(160, 120, 3000, 2990), "square-ish photo can't tell");
+        });
+
         T.Run("full resolution is needed once zoom passes what the decoded bitmap holds", () =>
         {
             // A 6000 px photo decoded at 1920 px holds detail up to a scale of 0.32.

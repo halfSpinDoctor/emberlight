@@ -209,7 +209,9 @@ public static class ImageService
             if (preferEmbedded && exif?.ThumbnailJpeg is { } bytes)
             {
                 var embedded = DecodeBytes(bytes);
-                if (embedded != null && DecodePolicy.EmbeddedPreviewIsBigEnough(embedded.PixelWidth, embedded.PixelHeight, maxDimension, pw, ph))
+                if (embedded != null
+                    && DecodePolicy.EmbeddedPreviewIsBigEnough(embedded.PixelWidth, embedded.PixelHeight, maxDimension, pw, ph)
+                    && DecodePolicy.EmbeddedPreviewHasSameShape(embedded.PixelWidth, embedded.PixelHeight, pw, ph))
                     return new LoadedImage(embedded, ImageInfo.ForFile(fi, pw, ph, orientation, false));
             }
 

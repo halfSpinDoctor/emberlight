@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ONNX Runtime + OpenVINO: Intel CPU, GPU and NPU. Providers: cpu, ov (device NPU, GPU or CPU). -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Platforms>x64</Platforms></PropertyGroup>
+  <ItemGroup><Compile Include="..\Bench.cs" Link="Bench.cs" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Intel.ML.OnnxRuntime.OpenVino" Version="1.24.1" /></ItemGroup>
+</Project>

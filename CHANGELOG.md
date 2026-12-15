@@ -3,6 +3,27 @@
 Each release's notes. The release workflow copies the section for the tag it is building into the GitHub release,
 above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have only that automatic list.
 
+## v0.3.0 - 2026-12-09
+
+**New**
+
+- Beat-synced slideshow: `B` changes slides to the music playing on the PC (it listens to the default output device).
+  `N` shows a tempo graph for debugging, `I` shows the beat lines, and Preferences > Beat has the options.
+- AI upscaling of small pictures in the slideshow: `U` turns it on and off, `Y` the little indicator in the lower-left
+  corner. Pictures the slideshow would enlarge by at least 2x are upscaled 2x by Real-ESRGAN on the GPU (DirectML).
+  Settings are in Preferences > Upscaling. The model files are not included yet, so until they are installed the
+  feature says "model not installed".
+- File > Show in Explorer (also in the thumbnails' right-click menu) opens the folder with the selected files highlighted.
+
+**Fixed**
+
+- Deleting files on a network share or a USB stick used to delete them permanently without saying so (those drives
+  have no Recycle Bin). Now they get their own warning ("Do you want to delete them permanently? This can't be
+  undone.", No by default), and are deleted only if you confirm.
+- Photos with an embedded preview that is turned differently from the picture (some camera files) no longer show
+  sideways in the grid or flash sideways in the slideshow.
+- The "Next folder" message after Ctrl+Left / Ctrl+Right stays up until the new folder's first picture is on screen.
+
 ## v0.2.3 - 2026-12-01
 
 **New**

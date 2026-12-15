@@ -1,0 +1,8 @@
+.pixi/
+__pycache__/
+# the official weights, exported models and reference tensors made by the scripts
+weights/
+out/
+*.pth
+*.onnx
+*.npy

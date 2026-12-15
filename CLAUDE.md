@@ -58,6 +58,7 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
   `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`.
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
+- **Imaging/** also holds the upscaling logic: `UpscalePlan`, `SizeBudgetLru`, `ColourMatch`, `TileUpscaler`/`ITileModel` (see "AI upscaling" below).
 - **Audio/** - beat-synced slideshow (ported from the `mac` branch, 2026-12-08): `Fft`, `OnsetEnvelope`, `BeatTracker`,
   `BeatAnalyzer`/`BeatDiagnostics` (pure, tuned on the Mac against real music with `tools/beatlab`), `BeatEngine` (source ->
   worker thread -> analyzer), `BeatText` (overlay lines, options from settings), `ISystemAudioSource`, `AudioConvert`/`StreamResampler`.
@@ -74,7 +75,7 @@ As of 2026-10-16 nothing is left to move out of the App, and the plan is to stop
 
 ## Tests
 Custom dependency-free runner in `tests/Emberlight.Tests` (helpers in `TestHarness.cs`; synthetic EXIF/JPEG/PNG
-builder in `ExifTestBuilder.cs`). No NuGet packages are used anywhere; keep it that way unless there is a strong
+builder in `ExifTestBuilder.cs`). No NuGet packages are used in Core or the tests (the App has one exception, ONNX Runtime for upscaling; see "AI upscaling"); keep it that way unless there is a strong
 reason (a JPEG 2000 decoder would be one). Register new test groups in `Program.cs`. `TESTS.md` (repo root)
 describes every test in a line or two: update it whenever tests are added, renamed or removed. The `FolderWatcher` tests
 are timing based and could be flaky on a loaded CI machine.
@@ -119,7 +120,7 @@ are timing based and could be flaky on a loaded CI machine.
   stall the window); a pin is looked for on a worker thread when opened, and a missing one gives a status-bar message
   and stays pinned.
 - **Thumbnail right-click menu** (`ThumbContextMenu` in `MainWindow.xaml`, set on each grid cell by
-  `ThumbContainerStyle`): Copy To, Move To, Rename, then Move to Recycle Bin. The File menu lists them in the same
+  `ThumbContainerStyle`): Copy To, Move To, Rename, Show in Explorer (opens the folder with the selected files highlighted, one window per folder; `ExplorerShell`, added 2026-12-09 to match the Mac's Show in Finder), then Move to Recycle Bin. The File menu lists them in the same
   order. Right-clicking an unselected thumbnail selects just it; inside a selection it keeps the selection (the
   ListBox's own behaviour). No menu on empty grid space.
 - **Rename** (File menu, right-click menu, `F2` in the grid): one file at a time (greyed out otherwise; F2 then says
@@ -216,6 +217,13 @@ are timing based and could be flaky on a loaded CI machine.
   Not yet run on Windows.
 - **Slideshow `S`:** toggles random for the *running* slideshow only (does not change the saved setting). Off = continue in
   sort order from the current slide; on = current slide first, rest reshuffled. Shows a toast. Quit keys: `Q`, `Esc`, `.`.
+- **Slideshow `` ` `` (fast as possible, 2026-12-15):** auto-advance whose interval follows measured load times
+  (`SlidePace` in `Slideshow/`: average decode time + average display time over the last 12 slides; clamped 0.03-10 s,
+  0.5 s until the first slide is timed). Decodes are timed wherever they happen (foreground and preload,
+  `SlideshowWindow.LoadTimed`); `RestartTimer` pushes the current value into `SlideshowState`, so Space-to-pause and the
+  end of the show work as for any timer. While on, preloading ignores the 200 ms settle rule and looks only ahead.
+  Like beat sync it is left by a timer key or by `B` (and `B` leaves it), and `` ` `` again restores the old interval. AI upscaling, if on, is switched off while fast mode runs (it would hold the show up) and back on when fast mode ends (only if it is still off; closing the slideshow restores it too).
+  Not yet run on Windows; the 12-slide window and the "load + display" formula are untuned guesses.
 - **Slideshow `D`:** random on = reshuffle (current slide first); random off = jump to a random *other* slide and
   carry on in sort order (random stays off; the user changed this from "turn random on" after trying it). Toast says
   which. Running slideshow only, like `S`.
@@ -233,6 +241,7 @@ are timing based and could be flaky on a loaded CI machine.
   user's wording: `Are you sure you want to send "<filename>" to the Recycle Bin?`; several files: "these N files"
   (`FileDeletion.ConfirmationText`). This replaced asking only above 10 files. The slideshow holds auto-advance while
   asking.
+  **Volumes without a Recycle Bin** (found 2026-12-09, tested: a UNC path made `FileSystem.DeleteFile(..., SendToRecycleBin)` delete the file for good, silently): `RecycleBin.CanRecycle` says only fixed local drives have one (UNC shares, mapped network drives and USB sticks do not; it does not know about a fixed drive whose bin is turned off). `FileDeletion.Run` (Core) asks the usual question for the recyclable files and a separate warning (Warning icon, default No: "can't be moved to the Recycle Bin. Do you want to delete it permanently? This can't be undone.") for the others, and deletes those with `File.Delete` only if confirmed. Declining the warning leaves them. Same as the Mac's "Delete Immediately". Not yet tried on a real share or USB stick from the app.
 - **Move To:** read-only files move like any other (as in Explorer; the user chose to keep it). Moving files into the
   folder they are already in leaves them where they are and in the grid ("N already in that folder").
 
@@ -281,8 +290,33 @@ truly silent output. `N` shows the tempo-graph debug window (`App/BeatVisualizer
 the slideshow, drag to move, 30 Hz from `BeatEngine.Diagnostics()`; ported from the Mac, layout checked by rendering it with a real analyzer).
 The Mac's per-window "occluded" hold isn't needed here. Only the default output device is listened to (not per-app).
 
-## Not ported / ideas
-Lossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias
+## AI upscaling (U in the slideshow) - added 2026-12-08
+Real-ESRGAN x2plus on the GPU, for pictures the slideshow would enlarge by at least `UpscaleMinGain` (default 2x). Design copied from the Mac
+build (`mac` branch). Core: `UpscalePlan` (verdicts, tile layout, look-ahead), `SizeBudgetLru`, `ColourMatch`, `TileUpscaler` (cuts into windows, runs
+an `ITileModel`, stitches, optional colour match), `UpscaleText`, upscale fields in `AppSettings`. App (`Upscaling/`): `DirectMlTileModel` (ONNX Runtime +
+DirectML, fp16 model, one session per window shape), `UpscaleCache` (PNG files in `%TEMP%\Emberlight-upscale\pid-N`, deleted at exit, orphans removed next run),
+`UpscaleService` (one worker, priority queue); `SlideshowWindow.Upscale.cs` is the slideshow side (fade-in or wait mode, look-ahead, U and Y keys, `Controls/UpscaleIndicator`,
+info lines); `ImageViewerControl.CrossfadeTo`; Preferences > Upscaling. The viewer keeps the picture's own pixel size and just swaps in the 2x bitmap.
+- **The one NuGet dependency** (the user agreed 2026-12-08, as the strong reason for the no-NuGet rule): `Microsoft.ML.OnnxRuntime.DirectML` 1.24.4 plus `Microsoft.AI.DirectML` 1.15.4.
+  Windows 10's own `DirectML.dll` is too old for ONNX Runtime (error 887A0004), so the newer one is copied beside the exe (csproj `Content` item; it is bundled in a single-file publish).
+  Measured by `tools/upscale-bench`: DirectML fp16 22 ms per 256 px window on an RTX 3080 (about the Mac's Neural Engine), 10x faster than the Intel iGPU.
+  Single-file framework-dependent publish works (exe 37.7 MB) and upscaled in the published exe; `onnxruntime.lib` and two `DirectML*.pdb` files also land in the publish folder (unneeded).
+- **The network runs in a second process** (`Upscaling/TileWorkerProcess`, entry point `Program.Main`; the same exe started with `--upscale-worker`, talking binary tiles over stdin/stdout;
+  `UpscaleService` holds a `TileWorkerProcess.Client` as its `ITileModel`, started on first use and restarted if it dies). Reason, found 2026-12-09: running DirectML in the *same process* as WPF's
+  hardware rendering crashes (access violation in D3D12Core/NVIDIA driver `nvwgf2umx.dll` inside `InferenceSession.Run`, within seconds of back-to-back runs; kills the app, no managed catch).
+  Reproduced with a plain animating WPF window + the model; gone with WPF software rendering, and gone with the model in its own process (not helped by: pauses between runs, graph optimisation off,
+  `disable_metacommands`, a single session). RTX 3080, driver 621.24, Windows 10; cause not pinned down further. Verified: 75 s of held-down Right arrow, worker killed mid-run (app carries on, worker restarts), published single-file exe.
+  Slideshow look-ahead: `Navigate` sets `_flipping` (this move came within 200 ms of the previous); flipping drops queued upscales and a settle timer re-queues the look-ahead afterwards, a single step keeps the jobs still in the window.
+- **The model is not in the repository or the installer yet.** `DirectMlTileModel` looks for `RealESRGANx2-fp16-<W>x<H>.onnx` (shapes 256x256, 384x384, 384x256, 256x384) in `Models` beside the exe,
+  then `%APPDATA%\Emberlight\Models`; a missing shape is just not used, and with none the feature says "model not installed". Made with `tools/upscale-bench/py/export.py W H` (33 MB each, the fp16 one).
+  How users get them (installer, download, bundled) is undecided.
+- **Several slideshows at once** (windowed + full screen; added 2026-12-09, kept in App on purpose): `UpscaleService` is shared, but every `Request`/`Retain` names its owner (the slideshow window). A job is shared by the owners that want it; `Retain` only gives up the caller's claims; priorities are per owner and the active window (`SetForeground`, set on Activated) goes first only among jobs at the same depth (`BackgroundPenalty` = 1, so a window's current slide never waits behind the other's look-ahead). The badge/info queue count is `PendingFor(this)`; the other stats stay global. Built but not run with two slideshows on Windows.
+- Pictures with any transparency are skipped (the result is opaque). The result is cached per path+size+date. GPU is DirectML device 0: on a laptop with iGPU + dGPU
+  that may be the wrong one (untested). Only tried on the RTX 3080 / Windows 10 so far. **Colour match is switched off** (user's decision 2026-12-08, "for now"): the setting and Preferences checkbox were removed and the service passes `false`; `ColourMatch` and `TileUpscaler`'s `matchColour` parameter stay in Core, tested, for later (it was tuned for the Mac's int8 model; unmeasured for fp16).
+- **No PiperSR-2x model choice on Windows** (user's decision 2026-12-09): the Mac build offers PiperSR-2x beside Real-ESRGAN, but it did not work well and the RTX GPU makes Real-ESRGAN fast enough, so Windows stays Real-ESRGAN only. Do not suggest porting it.
+- Not yet done: the user hasn't looked at it in use (fade, wait mode, indicator, Preferences tab); only a smoke test (the real app and the published exe both upscaled a picture into the cache).
+
+## Not ported / ideasLossless pixel rotation (jpegtran), RAW (dcraw), update checker, F1-F12 slide categories, Finder alias
 resolution, localization (original has 6 languages), app icon, JPEG 2000 (WIC has no built-in decoder; would need a
 managed decoder such as CSJ2K via NuGet). Possible extra: a separate key for stepping through subfolders inside the
 starting folder when "include subfolders" is on.

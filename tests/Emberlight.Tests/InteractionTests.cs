@@ -67,6 +67,7 @@ internal static class InteractionTests
         GridMoveTests();
         ViewerInputTests();
         PreloadTests();
+        PaceTests();
         RotateTests();
         DeleteTests();
         RenameTests();
@@ -441,6 +442,61 @@ internal static class InteractionTests
         });
     }
 
+    static void PaceTests()
+    {
+        T.Group("Fast-as-possible pacing (SlidePace)");
+        static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+
+        T.Run("starts at the initial interval until a slide has been timed", () =>
+        {
+            var p = new SlidePace();
+            T.Eq(SlidePace.InitialSeconds, p.Seconds);
+            p.RecordDisplay(Ms(40));
+            T.Eq(SlidePace.InitialSeconds, p.Seconds, "display times alone don't count");
+        });
+
+        T.Run("interval is the average load time plus the average display time", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(100)); p.RecordLoad(Ms(300));
+            p.RecordDisplay(Ms(20)); p.RecordDisplay(Ms(40));
+            T.True(Math.Abs(p.Seconds - 0.23) < 1e-9, $"was {p.Seconds}");
+        });
+
+        T.Run("only the last 12 samples count", () =>
+        {
+            var p = new SlidePace();
+            for (int i = 0; i < 50; i++) p.RecordLoad(Ms(1000));
+            for (int i = 0; i < SlidePace.WindowSize; i++) p.RecordLoad(Ms(200));
+            T.True(Math.Abs(p.Seconds - 0.2) < 1e-9, $"was {p.Seconds}");
+        });
+
+        T.Run("kept within the minimum and maximum", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(0));
+            T.Eq(SlidePace.MinSeconds, p.Seconds);
+            p.Reset();
+            p.RecordLoad(TimeSpan.FromMinutes(5));
+            T.Eq(SlidePace.MaxSeconds, p.Seconds);
+        });
+
+        T.Run("Reset forgets the samples", () =>
+        {
+            var p = new SlidePace();
+            p.RecordLoad(Ms(300));
+            p.Reset();
+            T.Eq(SlidePace.InitialSeconds, p.Seconds);
+        });
+
+        T.Run("safe to record from several threads", () =>
+        {
+            var p = new SlidePace();
+            Parallel.For(0, 1000, i => { p.RecordLoad(Ms(40)); p.RecordDisplay(Ms(20)); _ = p.Seconds; });
+            T.True(Math.Abs(p.Seconds - 0.06) < 1e-9, $"was {p.Seconds}");
+        });
+    }
+
     static void PreloadTests()
     {
         T.Group("Slide preloading");
@@ -532,6 +588,8 @@ internal static class InteractionTests
     sealed class FakeBin(params string[] refuse) : IRecycleBin
     {
         public readonly List<string> Asked = new();
+        public Func<string, bool> Recyclable = _ => true;
+        public bool CanRecycle(string path) => Recyclable(path);
         public bool TryDelete(string path, out string? error)
         {
             Asked.Add(path);
@@ -576,6 +634,55 @@ internal static class InteractionTests
             T.Eq(2, r.Failed);
             T.Eq("2 file(s) couldn't be deleted: b is locked", r.FailureText);
             T.Eq<string?>(null, FileDeletion.Delete(new[] { "x" }, new FakeBin()).FailureText, "no failures, no text");
+        });
+
+        T.Run("files on a volume without a Recycle Bin are asked about apart and deleted for good only if confirmed", () =>
+        {
+            using var d = new TempDir();
+            string local = d.Write("local.jpg", new byte[1]);
+            string share = d.Write("share.jpg", new byte[1]);
+            var bin = new FakeBin { Recyclable = p => p != share };
+            var asked = new List<(string Text, bool Permanent)>();
+
+            var no = FileDeletion.Run(new[] { local, share }, bin, (t, p) => { asked.Add((t, p)); return !p; });
+            T.Eq(2, asked.Count, "one question for each kind");
+            T.Eq(false, asked[0].Permanent);
+            T.Eq(true, asked[1].Permanent);
+            T.Eq("\"share.jpg\" can't be moved to the Recycle Bin. Do you want to delete it permanently? This can't be undone.", asked[1].Text);
+            T.SeqEq(new[] { local }, bin.Asked, "only the recyclable file goes to the bin");
+            T.SeqEq(new[] { local }, no!.Deleted);
+            T.Eq(true, File.Exists(share), "No to the warning leaves the file");
+
+            var yes = FileDeletion.Run(new[] { share }, new FakeBin { Recyclable = _ => false }, (t, p) => p ? true : throw new Exception("no recycle question needed"));
+            T.SeqEq(new[] { share }, yes!.Deleted);
+            T.Eq(false, File.Exists(share), "confirmed: deleted for good");
+        });
+
+        T.Run("saying no to the recycle question deletes nothing, not even the files without a bin", () =>
+        {
+            using var d = new TempDir();
+            string local = d.Write("a.jpg", new byte[1]);
+            string share = d.Write("b.jpg", new byte[1]);
+            var bin = new FakeBin { Recyclable = p => p == local };
+            T.Eq(null, FileDeletion.Run(new[] { local, share }, bin, (_, _) => false));
+            T.Eq(0, bin.Asked.Count);
+            T.Eq(true, File.Exists(share));
+        });
+
+        T.Run("a file that can't be deleted for good is counted as failed", () =>
+        {
+            string missing = Path.Combine(Path.GetTempPath(), "phx-nope", "x", "gone.jpg");
+            var r = FileDeletion.Run(new[] { missing }, new FakeBin { Recyclable = _ => false }, (_, _) => true);
+            T.Eq(0, r!.Deleted.Count);
+            T.Eq(1, r.Failed, "the failure is reported, not thrown");
+            T.Eq(true, r.FailureText!.StartsWith("1 file(s) couldn't be deleted: "));
+        });
+
+        T.Run("the warning names one file or counts several", () =>
+        {
+            T.Eq("These 2 files can't be moved to the Recycle Bin. Do you want to delete them permanently? This can't be undone.",
+                FileDeletion.PermanentText(new[] { "a", "b" }));
+            T.Eq<string?>(null, FileDeletion.PermanentText(Array.Empty<string>()));
         });
 
         T.Run("afterwards the item at the old position is selected, or the last one", () =>

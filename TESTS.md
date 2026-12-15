@@ -572,6 +572,8 @@ How big pictures are decoded.
   and a very thin picture.
 - **embedded EXIF previews are used when at least 3/4 of the wanted size**: The 3/4 rule, including small photos and
   portrait previews.
+- **embedded preview must be turned the same way as the photo**: A sideways preview next to an upright photo (Canon 5D
+  exports) is rejected; same orientation, and square-ish shapes on either side, are accepted.
 - **full resolution is needed once zoom passes what the decoded bitmap holds**: A reduced decode is replaced once the
   zoom exceeds its detail (with a 0.1% tolerance); a full-size bitmap never is.
 
@@ -718,6 +720,13 @@ Mouse and keypad input on the slideshow picture.
 - **keypad keys pan half a view towards their side; 5 and non-digits do nothing**: All eight directions.
 - **keypad pans move the viewport the right way**: Key 7 on a zoomed-in picture shows more of its top-left.
 
+### Fast-as-possible pacing (SlidePace)
+- **starts at the initial interval** until a slide has been timed (display times alone don't count).
+- **interval = average load time + average display time.**
+- **only the last 12 samples count** (a sliding window).
+- **clamped** between the minimum (0.03 s) and maximum (10 s); Reset forgets the samples.
+- **thread-safe**: preloads report from worker threads.
+
 ### Slide preloading
 - **the next two slides, then the previous one**: At the start, the end, and in one-slide and empty slideshows.
 - **works on a shuffled slideshow's list order**.
@@ -741,6 +750,14 @@ The browser's Delete command, with a fake Recycle Bin.
 - **the question names the trash as the platform calls it**: "the Trash" when a front end passes that name.
 - **deletes each file, reports each one that went, and keeps the first error**: Every file is tried in order; the
   failure line names the count and the first error, and there is none when everything went.
+- **files on a volume without a Recycle Bin are asked about apart and deleted for good only if confirmed**: With a fake
+  bin that refuses one file's volume, the recyclable file gets the usual question and goes to the bin, the other gets
+  its own warning (flagged permanent, exact text checked) and is left alone on No; when only such files are left, no
+  recycle question is asked and Yes deletes the real file.
+- **saying no to the recycle question deletes nothing, not even the files without a bin**: The result is null and the
+  other file is untouched.
+- **a file that can't be deleted for good is counted as failed**: Reported in the result and its failure text, not thrown.
+- **the warning names one file or counts several**: And is null when there is nothing to warn about.
 - **afterwards the item at the old position is selected, or the last one**: And nothing when the list is empty.
 
 ### FileRename
@@ -1039,3 +1056,78 @@ Axis maths for the (future) beat debug window, kept apart from drawing.
 - **tracker options come from the settings, with the lead in seconds**: The saved lead of 120 ms becomes 0.12 s.
 - **the info lines say listening, then the tempo and whether it is locked**: The overlay's beat lines for no tempo yet, and for a halved, locked tempo with candidates.
 - **preference numbers must be in range, in the user's number format**: Beat preference fields accept values inside the limits (ends included), reject text, NaN and out-of-range numbers, and read a comma decimal in German format.
+
+## AI upscaling (UpscaleTests.cs; planning, cache bookkeeping and colour match ported from the mac branch)
+Each test name below is its own description. TileUpscaler runs against a fake network that repeats pixels, so a correct stitch gives the picture enlarged 2x.
+
+### ColourMatch
+- a result that already averages to the original is left as it is
+- fine detail that averages out within each 2x2 block is kept
+- a colour offset is removed, edges included
+- an offset on top of fine detail: the offset goes, the detail stays
+- the result is clamped, not wrapped
+- tiny pictures work (1x1, 1x5, 3x1) and the alpha channel is untouched
+
+### UpscalePlan.Evaluate
+- a picture well below the display in pixels is upscaled
+- Retina counts display pixels, not points: 1600x1000 fits in 1512x982 points but needs 1.89x in pixels
+- pictures as big as, or bigger than, the display are left alone
+- the minimum gain decides (1.4 in these tests; the shipped default is UpscalePlan.DefaultMinGain)
+- the limiting side decides: a tall picture on a wide screen
+- not when small pictures aren't scaled up, at actual size, or for animated pictures (animated first)
+- not when the source is over the megapixel limit (exactly at the limit is fine)
+- a 1080p picture on a Retina display is upscaled with the default limit of 2.5 megapixels
+- empty or negative sizes are never upscaled
+- ShouldUpscale is just Evaluate == Yes
+- every refusal has an explanation for the info overlay, and Yes has none
+
+### UpscalePlan.Tiles
+- a picture no bigger than one window is a single, padded window
+- window counts: as few as keep the margin
+- windows stay inside a picture that is at least one window big; first at the start, last at the end
+- kept parts cover every pixel exactly once and each kept pixel has the margin inside its window (except at the picture edge)
+- 2D: every pixel kept exactly once
+- a margin that leaves no room is refused
+
+### UpscalePlan.Choose
+- a picture that fits a shape exactly gets that shape and one run
+- a small picture gets a small window, not a padded big one
+- landscape and portrait pictures get windows of their own orientation
+- never costs more than any single shape, and every pixel is still kept once
+- rectangular windows keep every kept pixel at least the margin inside its window
+- on a tie the layout with fewer runs wins
+- no shapes is refused
+
+### UpscalePlan.LookAhead
+- takes the next qualifying slides, nearest first, not counting the current one
+- slides that don't qualify are skipped and don't count towards the number
+- fewer qualifying slides than asked for: gives what there is, without wrapping around
+- the scan limit caps how many slides are looked at
+- stops looking as soon as it has enough
+- zero look-ahead, the last slide and an empty list give nothing
+
+### SizeBudgetLru
+- nothing is evicted while under the limit
+- the least recently used go first
+- several are evicted when one big entry arrives, oldest first
+- an entry bigger than the whole limit is still kept
+- re-adding a key replaces its size
+- remove and touch of unknown keys are harmless
+
+### AppSettings upscale defaults
+- defaults: on, fade, 2x minimum gain, 2.5 megapixel cap, 3 ahead
+- nonsense values from a hand-edited file are replaced by the defaults
+- the upscale settings survive saving and loading
+
+### TileUpscaler
+- windows put back together give the picture repeated 2x, for pictures smaller than, equal to and bigger than a window
+- the model is run once per window of the chosen layout, with that window's shape
+- colour matching leaves an already faithful result unchanged
+- a cancelled upscale gives null
+- an empty picture or a short buffer is refused
+
+### UpscaleText
+- nothing is said while upscaling is off
+- without a model only the slide's own line is shown
+- the upscaler line says none yet, then average and last times
+- the pie is full with nothing queued, empty when the whole look-ahead waits, and stays within 0..1
