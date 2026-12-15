@@ -48,6 +48,10 @@ public enum SlideshowCommand
     ToggleBeatVisualizer,
     /// <summary>` (backtick): fast-as-possible mode, where the auto-advance interval follows how long slides take to load and show.</summary>
     ToggleFastMode,
+    /// <summary>U: AI upscaling of small pictures on or off (the same switch as Preferences > Upscaling).</summary>
+    ToggleUpscale,
+    /// <summary>Y: shows or hides the small "AI" indicator in the lower-left corner.</summary>
+    ToggleUpscaleIndicator,
     Quit,
 }
 

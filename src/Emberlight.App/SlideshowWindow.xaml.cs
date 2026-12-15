@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using Emberlight.App.Upscaling;
 using System.Windows.Threading;
 using Emberlight.App.Controls;
 using Emberlight.App.Services;
@@ -53,6 +55,8 @@ public partial class SlideshowWindow : Window
         [SlideshowHelpTopic.BeatSync] = "B",
         [SlideshowHelpTopic.BeatVisualizer] = "N",
         [SlideshowHelpTopic.FastMode] = "`",
+        [SlideshowHelpTopic.Upscale] = "U",
+        [SlideshowHelpTopic.UpscaleIndicator] = "Y",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  .",
     };
@@ -79,6 +83,25 @@ public partial class SlideshowWindow : Window
     private LoadedImage? _current;
     private int _displayVersion;
     private long _lastNavTicks;
+    private bool _flipping;                     // the last navigation came within SlidePreload.SettleMilliseconds of the one before
+    private DispatcherTimer? _settleTimer;      // runs Preload() again once a quick flip has paused
+
+    private void RestartSettleTimer()
+    {
+        _settleTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SlidePreload.SettleMilliseconds + 50) };
+        _settleTimer.Tick -= OnSettled;
+        _settleTimer.Tick += OnSettled;
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    private void OnSettled(object? sender, EventArgs e)
+    {
+        _settleTimer?.Stop();
+        if (_closed || _state.IsPastEnd) return;
+        _flipping = false;
+        Preload();
+    }
     private readonly SlideshowOverlay _overlay;
 
     /// <summary>Raised after Ctrl+Left/Right loaded another folder, so the browser can follow along.</summary>
@@ -142,9 +165,10 @@ public partial class SlideshowWindow : Window
         {
             Activate();
             Focus();
+            StartUpscaleSupport();
             _ = DisplayCurrentAsync();
         };
-        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; StopGif(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; _settleTimer?.Stop(); StopGif(); StopUpscaleSupport(); };
     }
 
     // ============================================================================================
@@ -157,13 +181,17 @@ public partial class SlideshowWindow : Window
         _timer.Stop();
         try
         {
+            _waitingForUpscale = false;
             if (_state.IsPastEnd)
             {
                 StopGif();
                 Viewer.Clear();
                 _current = null;
+                _showingUpscale = false;
+                UpdateUpscaleIndicator();
                 ShowMessage(DisplayText.PastEnd(_state.Files.Count));
                 UpdateInfo();
+                ShowDeferredToast();
                 return;
             }
 
@@ -178,9 +206,20 @@ public partial class SlideshowWindow : Window
                 if (img != null) _cache.Set(path, img);
             }
 
+            // AI upscale (only for a still picture smaller than the display): see SlideshowWindow.Upscale.cs
+            BitmapSource? upscaled = null;
+            bool upscalePending = false;
+            long upscaleStart = Environment.TickCount64;
+            if (img != null) (upscaled, upscalePending, upscaleStart) = await PrepareUpscaleAsync(path, img, OrientationFor(path, img), version);
+            if (version != _displayVersion) return;
+
             long shownAt = Stopwatch.GetTimestamp();
-            ShowLoaded(path, img);
+            ShowLoaded(path, img, upscaled);
             if (img != null) _pace.RecordDisplay(Stopwatch.GetElapsedTime(shownAt));
+            ShowDeferredToast();
+            _waitingForUpscale = upscalePending;
+            UpdateUpscaleIndicator();
+            if (upscalePending) _ = FadeToUpscaleAsync(path, version, upscaleStart);
             EnsureFullResolutionIfNeeded();
             RestartTimer();
             Preload();
@@ -206,10 +245,20 @@ public partial class SlideshowWindow : Window
         _gif = null;
     }
 
-    private void ShowLoaded(string path, LoadedImage? img)
+    /// <summary>How the slide is displayed at first: the orientation the user gave it, else its EXIF one (if the preference is on).</summary>
+    private ImageOrientation OrientationFor(string path, LoadedImage img)
+    {
+        _state.TryGetViewState(path, out var saved);
+        return saved?.Orientation ?? (_settings.AutoRotateByOrientationTag ? img.Info.ExifOrientation : ImageOrientation.Identity);
+    }
+
+    /// <param name="upscaled">The AI upscale of the picture to show instead of its ordinary bitmap (same picture, twice the pixels), or null.</param>
+    private void ShowLoaded(string path, LoadedImage? img, BitmapSource? upscaled = null)
     {
         StopGif();
         _current = img;
+        _showingUpscale = upscaled != null;
+        _upscaledBitmap = upscaled;
         if (img == null)
         {
             Viewer.Clear();
@@ -220,10 +269,9 @@ public partial class SlideshowWindow : Window
 
         MessageText.Visibility = Visibility.Collapsed;
         _state.TryGetViewState(path, out var saved);
-        ImageOrientation orientation = saved?.Orientation
-            ?? (_settings.AutoRotateByOrientationTag ? img.Info.ExifOrientation : ImageOrientation.Identity);
+        ImageOrientation orientation = OrientationFor(path, img);
         FitWindowToImage(img, orientation);
-        Viewer.SetImage(img.Bitmap, img.Info.PixelWidth, img.Info.PixelHeight, orientation, saved?.Zoom);
+        Viewer.SetImage(upscaled ?? img.Bitmap, img.Info.PixelWidth, img.Info.PixelHeight, orientation, saved?.Zoom);
         if (img.Info.Animation is { } animation)
         {
             _gif = new GifPlayer(animation);
@@ -273,6 +321,7 @@ public partial class SlideshowWindow : Window
             _cache.Set(path, full);
             if (version != _displayVersion || !string.Equals(_state.CurrentFile, path, PathUtil.Comparison)) return;
             _current = full;
+            if (_showingUpscale) return;     // the upscale on screen is better than the decode that replaces a reduced one
             Viewer.ReplaceBitmap(full.Bitmap);
             UpdateInfo();
         }
@@ -287,7 +336,10 @@ public partial class SlideshowWindow : Window
 
     private void Preload()
     {
-        // While the user is holding down an arrow key, don't burn CPU on slides they'll skip.
+        // While the user is flipping quickly (e.g. holding down an arrow key), don't burn CPU or the GPU on slides they'll skip: drop the queued
+        // upscales and look again once they pause. A single step or an auto-advance moves the look-ahead window and keeps the jobs still in it.
+        if (_flipping) { DropStaleUpscales(); RestartSettleTimer(); }
+        else PreloadUpscales();
         // Fast mode navigates constantly, and its pacing depends on the next slides being ready, so it always preloads
         // (and only ahead).
         if (!_fast && !SlidePreload.IsSettled(Environment.TickCount64, _lastNavTicks)) return;
@@ -475,7 +527,10 @@ public partial class SlideshowWindow : Window
     /// <summary>Runs a move (null = it didn't move, e.g. Space paused), with a beep when blocked or the loop indicator.</summary>
     private JumpResult? Navigate(Func<JumpResult?> move)
     {
-        _lastNavTicks = Environment.TickCount64;   // before moving: a cached slide is displayed (and preloads) synchronously
+        // before moving: a cached slide is displayed (and preloads) synchronously. "Flipping" = this move follows the previous one closely.
+        long now = Environment.TickCount64;
+        _flipping = !SlidePreload.IsSettled(now, _lastNavTicks);
+        _lastNavTicks = now;
         var result = move();
         if (result == JumpResult.Blocked) SystemSounds.Beep.Play();
         else if (result == JumpResult.Looped) ShowLoopIndicator();
@@ -582,6 +637,8 @@ public partial class SlideshowWindow : Window
             Key.B => new(Cmd.ToggleBeatSync),
             Key.N => new(Cmd.ToggleBeatVisualizer),
             Key.OemTilde => shift ? default : new(Cmd.ToggleFastMode),   // ` (US layout; shifted is ~)
+            Key.U => new(Cmd.ToggleUpscale),
+            Key.Y => new(Cmd.ToggleUpscaleIndicator),
             Key.Space => shift ? new(Cmd.Previous) : new(Cmd.PauseOrNext, InOrder: alt),
             Key.Right or Key.Down => new(Cmd.Next, InOrder: alt),
             Key.Left or Key.Up => new(Cmd.Previous, InOrder: alt),
@@ -615,6 +672,8 @@ public partial class SlideshowWindow : Window
             case Cmd.ToggleBeatSync: ToggleBeatSync(); break;
             case Cmd.ToggleBeatVisualizer: ToggleVisualizer(); break;
             case Cmd.ToggleFastMode: ToggleFastMode(); break;
+            case Cmd.ToggleUpscale: ToggleUpscale(); break;
+            case Cmd.ToggleUpscaleIndicator: ToggleUpscaleIndicator(); break;
 
             case Cmd.Next: Navigate(() => _state.Jump(1, input.InOrder)); break;
             case Cmd.Previous: Navigate(() => _state.Jump(-1, input.InOrder)); break;
@@ -723,7 +782,7 @@ public partial class SlideshowWindow : Window
     {
         if (_state.CurrentFile is not { } path || _current == null) return;
         _state.ResetViewState(path);
-        ShowLoaded(path, _current);     // back to the EXIF orientation, fit-to-window
+        ShowLoaded(path, _current, _showingUpscale ? _upscaledBitmap : null);     // back to the EXIF orientation, fit-to-window
     }
 
     // ============================================================================================
@@ -739,7 +798,8 @@ public partial class SlideshowWindow : Window
         InfoText.Visibility = _overlay.ShowsInfo ? Visibility.Visible : Visibility.Collapsed;
         if (_overlay.ShowsInfo)
             InfoText.Text = DisplayText.SlideshowInfo(_state, _settings.SlideshowShowPath, _current?.Info, Viewer.Viewport.Scale, Viewer.Orientation)
-                + (_beat != null && _settings.BeatShowDebug ? BeatText.DebugLines(_beat.Snapshot(), _settings) : "");
+                + (_beat != null && _settings.BeatShowDebug ? BeatText.DebugLines(_beat.Snapshot(), _settings) : "")
+                + UpscaleInfoText();
         if (_overlay.ShowsExif && _state.CurrentFile is { } path)
         {
             ExifText.Text = DisplayText.ExifOverlay(path, _overlay.MoreExif);
@@ -770,16 +830,19 @@ public partial class SlideshowWindow : Window
     private async Task JumpToSiblingFolderAsync(int direction)
     {
         if (_closed) return;
-        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 10));
+        var result = await _jumper.JumpAsync(direction, _state.CurrentFile ?? LastShownPath, text => ShowToast(text, 0));   // stays up until the search is done and the new slide is on screen
         if (_closed || result.Outcome == FolderJumpOutcome.Busy) return;
         if (result.ShouldBeep) SystemSounds.Beep.Play();
         if (result.Target is { } target)
         {
             // Keep a shuffled slideshow shuffled; the new folder starts on its first image and is then shuffled.
+            // The "Next folder..." toast stays up until that slide is on screen; the result message replaces it then.
+            _toastAfterDisplay = result.Message;
             _state.Load(target.Files, 0, _state.RandomMode);     // raises CurrentChanged -> shows the first slide
             FolderJumped?.Invoke(target.Path);
         }
-        if (result.Message is { } message) ShowToast(message);
+        else if (result.Message is { } message) ShowToast(message);
+        else { _toastTimer.Stop(); ToastPanel.Visibility = Visibility.Collapsed; }
     }
 
     /// <summary>Ctrl+Down / Ctrl+Up: the first slide of the next or previous subfolder among the slides on show
@@ -814,11 +877,23 @@ public partial class SlideshowWindow : Window
         UpdateInfo();
     }
 
+    /// <summary>A toast to show once the slide being loaded is on screen (see <see cref="JumpToSiblingFolderAsync"/>).</summary>
+    private string? _toastAfterDisplay;
+
+    private void ShowDeferredToast()
+    {
+        if (_toastAfterDisplay is not { } text) return;
+        _toastAfterDisplay = null;
+        ShowToast(text);
+    }
+
+    /// <param name="seconds">How long it stays; 0 or less = until another toast replaces it.</param>
     private void ShowToast(string text, double seconds = 2.4)
     {
         ToastText.Text = text;
         ToastPanel.Visibility = Visibility.Visible;
         _toastTimer.Stop();
+        if (seconds <= 0) return;
         _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
         _toastTimer.Start();
     }
@@ -832,15 +907,12 @@ public partial class SlideshowWindow : Window
         if (_state.CurrentFile is not { } path) return;
         // Hold auto-advance while asking, so the slide being asked about stays on screen.
         _timer.Stop();
-        if (MessageBox.Show(this, FileDeletion.ConfirmationText([path]), "Emberlight",
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        var result = FileDeletion.Run([path], RecycleBin.Instance, (text, permanent) => MessageBox.Show(this, text, "Emberlight",
+            MessageBoxButton.YesNo, permanent ? MessageBoxImage.Warning : MessageBoxImage.Question,
+            permanent ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes);
+        if (result == null || result.Deleted.Count == 0)
         {
-            RestartTimer();
-            return;
-        }
-        if (!RecycleBin.Instance.TryDelete(path, out string? error))
-        {
-            ShowMessage(DisplayText.RecycleFailed(error));
+            if (result is { Failed: > 0 }) ShowMessage(DisplayText.RecycleFailed(result.FirstError));
             RestartTimer();
             return;
         }

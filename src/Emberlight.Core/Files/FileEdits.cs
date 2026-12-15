@@ -45,6 +45,12 @@ public static class OrientationEditor
 public interface IRecycleBin
 {
     bool TryDelete(string path, out string? error);
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is on a volume that has a Recycle Bin. Network shares and USB sticks don't: the
+    /// system deletes a file there for good, so such files must be asked about separately (<see cref="FileDeletion.Run"/>).
+    /// </summary>
+    bool CanRecycle(string path) => true;
 }
 
 /// <summary>What deleting a selection did.</summary>
@@ -71,6 +77,52 @@ public static class FileDeletion
 
     /// <summary>Windows' name for the place deleted files go, the default wherever the name is shown.</summary>
     public const string RecycleBin = "Recycle Bin";
+
+    /// <summary>The warning for files whose volume has no Recycle Bin (null when there are none): they would be deleted for good.</summary>
+    public static string? PermanentText(IReadOnlyList<string> paths, string trashName = RecycleBin) => paths.Count switch
+    {
+        0 => null,
+        1 => $"\"{Path.GetFileName(paths[0])}\" can't be moved to the {trashName}. Do you want to delete it permanently? This can't be undone.",
+        _ => $"These {paths.Count} files can't be moved to the {trashName}. Do you want to delete them permanently? This can't be undone.",
+    };
+
+    /// <summary>
+    /// The whole Delete command. Files on a volume with a Recycle Bin are asked about as usual (<see cref="ConfirmationText"/>)
+    /// and recycled; files on a volume without one (network shares, USB sticks) get their own warning and are deleted for
+    /// good only if confirmed. Everything is asked before anything is deleted. Returns null when the user said no to the
+    /// recycle question (nothing is deleted); declining only the permanent warning leaves those files alone.
+    /// </summary>
+    /// <param name="ask">Shows a Yes/No question; <c>permanent</c> is true for the warning about deleting for good (its default answer should be No).</param>
+    public static DeleteResult? Run(IReadOnlyList<string> paths, IRecycleBin bin, Func<string, bool, bool> ask,
+        Action<string>? deleted = null)
+    {
+        var recyclable = paths.Where(bin.CanRecycle).ToList();
+        var permanent = paths.Where(p => !bin.CanRecycle(p)).ToList();
+        if (recyclable.Count > 0 && !ask(ConfirmationText(recyclable)!, false)) return null;
+        bool deleteForGood = permanent.Count > 0 && ask(PermanentText(permanent)!, true);
+
+        var result = Delete(recyclable, bin, deleted);
+        if (!deleteForGood) return result;
+
+        var done = new List<string>(result.Deleted);
+        int failed = result.Failed;
+        string? firstError = result.FirstError;
+        foreach (string path in permanent)
+        {
+            try
+            {
+                File.Delete(path);
+                done.Add(path);
+                deleted?.Invoke(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed++;
+                firstError ??= ex.Message;
+            }
+        }
+        return new DeleteResult(done, failed, firstError);
+    }
 
     /// <summary>Deletes each file in turn; <paramref name="deleted"/> runs for each one that went.</summary>
     public static DeleteResult Delete(IEnumerable<string> paths, IRecycleBin bin, Action<string>? deleted = null)

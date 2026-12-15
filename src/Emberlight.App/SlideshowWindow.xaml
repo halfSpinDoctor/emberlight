@@ -29,6 +29,9 @@
             <TextBlock x:Name="ToastText" Foreground="White" FontSize="18"/>
         </Border>
 
+        <!-- AI upscale indicator (lower left; Y toggles it) -->
+        <ctl:UpscaleIndicator x:Name="UpscaleBadge" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16"/>
+
         <!-- brief "looped around" indicator -->
         <TextBlock x:Name="LoopIndicator" Text="&#x21BB;" FontSize="110" Foreground="White" Opacity="0"
                    HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
