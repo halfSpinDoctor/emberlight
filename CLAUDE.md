@@ -216,7 +216,7 @@ are timing based and could be flaky on a loaded CI machine.
   0.5 s until the first slide is timed). Decodes are timed wherever they happen (foreground and preload,
   `SlideshowWindow.LoadTimed`); `RestartTimer` pushes the current value into `SlideshowState`, so Space-to-pause and the
   end of the show work as for any timer. While on, preloading ignores the 200 ms settle rule and looks only ahead.
-  Like beat sync it is left by a timer key or by `B` (and `B` leaves it), and `` ` `` again restores the old interval.
+  Like beat sync it is left by a timer key or by `B` (and `B` leaves it), and `` ` `` again restores the old interval. AI upscaling, if on, is switched off while fast mode runs (it would hold the show up) and back on when fast mode ends (only if it is still off; closing the slideshow restores it too).
   Not yet run on Windows; the 12-slide window and the "load + display" formula are untuned guesses.
 - **Slideshow `D`:** random on = reshuffle (current slide first); random off = jump to a random *other* slide and
   carry on in sort order (random stays off; the user changed this from "turn random on" after trying it). Toast says

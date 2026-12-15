@@ -168,7 +168,7 @@ public partial class SlideshowWindow : Window
             StartUpscaleSupport();
             _ = DisplayCurrentAsync();
         };
-        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; _settleTimer?.Stop(); StopGif(); StopUpscaleSupport(); };
+        Closed += (_, _) => { _closed = true; _timer.Stop(); _toastTimer.Stop(); _beatInfoTimer.Stop(); _beat?.Dispose(); _beat = null; _settleTimer?.Stop(); StopGif(); StopUpscaleSupport(); if (_upscaleBeforeFast) _settings.UpscaleEnabled = true; };
     }
 
     // ============================================================================================
@@ -480,6 +480,7 @@ public partial class SlideshowWindow : Window
     private readonly SlidePace _pace = new();
     private bool _fast;
     private double _intervalBeforeFast;
+    private bool _upscaleBeforeFast;     // AI upscaling was on when fast mode started (it is paused while fast mode runs)
 
     private void ToggleFastMode()
     {
@@ -493,8 +494,11 @@ public partial class SlideshowWindow : Window
         StopBeatSync(restoreInterval: true);
         _intervalBeforeFast = _state.AutoAdvanceSeconds;
         _fast = true;
+        _upscaleBeforeFast = _settings.UpscaleEnabled;
+        if (_upscaleBeforeFast) SetUpscale(false, toast: false);   // upscaling would only hold the show up
         _state.SetAutoAdvance(_pace.Seconds);
-        ShowToast("Fast mode on: pace follows load times (` again to stop)");
+        ShowToast(_upscaleBeforeFast ? "Fast mode on: AI upscaling paused (` again to stop)"
+                                     : "Fast mode on: pace follows load times (` again to stop)");
         Preload();
         RestartTimer();
         UpdateInfo();
@@ -506,6 +510,11 @@ public partial class SlideshowWindow : Window
     {
         if (!_fast) return;
         _fast = false;
+        if (_upscaleBeforeFast)
+        {
+            _upscaleBeforeFast = false;
+            if (!_settings.UpscaleEnabled) SetUpscale(true, toast: false);   // only if it is still off (U may have turned it on meanwhile)
+        }
         if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeFast);
         RestartTimer();
         UpdateInfo();

@@ -224,11 +224,17 @@ public partial class SlideshowWindow
             ShowToast("AI upscaling isn't installed (see Preferences > Upscaling)", 6);
             return;
         }
-        _settings.UpscaleEnabled = !_settings.UpscaleEnabled;
+        SetUpscale(!_settings.UpscaleEnabled, toast: true);
+    }
+
+    /// <summary>Switches AI upscaling on or off and applies it to the slide on screen (shared by U and fast mode).</summary>
+    private void SetUpscale(bool on, bool toast)
+    {
+        _settings.UpscaleEnabled = on;
         if (_settings.UpscaleEnabled)
         {
             StartUpscaleSupport();
-            ShowToast("AI upscaling on");
+            if (toast) ShowToast("AI upscaling on");
             if (_state.CurrentFile is { } path && _current is { } img && !_showingUpscale)
             {
                 var orientation = Viewer.Orientation;
@@ -245,7 +251,7 @@ public partial class SlideshowWindow
         else
         {
             StopUpscaleSupport();
-            ShowToast("AI upscaling off");
+            if (toast) ShowToast("AI upscaling off");
             if (_current != null && _showingUpscale) Viewer.CrossfadeTo(_current.Bitmap, _settings.UpscaleFadeMs / 1000.0);
             _showingUpscale = false;
             _waitingForUpscale = false;
