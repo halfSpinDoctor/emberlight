@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Emberlight.Core;
 
 namespace Emberlight.Mac;
@@ -52,6 +53,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         [SlideshowHelpTopic.Reshuffle] = "D",
         [SlideshowHelpTopic.BeatSync] = "B",
         [SlideshowHelpTopic.BeatVisualizer] = "N",
+        [SlideshowHelpTopic.FastMode] = "`",
         [SlideshowHelpTopic.Help] = "H  ?",
         [SlideshowHelpTopic.Quit] = "Q  Esc  /",
     };
@@ -263,7 +265,9 @@ internal sealed class SlideshowWindowController : NSWindowController
             case SlideshowCommand.Reshuffle: Reshuffle(); break;
             case SlideshowCommand.ToggleBeatSync: ToggleBeatMode(); break;
             case SlideshowCommand.ToggleBeatVisualizer: ToggleVisualizer(); break;
+            case SlideshowCommand.ToggleFastMode: ToggleFastMode(); break;
             case SlideshowCommand.StartAutoAdvance:
+                StopFastMode(restoreInterval: false);
                 StopBeatMode(restoreInterval: false);   // a timer key means "use the timer", whatever it set
                 Navigate(() => _state.StartAutoAdvance(input.Value));
                 RestartTimer();
@@ -443,6 +447,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         _timer?.Invalidate();
         _timer = null;
         if (!_state.IsTimerActive || _awayHold) return;
+        if (_fast) _state.SetAutoAdvance(_pace.Seconds);     // follow the measured load times (not paused: IsTimerActive)
         // SlideshowGifsFinish: a short auto-advance time shouldn't keep restarting an animated GIF from its first
         // frame - wait for at least one full play-through instead, matching Windows' RestartTimer.
         TimeSpan? playThrough = _settings.SlideshowGifsFinish ? _current?.Info.Animation?.Duration : null;
@@ -488,6 +493,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             return;
         }
         if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
+        StopFastMode(restoreInterval: true);
 
         var engine = BeatEngine.TryStart(() => new SystemAudioTap(), BeatText.OptionsFrom(_settings), out string? error);
         if (engine == null)
@@ -519,6 +525,64 @@ internal sealed class SlideshowWindowController : NSWindowController
         if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeBeat);
         RestartTimer();
         UpdateInfo();
+    }
+
+    // ============================================================================================
+    // Fast as possible (`): the auto-advance interval follows how long slides take to decode and show (Core's
+    // SlidePace), so they come at the fastest even rate this Mac sustains. Like beat sync it uses the Core timer
+    // state with a changing interval (kept up to date by RestartTimer), so Space-to-pause and the end of the show work.
+    // ============================================================================================
+
+    private readonly SlidePace _pace = new();
+    private bool _fast;
+    private double _intervalBeforeFast;
+    private bool _upscaleBeforeFast;     // AI upscaling was on when fast mode started (it is paused while fast mode runs)
+
+    private void ToggleFastMode()
+    {
+        if (_fast)
+        {
+            StopFastMode(restoreInterval: true);
+            ShowToast("Fast mode off");
+            return;
+        }
+        if (_state.Files.Count == 0) { AppKitFramework.NSBeep(); return; }
+        StopBeatMode(restoreInterval: true);
+        _intervalBeforeFast = _state.AutoAdvanceSeconds;
+        _fast = true;
+        _upscaleBeforeFast = AppDelegate.MacSettings.UpscaleEnabled;
+        if (_upscaleBeforeFast) SetUpscale(false, toast: false);   // upscaling would only hold the show up
+        _state.SetAutoAdvance(_pace.Seconds);
+        ShowToast(_upscaleBeforeFast ? "Fast mode on: AI upscaling paused (` again to stop)"
+                                     : "Fast mode on: pace follows load times (` again to stop)");
+        Preload();
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <param name="restoreInterval">Go back to the interval that was running before fast mode (` again). False when a
+    /// timer key or beat sync is replacing it anyway.</param>
+    private void StopFastMode(bool restoreInterval)
+    {
+        if (!_fast) return;
+        _fast = false;
+        if (_upscaleBeforeFast)
+        {
+            _upscaleBeforeFast = false;
+            if (!AppDelegate.MacSettings.UpscaleEnabled) SetUpscale(true, toast: false);   // only if still off (U may have turned it on meanwhile)
+        }
+        if (restoreInterval) _state.SetAutoAdvance(_intervalBeforeFast);
+        RestartTimer();
+        UpdateInfo();
+    }
+
+    /// <summary>Decodes a slide for display and, if it worked, tells <see cref="_pace"/> how long that took.</summary>
+    private LoadedImage? LoadTimed(string path, int decodeTarget)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var loaded = SlideDecoder.Load(path, decodeTarget);
+        if (loaded != null) _pace.RecordLoad(Stopwatch.GetElapsedTime(start));
+        return loaded;
     }
 
     private BeatVisualizerWindow? _visualizer;
@@ -557,6 +621,7 @@ internal sealed class SlideshowWindowController : NSWindowController
 
     private void SetAutoAdvance(double seconds)
     {
+        StopFastMode(restoreInterval: false);
         StopBeatMode(restoreInterval: false);
         _state.SetAutoAdvance(seconds);
         RestartTimer();
@@ -668,7 +733,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         {
             int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
             ExifData? exif;
-            (loaded, exif) = await Task.Run(() => (SlideDecoder.Load(path, decodeTarget), ExifReader.Read(path)));
+            (loaded, exif) = await Task.Run(() => (LoadTimed(path, decodeTarget), ExifReader.Read(path)));
             _currentExif = exif;
             if (loaded != null) _preloadCache.Set(path, loaded);
         }
@@ -721,9 +786,11 @@ internal sealed class SlideshowWindowController : NSWindowController
         _messagePanel.Hidden = true;
         _showingUpscale = !ReferenceEquals(bitmap, loaded.Bitmap);
         _waitingForUpscale = upscalePending;
+        long shownAt = Stopwatch.GetTimestamp();
         _imageView.SetImage(bitmap, loaded.Info, orientation);
         _imageView.Viewport.ApplyZoomInfo(saved?.Zoom);
         _imageView.Relayout();
+        _pace.RecordDisplay(Stopwatch.GetElapsedTime(shownAt));
         if (_settings.SlideshowPlayGifs && loaded.Info.Animation is { } animation)
         {
             _gifPlayer = new GifPlayer(animation, _imageView.SwapBitmap);
@@ -754,7 +821,9 @@ internal sealed class SlideshowWindowController : NSWindowController
     {
         _preloadTimer?.Invalidate();
         _preloadTimer = null;
-        long wait = SlidePreload.SettleMilliseconds - (Environment.TickCount64 - _lastNavTicks);
+        // Fast mode navigates constantly and its pacing depends on the next slides being ready, so it always preloads
+        // (and only ahead).
+        long wait = _fast ? 0 : SlidePreload.SettleMilliseconds - (Environment.TickCount64 - _lastNavTicks);
         if (wait > 0)
         {
             // Flipping quickly: queued upscales for slides the user has just left would only delay the one on screen.
@@ -769,7 +838,7 @@ internal sealed class SlideshowWindowController : NSWindowController
             return;
         }
         int decodeTarget = DecodePolicy.SlideDecodeTarget(_settings.SlideshowActualSize, _window.Frame.Width, _window.Frame.Height);
-        _preloadCache.Preload(_state.Files, _state.CurrentIndex, decodeTarget, SlidePreloadCache.Ahead, SlidePreloadCache.Behind);
+        _preloadCache.Preload(_state.Files, _state.CurrentIndex, decodeTarget, SlidePreloadCache.Ahead, _fast ? 0 : SlidePreloadCache.Behind, _pace);
         PreloadUpscales();
     }
 
@@ -786,11 +855,18 @@ internal sealed class SlideshowWindowController : NSWindowController
             ShowToast("AI upscaling isn't installed");
             return;
         }
-        mac.UpscaleEnabled = !mac.UpscaleEnabled;
+        SetUpscale(!mac.UpscaleEnabled, toast: true);
+    }
+
+    /// <summary>Switches AI upscaling on or off and applies it to the slide on screen (shared by U and fast mode).</summary>
+    private void SetUpscale(bool on, bool toast)
+    {
+        var mac = AppDelegate.MacSettings;
+        mac.UpscaleEnabled = on;
         if (mac.UpscaleEnabled)
         {
             UpscaleService.WarmUpIfEnabled();
-            ShowToast("AI upscaling on");
+            if (toast) ShowToast("AI upscaling on");
             if (_current != null && _state.CurrentFile is { } path)
             {
                 _state.TryGetViewState(path, out var saved);
@@ -807,7 +883,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         else
         {
             UpscaleService.Shared.Retain(new HashSet<string>(PathUtil.Comparer));
-            ShowToast("AI upscaling off");
+            if (toast) ShowToast("AI upscaling off");
             if (_current != null) { _imageView.CrossfadeTo(_current.Bitmap, mac.UpscaleFadeMs / 1000.0); _showingUpscale = false; _waitingForUpscale = false; _upscaleState = "off"; }
         }
         UpdateInfo();
@@ -1051,6 +1127,7 @@ internal sealed class SlideshowWindowController : NSWindowController
         CloseVisualizer();
         _beat?.Dispose();
         _beat = null;
+        if (_upscaleBeforeFast) AppDelegate.MacSettings.UpscaleEnabled = true;   // fast mode paused it
         _beatInfoTimer?.Invalidate();
         StopGif();
         if (_presentationOptionsSet) NSApplication.SharedApplication.PresentationOptions = _previousPresentationOptions;

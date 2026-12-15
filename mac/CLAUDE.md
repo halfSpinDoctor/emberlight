@@ -77,6 +77,12 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
   PiperSR-2x was found as another fast option; tried later and dropped (see Model choice).
 - `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
 
+## Fast as possible (` in the slideshow) - merged from `main` 2026-12-15
+Core's `SlidePace`/`SlideshowCommand.ToggleFastMode` came with the merge; the Mac side is in `SlideshowWindowController` (`ToggleFastMode`/`StopFastMode`/`LoadTimed`,
+same design as Windows' `SlideshowWindow`) plus the optional `pace` argument of `SlidePreloadCache.Preload`, so background decodes are timed too. The interval follows load + display times;
+while on, preloading ignores the 200 ms settle rule and looks only ahead; a timer key or `B` leaves it, and ` again restores the old interval. AI upscaling is paused while it runs
+(`SetUpscale`, shared with `U`) and restored after (also when the slideshow closes). Built and the Mac tests pass; **not yet tried in a running slideshow**.
+
 ## Beat sync (B in the slideshow) - added 2026-11-30
 Slides change to the music playing on the Mac. Unit tested (the beat tests live in Core's `tests/Emberlight.Tests` since 2026-12-08). The user ran v1 on 2026-11-30: the Core Audio
 tap and permission prompt work, and the BPM shows in the overlay. **The user tested the rewritten tempo/phase tracker (including the

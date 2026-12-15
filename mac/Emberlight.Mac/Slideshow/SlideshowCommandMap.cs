@@ -92,6 +92,7 @@ internal static class SlideshowCommandMap
             's' or 'S' => new SlideshowInput(SlideshowCommand.ToggleRandom),
             'b' or 'B' => new SlideshowInput(SlideshowCommand.ToggleBeatSync),   // 9 was taken: 1-9 are the auto-advance seconds
             'n' or 'N' => new SlideshowInput(SlideshowCommand.ToggleBeatVisualizer),
+            '`' => new SlideshowInput(SlideshowCommand.ToggleFastMode),   // ` only; shifted (~) is not mapped
             'd' or 'D' => new SlideshowInput(SlideshowCommand.Reshuffle),
             '0' => new SlideshowInput(SlideshowCommand.SetAutoAdvance, 0),
             >= '1' and <= '9' => new SlideshowInput(SlideshowCommand.StartAutoAdvance, chars[0] - '0'),

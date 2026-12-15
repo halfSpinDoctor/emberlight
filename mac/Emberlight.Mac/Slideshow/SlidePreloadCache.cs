@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Emberlight.Core;
 
 namespace Emberlight.Mac;
@@ -35,7 +36,7 @@ internal sealed class SlidePreloadCache
 
     /// <summary>Decodes the slides <see cref="SlidePreload.Candidates{T}"/> wants around <paramref name="current"/>
     /// in the background, skipping any already cached or already being decoded by an earlier call.</summary>
-    public void Preload(IReadOnlyList<string> files, int current, int decodeTarget, int ahead = 2, int behind = 1)
+    public void Preload(IReadOnlyList<string> files, int current, int decodeTarget, int ahead = 2, int behind = 1, SlidePace? pace = null)
     {
         foreach (string p in SlidePreload.Candidates(files, current, ahead, behind))
         {
@@ -45,8 +46,9 @@ internal sealed class SlidePreloadCache
             {
                 try
                 {
+                    long start = Stopwatch.GetTimestamp();
                     var loaded = SlideDecoder.Load(p, decodeTarget);
-                    if (loaded != null) _cache.Set(p, loaded);   // the cache is thread-safe
+                    if (loaded != null) { pace?.RecordLoad(Stopwatch.GetElapsedTime(start)); _cache.Set(p, loaded); }   // the cache is thread-safe
                 }
                 finally
                 {
