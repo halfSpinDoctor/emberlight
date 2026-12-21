@@ -8,6 +8,8 @@ internal static class Program
     {
         // Developer check of the AI upscaler without the UI: Emberlight --upscale-test in.jpg out.png [runs]
         if (args.Length >= 3 && args[0] == "--upscale-test") { UpscaleTest(args); return; }
+        // Memory soak of the upscaler, on a long-lived worker thread like UpscaleService's: Emberlight --upscale-soak in.jpg [runs]
+        if (args.Length >= 2 && args[0] == "--upscale-soak") { UpscaleSoak(args); return; }
         if (args.Length >= 2 && args[0] == "--indicator-test") { IndicatorTest(args[1]); return; }
         if (args.Length >= 2 && args[0] == "--prefs-test") { NSApplication.Init(); PreferencesWindow.RenderUpscalingTab(args[1]); Console.WriteLine("wrote " + args[1]); return; }
         NSApplication.Init();
@@ -29,6 +31,33 @@ internal static class Program
             File.WriteAllBytes($"{prefix}{i}.png", tile.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png, new NSDictionary())!.ToArray());
         }
         Console.WriteLine("wrote " + prefix + "0.." + (states.Length - 1));
+    }
+
+    /// <summary>Decodes and upscales one picture over and over on a dedicated thread (the way <see cref="UpscaleService"/>'s worker does)
+    /// and prints the process's memory every few runs, to check that long slideshows don't grow without limit.</summary>
+    private static void UpscaleSoak(string[] args)
+    {
+        int runs = args.Length > 2 ? int.Parse(args[2]) : 200;
+        var up = new ImageUpscaler();
+        var cache = new UpscaleCache(256L * 1024 * 1024);
+        var thread = new Thread(() =>
+        {
+            long tilesTotal = 0;
+            for (int i = 1; i <= runs; i++)
+            {
+                using (var result = UpscaleService.RunJob(up, args[1], UpscaleModel.RealEsrgan, true, out int tiles))
+                {
+                    if (result == null) { Console.WriteLine("upscale failed: " + (up.LoadError ?? "cannot read " + args[1])); return; }
+                    tilesTotal += tiles;
+                    cache.Store(args[1], result, "soak" + i);   // a new variant (key) each run, so the PNG write happens every time
+                }
+                if (i == 1 || i % 10 == 0)
+                    Console.WriteLine($"run {i}: tiles {tilesTotal}, footprint {MemoryProbe.FootprintMB():F0} MB, managed {GC.GetTotalMemory(false) / 1048576.0:F0} MB");
+            }
+        }) { IsBackground = true, Name = "upscale soak" };
+        thread.Start();
+        thread.Join();
+        cache.Delete();
     }
 
     private static void UpscaleTest(string[] args)

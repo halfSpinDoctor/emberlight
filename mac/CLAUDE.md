@@ -76,6 +76,14 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
   fit a 16 GB Mac's memory. Result in the app (`--upscale-test`): 1280x720 -> 2560x1440 in ~0.55 s, 1920x1080 in ~0.8 s, 2000x1500 -> 4000x3000 in ~1.5 s.
   PiperSR-2x was found as another fast option; tried later and dropped (see Model choice).
 - `Emberlight --upscale-test in.jpg out.png [runs]` runs just the upscaler, no UI (verified: same output and speed as Swift).
+- **Memory leak, fixed 2026-12-21:** a slideshow left upscaling overnight grew the app to 53.5 GB (jetsam report) and froze the Mac. Cause: Core ML returns
+  each prediction and its output pixel buffer autoreleased, and `UpscaleService`'s worker is a dedicated `Thread`. .NET for macOS
+  (`System.Threading.Thread.EnableAutoreleasePool`) wraps a dedicated thread in a single pool that drains only when the thread exits,
+  so those objects were never freed, about 1.8 MB per tile (thread-pool work items get a pool each, so `Task.Run` code is fine). Fix: an
+  `NSAutoreleasePool` per tile in `ImageUpscaler.UpscaleLocked` (plus disposing the output `CVPixelBuffer`) and per job in `WorkerLoop`.
+  **Rule: any new long-lived thread that calls Objective-C APIs in a loop must drain a pool per iteration.** `Emberlight --upscale-soak in.jpg [runs]`
+  repeats decode + upscale + PNG cache write on such a thread and prints the physical footprint (`MemoryProbe`): before the fix 120 runs of a 1.2 MP picture
+  grew 355 MB -> 3.4 GB; after, it stays at 330-470 MB (garbage-collector sawtooth).
 
 ## Fast as possible (` in the slideshow) - merged from `main` 2026-12-15
 Core's `SlidePace`/`SlideshowCommand.ToggleFastMode` came with the merge; the Mac side is in `SlideshowWindowController` (`ToggleFastMode`/`StopFastMode`/`LoadTimed`,

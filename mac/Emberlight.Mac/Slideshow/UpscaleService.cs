@@ -134,8 +134,13 @@ internal sealed class UpscaleService
                 job = next;
             }
             string? result = null;
-            try { result = Process(job); }
-            catch (Exception ex) { Debug.WriteLine("upscale failed: " + ex); }
+            // This thread lives as long as the app and has no run loop, so its one autorelease pool (around the whole thread) would
+            // never drain: give each job its own, for what decoding and the PNG write leave autoreleased (ImageUpscaler drains per tile).
+            using (new NSAutoreleasePool())
+            {
+                try { result = Process(job); }
+                catch (Exception ex) { Debug.WriteLine("upscale failed: " + ex); }
+            }
             List<Action<string?>> callbacks;
             lock (_lock) { _jobs.Remove(job.Path); callbacks = job.Done; if (result == null) JobsFailed++; else JobsDone++; }
             foreach (var d in callbacks)
@@ -146,6 +151,18 @@ internal sealed class UpscaleService
         }
     }
 
+    /// <summary>Decodes <paramref name="path"/> and upscales it: one job's work, apart from the cache. Also used by <c>--upscale-soak</c>.</summary>
+    internal static CGImage? RunJob(ImageUpscaler upscaler, string path, UpscaleModel model, bool matchColour, out int tiles)
+    {
+        tiles = 0;
+        // Full resolution: only pictures smaller than the display get here, so this is a small decode.
+        var loaded = SlideDecoder.Load(path, 0);
+        if (loaded == null) return null;
+        // Apply nothing here: EXIF orientation is a separate display transform (see SlideDecoder), and the
+        // upscale keeps the picture's own pixel layout, so the same orientation applies to it.
+        return upscaler.Upscale(loaded.Bitmap, model, matchColour, out tiles);
+    }
+
     private string? Process(Job job)
     {
         var model = AppDelegate.MacSettings.UpscaleModel;   // as of now: the cache entry is stored under what made it
@@ -153,12 +170,7 @@ internal sealed class UpscaleService
         string variant = Variant(model, matchColour);
         if (_cache.TryGetFile(job.Path, variant) is { } hit) return hit;
         var sw = Stopwatch.StartNew();
-        // Full resolution: only pictures smaller than the display get here, so this is a small decode.
-        var loaded = SlideDecoder.Load(job.Path, 0);
-        if (loaded == null) return null;
-        // Apply nothing here: EXIF orientation is a separate display transform (see SlideDecoder), and the
-        // upscale keeps the picture's own pixel layout, so the same orientation applies to it.
-        using var up = _upscaler.Upscale(loaded.Bitmap, model, matchColour, out int tiles);
+        using var up = RunJob(_upscaler, job.Path, model, matchColour, out int tiles);
         if (up == null) return null;
         string? file = _cache.Store(job.Path, up, variant);
         LastJobMs = sw.Elapsed.TotalMilliseconds;

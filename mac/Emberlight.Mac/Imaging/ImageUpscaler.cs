@@ -144,15 +144,22 @@ internal sealed class ImageUpscaler
         foreach (var t in tiles)
         {
             if (cancel.IsCancellationRequested) return null;
+            // Core ML hands its results back autoreleased (the prediction, its output pixel buffer, ~2 MB a tile). The
+            // upscale worker is a long-lived thread with no run loop, so nothing ever drained them: a night of slideshow
+            // grew the app past 50 GB (found 2026-12-21). Drain a pool per tile, and release the output buffer at once
+            // rather than when the garbage collector gets to its wrapper.
+            using var pool = new NSAutoreleasePool();
             sw.Restart();
             FillInput(input, src, w, h, layout.TileWidth, layout.TileHeight, t.WindowX, t.WindowY);
             fill += sw.Elapsed.TotalMilliseconds; sw.Restart();
+            using var inputKey = new NSString(inputName);
             using var inputValue = MLFeatureValue.Create(input);
-            using var provider = new MLDictionaryFeatureProvider(new NSDictionary<NSString, NSObject>(new NSString(inputName), inputValue), out NSError? derr);
+            using var inputs = new NSDictionary<NSString, NSObject>(inputKey, inputValue);
+            using var provider = new MLDictionaryFeatureProvider(inputs, out NSError? derr);
             using var result = model.GetPrediction(provider, out NSError? perr);
             if (result == null) { LoadError = "prediction failed: " + (perr ?? derr)?.LocalizedDescription; return null; }
             using var output = result.GetFeatureValue(outputName);
-            var ob = output?.ImageBufferValue;
+            using var ob = output?.ImageBufferValue;
             if (ob == null) { LoadError = "model gave no image"; return null; }
             predict += sw.Elapsed.TotalMilliseconds; sw.Restart();
             CopyOutput(ob, dst, ow, t, w, h);
