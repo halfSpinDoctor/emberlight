@@ -85,7 +85,7 @@ internal sealed class FolderTreeController
     public void OnTogglePin(Action<string> callback) => _onTogglePin = callback;
 
     /// <summary>
-    /// Expands the tree down to <paramref name="path"/> and selects it, without navigating (the caller does
+    /// Expands the tree down to <paramref name="path"/>, selects it and expands it too, without navigating (the caller does
     /// that itself, e.g. File &gt; Open Folder) - the Mac equivalent of Windows' SelectPathInTreeAsync. Each
     /// level's subfolders are read in the background, so this can take a while on a slow or network drive; it
     /// gives up if another folder gets selected in the meantime.
@@ -111,6 +111,7 @@ internal sealed class FolderTreeController
         _suppressSelectionCallback = true;
         try { View.SelectRow(row, byExtendingSelection: false); }
         finally { _suppressSelectionCallback = false; }
+        View.ExpandItem(current);   // show its subfolders too, as Windows does (read in the background)
         // The rows above it were only just expanded and haven't been laid out, so scrolling now would use
         // stale positions; wait a tick for layout first (mirrors ReloadData's own deferred scroll-bounds fix).
         DispatchQueue.MainQueue.DispatchAsync(() => View.ScrollRowToVisible(row));
