@@ -6,7 +6,7 @@ namespace Emberlight.Mac;
 /// The status bar: a busy indicator pinned to the far left while scanning, item-count/selection text filling the
 /// space next to it (shifting left to take over the indicator's space while it's hidden), and - right-aligned, in
 /// this order, matching Windows' MainWindow.xaml status bar exactly - the Slideshow button, Include Subfolders,
-/// Random and the thumbnail-size slider. Plain frames + autoresizing masks, like the rest of the window - this
+/// Archives, Random and the thumbnail-size slider. Plain frames + autoresizing masks, like the rest of the window - this
 /// bar's own height never changes, only its width, so springs-and-struts is enough here (unlike the scroll views,
 /// which needed explicit Auto Layout - see MainWindowController.Scrollable).
 /// </summary>
@@ -20,22 +20,25 @@ internal sealed class StatusBarController
     private readonly NSProgressIndicator _progress;
     private readonly NSButton _slideshowButton;
     private readonly NSButton _subfoldersCheck;
+    private readonly NSButton _archivesCheck;
     private readonly NSButton _randomCheck;
     private readonly NSSlider _sizeSlider;
     private readonly double _textRightEdge;
     private Action? _onSlideshowClicked;
     private Action<bool>? _onSubfoldersToggled;
+    private Action<bool>? _onArchivesToggled;
     private Action<bool>? _onRandomToggled;
     private Action<double>? _onSizeChanged;
 
     public StatusBarController(CGRect barFrame, AppSettings settings)
     {
-        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 85, slideshowWidth = 94, groupGap = 10;
+        const double sliderWidth = 120, sizeLabelWidth = 34, checkboxWidth = 92, slideshowWidth = 94, groupGap = 10;
 
         double sliderX = barFrame.Width - Margin - sliderWidth;
         double sizeLabelX = sliderX - Gap - sizeLabelWidth;
         double randomX = sizeLabelX - groupGap - checkboxWidth;
-        double subfoldersX = randomX - groupGap - checkboxWidth;
+        double archivesX = randomX - groupGap - checkboxWidth;
+        double subfoldersX = archivesX - groupGap - checkboxWidth;
         double slideshowX = subfoldersX - groupGap - slideshowWidth;
         _textRightEdge = slideshowX - groupGap;
 
@@ -76,6 +79,16 @@ internal sealed class StatusBarController
         _subfoldersCheck.State = settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
         _subfoldersCheck.Activated += (_, _) => _onSubfoldersToggled?.Invoke(_subfoldersCheck.State == NSCellStateValue.On);
 
+        _archivesCheck = new NSButton(new CGRect(archivesX, 8, checkboxWidth, 18))
+        {
+            Title = "Archives",
+            ToolTip = "Show the pictures in zip, 7z, rar and tar files, as if they were folders",
+            AutoresizingMask = NSViewResizingMask.MinXMargin,
+        };
+        _archivesCheck.SetButtonType(NSButtonType.Switch);
+        _archivesCheck.State = settings.Archives ? NSCellStateValue.On : NSCellStateValue.Off;
+        _archivesCheck.Activated += (_, _) => _onArchivesToggled?.Invoke(_archivesCheck.State == NSCellStateValue.On);
+
         // The same setting as Slideshow > Random Order once that menu exists; for now just AppSettings.SlideshowRandom.
         _randomCheck = new NSButton(new CGRect(randomX, 8, checkboxWidth, 18))
         {
@@ -114,6 +127,7 @@ internal sealed class StatusBarController
         View.AddSubview(_statusText);
         View.AddSubview(_slideshowButton);
         View.AddSubview(_subfoldersCheck);
+        View.AddSubview(_archivesCheck);
         View.AddSubview(_randomCheck);
         View.AddSubview(sizeLabel);
         View.AddSubview(_sizeSlider);
@@ -121,16 +135,22 @@ internal sealed class StatusBarController
 
     public void OnSlideshowClicked(Action callback) => _onSlideshowClicked = callback;
     public void OnSubfoldersToggled(Action<bool> callback) => _onSubfoldersToggled = callback;
+    public void OnArchivesToggled(Action<bool> callback) => _onArchivesToggled = callback;
     public void OnRandomToggled(Action<bool> callback) => _onRandomToggled = callback;
     public void OnSizeChanged(Action<double> callback) => _onSizeChanged = callback;
 
     public void SetStatusText(string text) => _statusText.StringValue = text;
+
+    /// <summary>Adds a note after the current text (what a scan had to leave out of archives).</summary>
+    public void AppendStatusText(string note) => _statusText.StringValue += "  ·  " + note;
 
     public void SetSlideshowEnabled(bool enabled) => _slideshowButton.Enabled = enabled;
 
     /// <summary>SubfolderScope can switch the setting off on its own (leaving the tree it was turned on in) -
     /// the checkbox needs to follow without re-entering OnSubfoldersToggled's callback.</summary>
     public void SetSubfoldersChecked(bool on) => _subfoldersCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
+
+    public void SetArchivesChecked(bool on) => _archivesCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
 
     public void SetRandomChecked(bool on) => _randomCheck.State = on ? NSCellStateValue.On : NSCellStateValue.Off;
 

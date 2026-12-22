@@ -242,7 +242,8 @@ internal sealed class FolderTreeController
     {
         try
         {
-            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(node.Path));
+            bool archives = _settings.Archives;
+            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(node.Path, archives));
             node.Children.Clear();
             foreach (string dir in dirs)
                 node.Children.Add(new FolderNode(dir, System.IO.Path.GetFileName(dir), node));
@@ -260,7 +261,8 @@ internal sealed class FolderTreeController
     public async Task RefreshChildrenAsync(FolderNode node)
     {
         if (!node.ChildrenLoaded) { await LoadChildrenAsync(node); return; }
-        var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(node.Path));
+        bool archives = _settings.Archives;
+        var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(node.Path, archives));
         var shown = node.Children.Select(c => c.Path).ToList();
         var update = TreeChildren.Compare(shown, dirs);
         if (update.IsEmpty) return;
@@ -270,6 +272,21 @@ internal sealed class FolderTreeController
         foreach (var (index, path) in update.Inserted)
             node.Children.Insert(Math.Min(index, node.Children.Count), new FolderNode(path, System.IO.Path.GetFileName(path), node));
         ReloadItem(node);
+    }
+
+    /// <summary>Re-reads every folder whose subfolders have been read (the Archives setting changed, so archives
+    /// appear in or leave the tree).</summary>
+    public void RefreshAllLoaded()
+    {
+        var pending = new Stack<FolderNode>(_roots);
+        var loaded = new List<FolderNode>();
+        while (pending.TryPop(out var node))
+        {
+            if (!node.ChildrenLoaded) continue;
+            loaded.Add(node);
+            foreach (var child in node.Children) pending.Push(child);
+        }
+        foreach (var node in loaded) _ = RefreshChildrenAsync(node);
     }
 
     /// <summary>Every root-level route down to <paramref name="folder"/> that is already loaded - mirrors Windows'

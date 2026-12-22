@@ -209,6 +209,14 @@ internal static class PreferencesWindow
         layout.Gap(8);
 
         layout.GroupHeader("Folders");
+        var archives = layout.Checkbox("Archives (zip, 7z, rar and tar files, as folders)");
+        archives.State = settings.Archives ? NSCellStateValue.On : NSCellStateValue.Off;
+        var slowArchives = layout.Checkbox("Include slow archives", indent: true);
+        slowArchives.State = settings.SlowArchives ? NSCellStateValue.On : NSCellStateValue.Off;
+        slowArchives.ToolTip = "Big solid 7z and RAR files and compressed tar files have to be unpacked to be shown. "
+            + "With this off, those of 100 MB or more are only read when you open them";
+        slowArchives.Enabled = settings.Archives;
+        archives.Activated += (_, _) => slowArchives.Enabled = archives.State == NSCellStateValue.On;
         var includeSubfolders = layout.Checkbox("Include subfolders");
         includeSubfolders.State = settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
         var subAlways = layout.Radio("Always", indent: true);
@@ -229,6 +237,8 @@ internal static class PreferencesWindow
             var field = SortOrder.Choices[(int)sortPopup.IndexOfSelectedItem].Field;
             s.SortOrder = new SortOrder(field, descending.State == NSCellStateValue.On);
             s.ShowFilenames = showFilenames.State == NSCellStateValue.On;
+            s.Archives = archives.State == NSCellStateValue.On;
+            s.SlowArchives = slowArchives.State == NSCellStateValue.On;
             s.IncludeSubfolders = includeSubfolders.State == NSCellStateValue.On;
             s.IncludeSubfoldersMode = subAlways.State == NSCellStateValue.On ? SubfolderMode.Always : SubfolderMode.ResetOnNewTree;
             s.InfoPanelVisible = infoPanel.State == NSCellStateValue.On;

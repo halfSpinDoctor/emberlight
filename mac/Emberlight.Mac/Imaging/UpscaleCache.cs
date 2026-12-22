@@ -38,9 +38,8 @@ internal sealed class UpscaleCache
     {
         try
         {
-            var fi = new FileInfo(path);
-            if (!fi.Exists) return null;
-            string id = $"{fi.FullName}|{fi.LastWriteTimeUtc.Ticks}|{fi.Length}|x2|{variant}";
+            if (!ImageFiles.TryGetDetails(path, out var file)) return null;
+            string id = $"{Path.GetFullPath(path)}|{file.LastWriteTimeUtc.Ticks}|{file.Length}|x2|{variant}";
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..32];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }

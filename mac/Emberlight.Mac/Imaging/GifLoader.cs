@@ -20,7 +20,7 @@ internal static class GifLoader
     /// still picture), a decode failure, or more frame data than <see cref="GifAnimationBuilder.DefaultMaxBytes"/>.</summary>
     public static GifAnimation? Load(string path)
     {
-        using var source = CGImageSource.FromUrl(NSUrl.FromFilename(path));
+        using var source = ImageIOHelpers.OpenSource(path);
         if (source == null) return null;
         int count = (int)source.ImageCount;
         if (count < 2) return null;

@@ -401,6 +401,11 @@ internal sealed class SlideshowWindowController : NSWindowController
     private void DeleteCurrent()
     {
         if (_state.CurrentFile is not { } path) return;
+        if (ArchivePath.IsInArchive(path))
+        {
+            ShowToast(DisplayText.ArchiveReadOnly);
+            return;
+        }
         _timer?.Invalidate();
         _timer = null;
 
@@ -909,7 +914,7 @@ internal sealed class SlideshowWindowController : NSWindowController
     private bool WantsUpscaleFile(string path, double viewWidth, double viewHeight, double backingScale, bool scaleUp, bool actualSize)
     {
         if (ImageFileTypes.IsGif(path)) return false;
-        using var source = ImageIO.CGImageSource.FromUrl(NSUrl.FromFilename(path));
+        using var source = ImageIOHelpers.OpenSource(path);
         if (source == null || !ImageIOHelpers.TryReadSize(source, out int w, out int h)) return false;
         var orientation = ImageOrientation.FromExif(ExifReader.GetOrientation(path));
         var (ow, oh) = orientation.ApplyToSize(w, h);

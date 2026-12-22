@@ -44,6 +44,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         SettingsStore.Save(_settings, AppPaths.SettingsPath);
         MacSettings.Save(MacSettings, AppPaths.MacSettingsPath);
         UpscaleService.ShutdownIfCreated();   // deletes the temporary upscale cache
+        ArchiveStore.Clear();                 // and what was unpacked from archives (.NET's ProcessExit may not run here)
     }
 
     /// <summary>"Open With", a double-click, or dragging files onto the Dock icon - the Mac equivalent of Windows'

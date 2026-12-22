@@ -85,6 +85,18 @@ over x4plus (5x slower, painterlier) after benchmarking with `mac/tools/coremlla
   repeats decode + upscale + PNG cache write on such a thread and prints the physical footprint (`MemoryProbe`): before the fix 120 runs of a 1.2 MP picture
   grew 355 MB -> 3.4 GB; after, it stays at 330-470 MB (garbage-collector sawtooth).
 
+## Archives (from `main`) - Mac front end added 2026-12-22
+Core does listing, reading, unpacking, the slow-archive rule and the messages (`docs/archive-support-plan.md`, phase 4).
+The Mac side: View > Archives, the status-bar Archives checkbox and Preferences > View (also Include slow archives);
+`ImageIOHelpers.OpenSource` (every decoder goes through it: files by URL, archive entries from memory); Move To, Rename,
+Move to Trash and the Image menu are greyed for pictures in archives; Show in Finder shows the archive; File > Open
+Folder can choose an archive while Archives is on. `ArchiveStore.PictureTypes` is set to ImageIO's full list, so HEIC and
+the like are unpacked from solid and compressed archives. **.NET's `ProcessExit` does not run when the Mac app quits**,
+so `WillTerminate` calls `ArchiveStore.Clear()`; the empty `pid-N` folder left in `$TMPDIR` is swept by a later run.
+Tried in the running app with ZIP, solid 7z and `.tar.gz` (by a temporary in-app hook, not by hand): grid, tree,
+read-only refusals, Copy To, slideshow, the switch. **Not tried:** clicking the controls by hand, drag and drop, Open
+With, the Open Folder panel, progress on a large slow archive, RAR (no samples).
+
 ## Fast as possible (` in the slideshow) - merged from `main` 2026-12-15
 Core's `SlidePace`/`SlideshowCommand.ToggleFastMode` came with the merge; the Mac side is in `SlideshowWindowController` (`ToggleFastMode`/`StopFastMode`/`LoadTimed`,
 same design as Windows' `SlideshowWindow`) plus the optional `pace` argument of `SlidePreloadCache.Preload`, so background decodes are timed too. The interval follows load + display times;

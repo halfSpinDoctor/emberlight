@@ -55,14 +55,13 @@ internal sealed class MainWindowController : NSWindowController
     private NSTimer? _followTimer;
     private string? _pendingSelectPath;
     private bool _isLoading;
-    private NSMenuItem? _infoPanelMenuItem;
+    private NSMenuItem? _infoPanelMenuItem, _archivesMenuItem;
     private NSMenuItem? _subfoldersMenuItem, _groupByFolderMenuItem, _nextSubfolderMenuItem, _previousSubfolderMenuItem;
     private int _infoPanelVersion;
     private NSMenuItem? _loopMenuItem, _randomMenuItem, _scaleUpMenuItem, _actualSizeMenuItem, _autoAdvanceMenuItem, _fullScreenMenuItem;
     private NSMenu? _pinnedMenu;
     private NSMenuItem? _pinCurrentItem;
-    private readonly List<NSMenuItem> _selectionItems = new();   // File menu items that need a selection
-    private NSMenuItem? _fileRenameItem;                          // ...Rename needs exactly one
+    private NSMenuItem[] _fileItems = [];                         // the File menu's commands on the selection
     private NSScrollView? _pinScrollView;
     private NSView? _pinDivider;
     private NSScrollView? _treeScrollView;
@@ -109,7 +108,11 @@ internal sealed class MainWindowController : NSWindowController
         _types = new ImageFileTypes();
         ImageFormatProbe.RegisterSupportedExtensions(_types);
         _types.ApplyIgnored(settings.IgnoredFileTypes);
-        _scanner = new DirectoryScanner(_types);
+        _scanner = new DirectoryScanner(_types) { Archives = settings.Archives, SlowArchives = settings.SlowArchives };
+        // Slow archives are unpacked before they are read: tell Core about ImageIO's extra formats too.
+        var pictures = new ImageFileTypes();
+        ImageFormatProbe.RegisterSupportedExtensions(pictures);
+        ArchiveStore.PictureTypes = pictures;
         // The Mac port's own default is ascending Full Path (the user's preference for this build) rather
         // than Core's Name-ascending default (which matches the original app, for Windows) - only when
         // nothing's been customized yet, so picking any order later (even Name again) is remembered from
@@ -149,12 +152,14 @@ internal sealed class MainWindowController : NSWindowController
         _grid.ContextMenu = BuildThumbnailContextMenu();
         _statusBar.OnSlideshowClicked(StartSlideshow);
         _statusBar.OnSubfoldersToggled(SetIncludeSubfolders);
+        _statusBar.OnArchivesToggled(SetArchives);
         _statusBar.OnRandomToggled(SetRandomOrder);
 
         // FolderWatcher raises events on a thread-pool thread; every handler marshals to the main thread itself
         // (Core deliberately doesn't do this for you - see FolderWatcher's doc comment).
         _watcher.FilesChanged += (changed, deleted) =>
             DispatchQueue.MainQueue.DispatchAsync(() => OnWatcherChanged(changed, deleted));
+        _watcher.ArchiveChanged += archive => DispatchQueue.MainQueue.DispatchAsync(() => OnArchiveChanged(archive));
         _watcher.RootChanged += () => DispatchQueue.MainQueue.DispatchAsync(OnWatcherRootChanged);
         _watcher.RescanNeeded += () => DispatchQueue.MainQueue.DispatchAsync(() =>
         {
@@ -219,6 +224,11 @@ internal sealed class MainWindowController : NSWindowController
     private void OpenDropped(string path)
     {
         if (Directory.Exists(path)) OpenFolder(path);
+        else if (File.Exists(path) && ArchivePath.IsArchiveName(path))
+        {
+            if (_settings.Archives) OpenFolder(path);
+            else _statusBar.SetStatusText(DisplayText.ArchivesOff);
+        }
         else if (File.Exists(path) && System.IO.Path.GetDirectoryName(path) is { } folder)
         {
             _pendingSelectPath = path;
@@ -242,7 +252,9 @@ internal sealed class MainWindowController : NSWindowController
     /// entry point for AppDelegate.OpenUrls when the app is already running and the user opens another file.</summary>
     public void OpenStartupPaths(IReadOnlyList<string> paths)
     {
-        var target = paths.Count > 0 && _settings.OpenFilesDoSlideshow
+        // A big slow archive is left to the browser, which shows progress (as StartupArgs.Plan does).
+        bool slow = _settings.Archives && paths.Any(p => ArchivePath.TrySplit(p, out string archive, out _) && ArchiveStore.IsSlow(archive));
+        var target = paths.Count > 0 && _settings.OpenFilesDoSlideshow && !slow
             ? StartupArgs.Resolve(paths, _scanner, _listing.Comparer, _settings.StartupSlideshowSubfolders)
             : null;
         if (target is { Files.Count: > 0 })
@@ -284,10 +296,9 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(start);
         menu.AddItem(NSMenuItem.SeparatorItem);
 
-        var fileItems = BuildFileOperationItems();
-        _fileRenameItem = fileItems[2];
-        foreach (var item in fileItems) { menu.AddItem(item); _selectionItems.Add(item); }
-        SyncFileMenu(_grid.SelectedItems().Count());
+        _fileItems = BuildFileOperationItems();
+        foreach (var item in _fileItems) menu.AddItem(item);
+        SyncFileCommands(_fileItems, _grid.SelectedItems().ToList());
         return new NSMenuItem("File") { Submenu = menu };
     }
 
@@ -312,7 +323,7 @@ internal sealed class MainWindowController : NSWindowController
     }
 
     /// <summary>The thumbnails' right-click menu: only items that are also in the File menu. It only opens over a
-    /// thumbnail, so there is always a selection; only Rename depends on how many files it is.</summary>
+    /// thumbnail, so there is always a selection; what is greyed depends on what is in it.</summary>
     private NSMenu BuildThumbnailContextMenu()
     {
         var menu = new NSMenu("Thumbnail");
@@ -324,24 +335,41 @@ internal sealed class MainWindowController : NSWindowController
         menu.AddItem(items[3]);
         menu.AddItem(NSMenuItem.SeparatorItem);
         menu.AddItem(items[4]);
-        menu.Delegate = new ThumbnailMenuDelegate(this, items[2]);
+        menu.Delegate = new ThumbnailMenuDelegate(this, items);
         return menu;
     }
 
-    /// <summary>Greys out the File menu's file commands while nothing is selected. Called whenever the selection can
-    /// have changed (UpdateStatus), not only when the menu opens, since a key equivalent is checked without it opening.</summary>
-    private void SyncFileMenu(int selectedCount)
+    /// <summary>Greys out what can't be done with the selection: everything when it is empty, Rename unless it is one
+    /// file, and Move To, Rename and Move to Trash for pictures in an archive (which is read only). Called whenever the
+    /// selection can have changed (UpdateStatus), not only when a menu opens, since a key equivalent is checked without
+    /// it opening.</summary>
+    /// <param name="items">As built by <see cref="BuildFileOperationItems"/>: copy, move, rename, reveal, trash.</param>
+    private static void SyncFileCommands(NSMenuItem[] items, IReadOnlyList<ThumbnailItem> selected)
     {
-        foreach (var item in _selectionItems) item.Enabled = selectedCount > 0;
-        if (_fileRenameItem != null) _fileRenameItem.Enabled = selectedCount == 1;
+        if (items.Length == 0) return;
+        bool any = selected.Count > 0, writable = any && !AnyInArchive(selected);
+        items[0].Enabled = items[3].Enabled = any;
+        items[1].Enabled = items[4].Enabled = writable;
+        items[2].Enabled = writable && selected.Count == 1;
+    }
+
+    private static bool AnyInArchive(IEnumerable<ThumbnailItem> items) => items.Any(i => ArchivePath.IsInArchive(i.Path));
+
+    /// <summary>Archives are read only: a command that would change a file in one says so instead.</summary>
+    private bool RefuseInArchive(IEnumerable<ThumbnailItem> items)
+    {
+        if (!AnyInArchive(items)) return false;
+        AppKitFramework.NSBeep();
+        _statusBar.SetStatusText(DisplayText.ArchiveReadOnly);
+        return true;
     }
 
     private sealed class ThumbnailMenuDelegate : NSMenuDelegate
     {
         private readonly MainWindowController _owner;
-        private readonly NSMenuItem _rename;
-        public ThumbnailMenuDelegate(MainWindowController owner, NSMenuItem rename) { _owner = owner; _rename = rename; }
-        public override void MenuWillOpen(NSMenu menu) => _rename.Enabled = _owner._grid.SelectedItems().Count() == 1;
+        private readonly NSMenuItem[] _items;
+        public ThumbnailMenuDelegate(MainWindowController owner, NSMenuItem[] items) { _owner = owner; _items = items; }
+        public override void MenuWillOpen(NSMenu menu) => SyncFileCommands(_items, _owner._grid.SelectedItems().ToList());
     }
 
     /// <summary>File > Rename (F2): one file at a time, through <see cref="RenameWindow"/>. The renamed file goes back in
@@ -354,6 +382,7 @@ internal sealed class MainWindowController : NSWindowController
             _statusBar.SetStatusText(FileRename.SelectOneFile);
             return;
         }
+        if (RefuseInArchive(selected)) return;
         string path = selected[0].Path;
         if (RenameWindow.Show(Window!, path, name => _types.IsSupportedFile(name)) is not { } typed
             || FileRename.IsUnchanged(path, typed)) return;
@@ -379,7 +408,9 @@ internal sealed class MainWindowController : NSWindowController
     /// <summary>File > Show in Finder: opens a Finder window with the selected files highlighted.</summary>
     private void ShowSelectedInFinder()
     {
-        var urls = _grid.SelectedItems().Select(i => NSUrl.FromFilename(i.Path)).ToArray();
+        // For pictures in an archive, the archive is what Finder can show.
+        var urls = _grid.SelectedItems().Select(i => ArchivePath.OnDisk(i.Path)).Distinct(PathUtil.Comparer)
+            .Select(NSUrl.FromFilename).ToArray();
         if (urls.Length > 0) NSWorkspace.SharedWorkspace.ActivateFileViewer(urls);
     }
 
@@ -389,7 +420,7 @@ internal sealed class MainWindowController : NSWindowController
     private void TrashSelected()
     {
         var selected = _grid.SelectedItems().ToList();
-        if (selected.Count == 0) return;
+        if (selected.Count == 0 || RefuseInArchive(selected)) return;
         var paths = selected.Select(i => i.Path).ToList();
 
         var alert = new NSAlert
@@ -413,8 +444,9 @@ internal sealed class MainWindowController : NSWindowController
     /// a name already taken gets "(2)"). Moved files leave the grid; the status bar says what happened.</summary>
     private void TransferSelected(bool move)
     {
-        var paths = _grid.SelectedItems().Select(i => i.Path).ToList();
-        if (paths.Count == 0) return;
+        var selected = _grid.SelectedItems().ToList();
+        if (selected.Count == 0 || (move && RefuseInArchive(selected))) return;
+        var paths = selected.Select(i => i.Path).ToList();
 
         var panel = NSOpenPanel.OpenPanel;
         panel.Message = move ? "Move selected files to…" : "Copy selected files to…";
@@ -423,7 +455,7 @@ internal sealed class MainWindowController : NSWindowController
         panel.CanChooseFiles = false;
         panel.CanCreateDirectories = true;
         panel.AllowsMultipleSelection = false;
-        if (_currentFolder != null) panel.DirectoryUrl = NSUrl.FromFilename(_currentFolder);
+        if (PanelStartFolder() is { } start) panel.DirectoryUrl = NSUrl.FromFilename(start);
         if (panel.RunModal() != (nint)NSModalResponse.OK || panel.Urls.FirstOrDefault()?.Path is not { } destination) return;
 
         var result = FileTransfer.TransferAll(paths, destination, move, RemoveFromGrid);
@@ -520,7 +552,13 @@ internal sealed class MainWindowController : NSWindowController
     private async void OpenPinned(string path)
     {
         int version = ++_pinOpenVersion;
-        bool exists = await Task.Run(() => Directory.Exists(path));
+        if (!_settings.Archives && ArchivePath.TrySplit(path, out _, out _))
+        {
+            _statusBar.SetStatusText(DisplayText.ArchivesOff);
+            _pinList.HighlightCurrent(_currentFolder);
+            return;
+        }
+        bool exists = await Task.Run(() => ImageFolders.Exists(path));
         if (version != _pinOpenVersion) return;   // another pin was picked meanwhile
         if (!exists)
         {
@@ -572,19 +610,30 @@ internal sealed class MainWindowController : NSWindowController
         // Only folders and alias files are shown at all - the panel's own native type filter, applied while it
         // enumerates rather than per-row, so a folder full of thousands of photos doesn't hang the panel while
         // ShouldEnableUrl below runs on every single one of them.
-        panel.AllowedContentTypes = [UTTypes.Folder, UTTypes.AliasFile];
+        // With Archives on, archives can be chosen too. Their types go by the last extension only (".gz" for
+        // .tar.gz), so the delegate below narrows that down.
+        var allowed = new List<UTType> { UTTypes.Folder, UTTypes.AliasFile };
+        if (_settings.Archives)
+            allowed.AddRange(ArchivePath.Extensions.Select(e => UTType.CreateFromExtension(e[(e.LastIndexOf('.') + 1)..])).OfType<UTType>());
+        panel.AllowedContentTypes = allowed.ToArray();
         panel.AllowsMultipleSelection = false;
         panel.ResolvesAliases = true;   // resolves an alias to its target in the *result* once chosen
-        if (_currentFolder != null) panel.DirectoryUrl = NSUrl.FromFilename(_currentFolder);
+        if (PanelStartFolder() is { } start) panel.DirectoryUrl = NSUrl.FromFilename(start);
 
         // Still needed: AllowedContentTypes lets any alias through regardless of its target, so this disables
         // one pointing at a plain file rather than a folder (rare, but AllowedContentTypes alone can't tell).
-        _openPanelDelegate = new AliasAwareFolderPanelDelegate();
+        _openPanelDelegate = new AliasAwareFolderPanelDelegate(_settings.Archives);
         panel.Delegate = _openPanelDelegate;
 
         if (panel.RunModal() == (nint)NSModalResponse.OK && panel.Urls.FirstOrDefault()?.Path is { } path)
             OpenFolder(path);
     }
+
+    /// <summary>Where a folder panel starts: the folder on screen, or for a folder in an archive the folder the
+    /// archive is in (a panel can't go into an archive).</summary>
+    private string? PanelStartFolder()
+        => _currentFolder != null && ArchivePath.TrySplit(_currentFolder, out string archive, out _)
+            ? System.IO.Path.GetDirectoryName(archive) : _currentFolder;
 
     /// <summary>Enables a row in the Open Folder panel if it is a folder, or a classic Finder alias (not a
     /// symlink - those already resolve transparently) pointing at one. AllowedContentTypes (see
@@ -593,9 +642,12 @@ internal sealed class MainWindowController : NSWindowController
     /// at a plain file is the only thing that ever pays for the resource lookup below.</summary>
     private sealed class AliasAwareFolderPanelDelegate : NSOpenSavePanelDelegate
     {
+        private readonly bool _archives;
+        public AliasAwareFolderPanelDelegate(bool archives) => _archives = archives;
+
         public override bool ShouldEnableUrl(NSSavePanel panel, NSUrl url)
         {
-            if (url.Path is { } path && Directory.Exists(path)) return true;
+            if (url.Path is { } path && (Directory.Exists(path) || (_archives && ArchivePath.IsArchiveName(path)))) return true;
 
             var values = url.GetResourceValues([NSUrl.IsAliasFileKey], out _);
             if (values?.ObjectForKey(NSUrl.IsAliasFileKey) is not NSNumber { BoolValue: true }) return false;
@@ -609,7 +661,8 @@ internal sealed class MainWindowController : NSWindowController
     /// browser following a slideshow's folder jumps (<see cref="FlushFolderFollow"/>).</summary>
     private void OpenFolder(string path)
     {
-        if (!Directory.Exists(path)) return;
+        // A path into an archive is taken on trust here: finding out more could mean unpacking it on the main thread.
+        if (!Directory.Exists(path) && !(_settings.Archives && ArchivePath.TrySplit(path, out _, out _))) return;
         _ = _tree.SelectPathAsync(path);
         _ = NavigateAsync(path);
     }
@@ -690,7 +743,7 @@ internal sealed class MainWindowController : NSWindowController
     {
         _followTimer?.Invalidate();
         _followTimer = null;
-        if (_follow.TakeFolderToOpen(_currentFolder, Directory.Exists) is not { } path) return;
+        if (_follow.TakeFolderToOpen(_currentFolder, ImageFolders.Exists) is not { } path) return;
 
         // The slideshow just showed this folder (with its subfolders if that option is on), so the browser
         // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
@@ -702,11 +755,23 @@ internal sealed class MainWindowController : NSWindowController
     /// the selected files (lossless; the pixels are untouched), as on Windows. Files without an orientation tag are skipped.</summary>
     public NSMenuItem BuildImageMenu()
     {
-        var menu = new NSMenu("Image");
+        var menu = new NSMenu("Image") { AutoEnablesItems = false };
+        menu.Delegate = new ImageMenuDelegate(this);
         AddRotateItem(menu, "Rotate Left (EXIF tag)", -90);
         AddRotateItem(menu, "Rotate Right (EXIF tag)", +90);
         AddRotateItem(menu, "Reset Orientation Tag", null);
         return new NSMenuItem("Image") { Submenu = menu };
+    }
+
+    private sealed class ImageMenuDelegate : NSMenuDelegate
+    {
+        private readonly MainWindowController _owner;
+        public ImageMenuDelegate(MainWindowController owner) => _owner = owner;
+        public override void MenuWillOpen(NSMenu menu)
+        {
+            bool writable = !AnyInArchive(_owner._grid.SelectedItems());
+            foreach (var item in menu.Items) item.Enabled = writable;
+        }
     }
 
     private void AddRotateItem(NSMenu menu, string title, int? degreesCw)
@@ -721,6 +786,7 @@ internal sealed class MainWindowController : NSWindowController
     private void RotateSelected(int? degreesCw)
     {
         var selected = _grid.SelectedItems().ToList();
+        if (RefuseInArchive(selected)) return;
         var result = OrientationEditor.Rotate(selected.Select(i => i.Path), degreesCw, _settings.PreserveModifiedDateOnEdit);
         var updated = result.Updated.ToHashSet(PathUtil.Comparer);
         foreach (var item in selected.Where(i => updated.Contains(i.Path)))
@@ -775,6 +841,10 @@ internal sealed class MainWindowController : NSWindowController
         subfoldersItem.Activated += (_, _) => SetIncludeSubfolders(!_settings.IncludeSubfolders);
         menu.AddItem(subfoldersItem);
         _subfoldersMenuItem = subfoldersItem;
+
+        _archivesMenuItem = new NSMenuItem("Archives");
+        _archivesMenuItem.Activated += (_, _) => SetArchives(!_settings.Archives);
+        menu.AddItem(_archivesMenuItem);
 
         // Keeps each subfolder's images together and marks where each begins (FolderGroups in Core); only does
         // anything while Include Subfolders is on.
@@ -901,6 +971,41 @@ internal sealed class MainWindowController : NSWindowController
         if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
     }
 
+    /// <summary>Shared by the status bar's Archives checkbox and View > Archives.</summary>
+    private void SetArchives(bool on)
+    {
+        _settings.Archives = on;
+        ApplyArchives();
+    }
+
+    /// <summary>An archive setting changed: the tree and the grid gain or lose the archives.</summary>
+    private void ApplyArchives()
+    {
+        _scanner.Archives = _settings.Archives;
+        _scanner.SlowArchives = _settings.SlowArchives;
+        _statusBar.SetArchivesChecked(_settings.Archives);
+        SyncViewMenu();
+        // Switched off while looking inside an archive: step out to the folder it is in.
+        if (!_settings.Archives && _currentFolder != null && ArchivePath.TrySplit(_currentFolder, out string archive, out _)
+            && System.IO.Path.GetDirectoryName(archive) is { } folder)
+            OpenFolder(folder);
+        else if (_currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: true);
+        _tree.RefreshAllLoaded();
+    }
+
+    /// <summary>An archive was written to or replaced: the same names may now be other pictures. (The watcher asks for
+    /// a rescan right after, which reloads the grid.)</summary>
+    private void OnArchiveChanged(string archive)
+    {
+        foreach (var item in _grid.Items.Where(i => i.Path.StartsWith(archive + System.IO.Path.DirectorySeparatorChar, PathUtil.Comparison)))
+        {
+            _grid.Invalidate(item.Path);
+            _listing.Invalidate(item.Path);
+            _preloadCache.Remove(item.Path);
+            item.ResetThumbnail();
+        }
+    }
+
     /// <summary>View > Group by Folder: re-sorts what is on screen with or without the grouping (no rescan).</summary>
     private async Task SetGroupByFolderAsync(bool on)
     {
@@ -965,10 +1070,22 @@ internal sealed class MainWindowController : NSWindowController
             if (!cts.IsCancellationRequested) _statusBar.SetBusyMessage(DisplayText.Scanning(n));
         });
 
+        var reading = new Progress<(string Name, int Percent)>(r =>
+        {
+            if (!cts.IsCancellationRequested && _isLoading) _statusBar.SetBusyMessage(DisplayText.ReadingArchive(r.Name, r.Percent));
+        });
+        var notes = new ScanNotes { Reading = (name, percent) => ((IProgress<(string, int)>)reading).Report((name, percent)) };
+        // The browser has moved on: stop unpacking archives elsewhere (a slideshow may still be showing one).
+        if (_slideshow == null)
+        {
+            string onDisk = ArchivePath.OnDisk(path);
+            ArchiveStore.StopUnpacking(a => PathUtil.SamePath(a, onDisk) || PathUtil.IsSameOrDescendant(a, path));
+        }
+
         List<string> files;
         try
         {
-            files = await Task.Run(() => _scanner.Scan(path, recurse, cts.Token, progress));
+            files = await Task.Run(() => _scanner.Scan(path, recurse, cts.Token, progress, notes));
             if (cts.IsCancellationRequested) return;
             if (_listing.Order.NeedsFileInspection)
                 _statusBar.SetBusyMessage(DisplayText.Sorting(files.Count, _listing.Order));
@@ -982,6 +1099,7 @@ internal sealed class MainWindowController : NSWindowController
 
         if (inPlace) ApplyRescan(files); else _listing.Populate(files);
 
+        _watcher.Archives = _settings.Archives;
         _watcher.Watch(path, recurse);
         if (_pendingSelectPath != null && _listing.TryGet(_pendingSelectPath, out var wanted))
         {
@@ -992,6 +1110,7 @@ internal sealed class MainWindowController : NSWindowController
         _isLoading = false;
         _statusBar.EndBusy();
         UpdateStatus();
+        if (notes.Summary is { } left) _statusBar.AppendStatusText(left);
         UpdateInfoPanel();
         PreloadFromSelection();
     }
@@ -1069,7 +1188,7 @@ internal sealed class MainWindowController : NSWindowController
         var info = selected.Count == 1 ? selected[0].Loaded?.Info : null;
         _statusBar.SetStatusText(DisplayText.BrowserStatus(_grid.Items.Count, selected.Count, name, info));
         _statusBar.SetSlideshowEnabled(_grid.Items.Count > 0);
-        SyncFileMenu(selected.Count);
+        SyncFileCommands(_fileItems, selected);
     }
 
     /// <summary>Reading a file's size/dimensions/EXIF (InfoPanelBody) is real disk I/O - on a slow or network
@@ -1121,6 +1240,8 @@ internal sealed class MainWindowController : NSWindowController
         }
         if (_infoPanelMenuItem != null)
             _infoPanelMenuItem.State = _settings.InfoPanelVisible ? NSCellStateValue.On : NSCellStateValue.Off;
+        if (_archivesMenuItem != null)
+            _archivesMenuItem.State = _settings.Archives ? NSCellStateValue.On : NSCellStateValue.Off;
         if (_subfoldersMenuItem != null)
             _subfoldersMenuItem.State = _settings.IncludeSubfolders ? NSCellStateValue.On : NSCellStateValue.Off;
         if (_groupByFolderMenuItem != null)
@@ -1141,6 +1262,7 @@ internal sealed class MainWindowController : NSWindowController
         SortOrder oldSort = _listing.Order;
         bool oldSubfolders = _settings.IncludeSubfolders;
         SubfolderMode oldMode = _settings.IncludeSubfoldersMode;
+        bool oldArchives = _settings.Archives, oldSlow = _settings.SlowArchives;
 
         var result = PreferencesWindow.Show(Window!, _settings, _types);
         if (!result.Accepted) return;
@@ -1164,7 +1286,8 @@ internal sealed class MainWindowController : NSWindowController
 
         // A changed file-type list or subfolders setting actually changes which files are in the grid - a real
         // rescan, not just a re-sort of what's already there (matches Windows' OnPreferences).
-        if (followUp.Rescan && _currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: false);
+        if (_settings.Archives != oldArchives || _settings.SlowArchives != oldSlow) ApplyArchives();   // rescans, so it covers the case below
+        else if (followUp.Rescan && _currentFolder != null) _ = NavigateAsync(_currentFolder, inPlace: false);
         else _statusBar.SetStatusText(DisplayText.PreferencesSaved);
     }
 

@@ -15,7 +15,7 @@ internal static class SlideDecoder
     /// <param name="maxDecodeDimension">0 decodes at full resolution.</param>
     public static LoadedImage? Load(string path, int maxDecodeDimension)
     {
-        using var source = CGImageSource.FromUrl(NSUrl.FromFilename(path));
+        using var source = ImageIOHelpers.OpenSource(path);
         if (source == null) return null;
         if (!ImageIOHelpers.TryReadSize(source, out int pixelWidth, out int pixelHeight)) return null;
 
@@ -39,8 +39,8 @@ internal static class SlideDecoder
         GifAnimation? animation = ImageFileTypes.IsGif(path) ? GifLoader.Load(path) : null;
 
         var orientation = ImageOrientation.FromExif(ExifReader.GetOrientation(path));
-        var fi = new FileInfo(path);
-        var info = ImageInfo.ForFile(fi, pixelWidth, pixelHeight, orientation, isFullResolution: !scaled, animation);
+        if (!ImageFiles.TryGetDetails(path, out var file)) return null;
+        var info = ImageInfo.ForFile(file, pixelWidth, pixelHeight, orientation, isFullResolution: !scaled, animation);
         return new LoadedImage(cgImage, info);
     }
 }
