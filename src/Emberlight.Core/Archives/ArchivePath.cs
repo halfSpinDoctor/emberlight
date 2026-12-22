@@ -8,14 +8,18 @@ namespace Emberlight.Core;
 public static class ArchivePath
 {
     /// <summary>The kinds of archive that can be opened (lower-case, with leading dot).</summary>
-    public static readonly IReadOnlyList<string> Extensions = [".zip", ".cbz", ".tar", ".cbt"];
+    public static readonly IReadOnlyList<string> Extensions =
+    [
+        ".zip", ".cbz", ".tar", ".cbt", ".7z", ".cb7", ".rar", ".cbr",
+        ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst",
+    ];
 
     /// <summary>Whether the name is that of an archive (it need not exist).</summary>
     public static bool IsArchiveName(string path)
     {
-        var extension = Path.GetExtension(path.AsSpan());
+        var name = Path.GetFileName(path.AsSpan());
         foreach (string known in Extensions)
-            if (extension.Equals(known, StringComparison.OrdinalIgnoreCase)) return true;
+            if (name.Length > known.Length && name.EndsWith(known, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
 

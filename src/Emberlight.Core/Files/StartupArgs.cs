@@ -45,17 +45,22 @@ public static class StartupArgs
     /// </summary>
     public static StartupPlan Plan(IReadOnlyList<string> args, AppSettings settings)
     {
-        if (args.Count > 0 && settings.OpenFilesDoSlideshow)
+        // A big slow archive is left to the browser, which shows progress; a slideshow would have to wait for it
+        // here, before there is a window.
+        if (args.Count > 0 && settings.OpenFilesDoSlideshow && !(settings.Archives && args.Any(IsSlowArchive)))
         {
             var types = new ImageFileTypes();
             types.ApplyIgnored(settings.IgnoredFileTypes);
-            var target = Resolve(args, new DirectoryScanner(types) { Archives = settings.Archives }, FileComparers.For(settings.SortOrder),
+            var target = Resolve(args, new DirectoryScanner(types) { Archives = settings.Archives, SlowArchives = settings.SlowArchives }, FileComparers.For(settings.SortOrder),
                 settings.StartupSlideshowSubfolders);
             if (target != null && target.Files.Count > 0)
                 return new StartupPlan(target.Folder ?? target.Files[target.StartIndex], target);
         }
         return new StartupPlan(args.FirstOrDefault(), null);
     }
+
+    private static bool IsSlowArchive(string arg)
+        => ArchivePath.TrySplit(arg.Trim().Trim('"'), out string archive, out _) && ArchiveStore.IsSlow(archive);
 
     /// <summary>
     /// The folder the browser opens at startup: the folder given on the command line, or the folder of a file given
@@ -85,7 +90,9 @@ public static class StartupArgs
             candidate = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return candidate;
 
-        bool Usable(string folder) => Directory.Exists(folder) || (settings.Archives && ImageFolders.Exists(folder));
+        // A folder inside a big slow archive is taken on trust: finding out would mean unpacking it before there is a window.
+        bool Usable(string folder) => Directory.Exists(folder)
+            || (settings.Archives && (IsSlowArchive(folder) || ImageFolders.Exists(folder)));
     }
 
     /// <summary>

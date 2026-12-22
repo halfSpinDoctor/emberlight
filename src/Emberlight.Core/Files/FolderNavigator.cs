@@ -72,7 +72,8 @@ public static class FolderNavigator
                         .Where(f => ArchivePath.IsArchiveName(f) && !System.IO.Path.GetFileName(f).StartsWith('.')));
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return new(); }
+        // Cancelled: listing a compressed TAR was stopped because the browser moved on.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or OperationCanceledException) { return new(); }
         dirs.Sort((a, b) => NaturalStringComparer.Instance.Compare(
             System.IO.Path.GetFileName(a), System.IO.Path.GetFileName(b)));
         return dirs;

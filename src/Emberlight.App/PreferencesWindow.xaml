@@ -98,7 +98,10 @@
                     </GroupBox>
                     <GroupBox Header="Folders" Margin="0,8,0,0">
                         <StackPanel>
-                            <CheckBox x:Name="ShowArchives" Content="Archives (zip and tar files, as folders)" Margin="0,0,0,4"/>
+                            <CheckBox x:Name="ShowArchives" Content="Archives (zip, 7z, rar and tar files, as folders)" Margin="0,0,0,4"/>
+                            <CheckBox x:Name="SlowArchives" Content="Include slow archives" Margin="20,0,0,4"
+                                      IsEnabled="{Binding IsChecked, ElementName=ShowArchives}"
+                                      ToolTip="Big solid 7z and RAR files and compressed tar files have to be unpacked to be shown. With this off, those of 100 MB or more are only read when you open them"/>
                             <CheckBox x:Name="IncludeSubfolders" Content="Include subfolders" Margin="0,0,0,4"/>
                             <RadioButton x:Name="SubfoldersAlways" Content="Always" Margin="20,0,0,4"
                                          ToolTip="Include subfolders stays on until you switch it off"/>

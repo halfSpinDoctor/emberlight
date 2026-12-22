@@ -6,7 +6,8 @@ namespace Emberlight.Core;
 /// <param name="Name">Where it is in the archive, using '/', made safe to use as a path.</param>
 /// <param name="Position">Its place in the archive's own list (ZIP), since names can repeat; -1 for TAR.</param>
 /// <param name="Offset">Where its bytes start in the file (TAR).</param>
-public sealed record ArchiveEntry(string Name, long Length, DateTime ModifiedUtc, bool Encrypted, int Position, long Offset);
+/// <param name="Key">The name exactly as the archive gives it.</param>
+public sealed record ArchiveEntry(string Name, long Length, DateTime ModifiedUtc, bool Encrypted, int Position, long Offset, string Key);
 
 /// <summary>
 /// What is in an archive, arranged as folders. Hidden entries (macOS's <c>__MACOSX</c> and <c>._</c> files, names
@@ -30,6 +31,17 @@ public sealed class ArchiveIndex
 
     /// <summary>Why the archive couldn't be read, or could only be read in part; null if all went well.</summary>
     public string? Error { get; set; }
+
+    public ArchiveKind Kind { get; set; }
+
+    /// <summary>A 7z or RAR whose files are compressed together, so one can't be had without those before it.</summary>
+    public bool Solid { get; set; }
+
+    /// <summary>Even the list of files needs a password.</summary>
+    public bool Protected { get; set; }
+
+    /// <summary>Whether files can only be had by unpacking from the start.</summary>
+    public bool Sequential => Kind == ArchiveKind.CompressedTar || Solid;
 
     /// <summary>Adds an entry under the name the archive gives it. False if it is one that isn't shown.</summary>
     public bool Add(string rawName, long length, DateTime modifiedUtc, bool encrypted, int position = 0, long offset = 0)
@@ -57,7 +69,7 @@ public sealed class ArchiveIndex
 
         // Two entries can differ only by case, or repeat a name; the first one wins.
         string name = Child(folder.Path, names[^1]);
-        var entry = new ArchiveEntry(name, length, modifiedUtc, encrypted, position, offset);
+        var entry = new ArchiveEntry(name, length, modifiedUtc, encrypted, position, offset, rawName);
         if (!_files.TryAdd(name, entry)) return false;
         folder.Files.Add(entry);
         return true;

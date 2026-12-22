@@ -39,6 +39,7 @@ public partial class MainWindow : Window
 
     private string? _currentFolder;
     private string? _pendingSelectPath;
+    private int _openSlideshows;
     private readonly DispatcherTimer _followTimer = new() { Interval = SlideshowFollow.Delay };
     private readonly SlideshowFollow _follow = new();   // the browser follows a slideshow's folder jumps after a short pause
     private int _openVersion;              // bumped per File > Open / drop; only the latest one goes ahead
@@ -64,7 +65,7 @@ public partial class MainWindow : Window
         UseAccentColorForBusyBar();
 
         _types.ApplyIgnored(settings.IgnoredFileTypes);
-        _scanner = new DirectoryScanner(_types) { Archives = settings.Archives };
+        _scanner = new DirectoryScanner(_types) { Archives = settings.Archives, SlowArchives = settings.SlowArchives };
         _listing = new FileListing<ThumbnailItem>(_items, p => new ThumbnailItem(p), i => i.Path, settings.SortOrder, _items.ReplaceAll);
         _subfolders = new SubfolderScope(settings);
         _pins = new PinnedFolders(settings.PinnedFolders, settings.PinnedFolderNames);
@@ -515,7 +516,17 @@ public partial class MainWindow : Window
 
         var sortFiles = _listing.CaptureSorter();
         bool recurse = _settings.IncludeSubfolders, watchArchives = _settings.Archives;
-        var notes = new ScanNotes();
+        var reading = new Progress<(string Name, int Percent)>(r =>
+        {
+            if (!ct.IsCancellationRequested && IsBusyShown) StatusText.Text = DisplayText.ReadingArchive(r.Name, r.Percent);
+        });
+        var notes = new ScanNotes { Reading = (name, percent) => ((IProgress<(string, int)>)reading).Report((name, percent)) };
+        // The browser has moved on: stop unpacking archives elsewhere (a slideshow may still be showing one).
+        if (_openSlideshows == 0)
+        {
+            string onDisk = ArchivePath.OnDisk(path);
+            ArchiveStore.StopUnpacking(a => PathUtil.SamePath(a, onDisk) || PathUtil.IsSameOrDescendant(a, path));
+        }
         // Progress<T> captures the UI context, so this callback runs on the UI thread.
         var scanProgress = new Progress<int>(n =>
         {
@@ -907,8 +918,10 @@ public partial class MainWindow : Window
     {
         var show = new SlideshowWindow(_settings, files, start, _listing.Order, _scanner, includeSubfolders, startFolder, fullScreen);
         show.FolderJumped += OnSlideshowFolderJumped;
+        _openSlideshows++;
         show.Closed += async (_, _) =>
         {
+            _openSlideshows--;
             await FlushFolderFollowAsync();    // if the browser hasn't caught up with the last jump yet, do it now
             string? last = show.LastShownPath;
             ThumbnailItem? item = null;
@@ -1508,6 +1521,7 @@ public partial class MainWindow : Window
     private void ApplyArchives()
     {
         _scanner.Archives = _settings.Archives;
+        _scanner.SlowArchives = _settings.SlowArchives;
         SyncMenuState();
         // Switched off while looking inside an archive: step out to the folder it is in.
         if (!_settings.Archives && _currentFolder != null && ArchivePath.TrySplit(_currentFolder, out string archive, out _)
@@ -1567,7 +1581,7 @@ public partial class MainWindow : Window
         var oldSort = _listing.Order;
         bool oldSubfolders = _settings.IncludeSubfolders;
         var oldMode = _settings.IncludeSubfoldersMode;
-        bool oldArchives = _settings.Archives;
+        bool oldArchives = _settings.Archives, oldSlow = _settings.SlowArchives;
 
         var dlg = new PreferencesWindow(_settings, _types) { Owner = this };
         if (dlg.ShowDialog() != true) return;
@@ -1595,7 +1609,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, DisplayText.PreferencesNotSaved(SettingsStore.DefaultPath),
                 "Emberlight", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-        if (_settings.Archives != oldArchives) ApplyArchives();   // rescans, so it covers the cases below too
+        if (_settings.Archives != oldArchives || _settings.SlowArchives != oldSlow) ApplyArchives();   // rescans, so it covers the cases below too
         else if (rescan) Rescan();               // different file types or subfolders: the file list changes
         else StatusText.Text = DisplayText.PreferencesSaved;
         try { await resort; }

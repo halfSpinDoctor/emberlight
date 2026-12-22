@@ -163,7 +163,13 @@ detected from the header without unpacking (to verify with SharpCompress).
   the status bar says how many were skipped.
 - Opening one on purpose (tree, File > Open, drag and drop) always works, with the progress bar, and can be cancelled
   by choosing another folder.
-- Slow archives under 100 MB are included anyway. The figure is a guess, to be tuned by measurement in phase 3.
+- Slow archives under 100 MB are included anyway. The figure is a guess that has not been tuned by measurement.
+
+Built in phase 3: `Unpacking` writes a slow archive's pictures to a per-process temp folder in one pass (4 GB kept in
+all, 8 GB per archive, 1 GB of free space left). SharpCompress's dictionary limits are raised to 256 MB, since the
+64 MB default refuses 7-Zip's stronger settings. RAR is untested for want of sample files. A big slow archive given on
+the command line opens in the browser (with progress) instead of starting a slideshow. Slideshow folder jumps pass
+over slow archives without saying so.
 
 ## How other viewers do it
 

@@ -214,7 +214,7 @@
                               ToolTip="Show images from all folders below the selected one (Ctrl+F)"/>
                     <CheckBox x:Name="ArchivesCheck" Content="Archives" VerticalAlignment="Center"
                               Margin="0,0,14,0" Click="OnToggleArchives"
-                              ToolTip="Show the pictures in zip and tar files, as if they were folders"/>
+                              ToolTip="Show the pictures in zip, 7z, rar and tar files, as if they were folders"/>
                     <CheckBox x:Name="RandomCheck" Content="Random" VerticalAlignment="Center"
                               Margin="0,0,16,0" Click="OnToggleRandom"
                               ToolTip="Show slideshows in random order (Ctrl+S; press S during a slideshow to toggle it)"/>

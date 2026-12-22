@@ -7,7 +7,7 @@ above GitHub's automatic list of commits. Earlier releases (v0.1.0, v0.2.0) have
 
 **New**
 
-- View pictures inside ZIP, CBZ, TAR and CBT archives: turn on **Archives** (status bar, View menu or Preferences).
+- View pictures inside ZIP, 7z, RAR, TAR and compressed TAR archives (and .cbz, .cb7, .cbr, .cbt): turn on **Archives** (status bar, View menu or Preferences).
 
 ## v0.3.0 - 2026-12-09
 

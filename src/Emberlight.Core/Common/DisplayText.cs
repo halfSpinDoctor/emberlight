@@ -33,7 +33,9 @@ public static class DisplayText
 
     public const string ArchiveReadOnly = "Files inside archives can't be changed (Copy To takes a copy out)";
 
-    public const string ArchivesOff = "Turn on Archives to open zip and tar files";
+    public const string ArchivesOff = "Turn on Archives to open archive files";
+
+    public static string ReadingArchive(string name, int percent) => $"Reading {name}… {percent}%";
 
     // ---- window titles -------------------------------------------------------------------------------
 

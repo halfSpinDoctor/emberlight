@@ -12,6 +12,10 @@ public sealed class DirectoryScanner
     /// <summary>Whether archives count as folders (the "Archives" setting).</summary>
     public bool Archives { get; set; }
 
+    /// <summary>Whether big archives that are slow to read (<see cref="ArchiveStore.IsSlow"/>) are read without being
+    /// asked for: with subfolders, and when looking for the next folder. One that is opened itself is always read.</summary>
+    public bool SlowArchives { get; set; }
+
     /// <summary>Hidden/system files and macOS "._" companion files are skipped.</summary>
     public bool ShouldShowFile(string path)
     {
@@ -81,7 +85,11 @@ public sealed class DirectoryScanner
 
     /// <summary>True as soon as one displayable image is found; stops enumerating immediately.</summary>
     public bool HasAnyImage(string directory, bool includeSubfolders, CancellationToken ct = default)
-        => Images(directory, includeSubfolders, null, ct).Any();
+        => !IsSkippedSlowArchive(directory) && Images(directory, includeSubfolders, null, ct).Any();
+
+    private bool IsSkippedSlowArchive(string directory)
+        => Archives && !SlowArchives && ArchivePath.TrySplit(directory, out string archive, out string inner)
+           && inner.Length == 0 && ArchiveStore.IsSlow(archive);
 
     private IEnumerable<string> Images(string directory, bool includeSubfolders, ScanNotes? notes, CancellationToken ct)
     {
@@ -100,15 +108,22 @@ public sealed class DirectoryScanner
             if (Path.GetFileName(path).StartsWith("._", StringComparison.Ordinal)) continue;
             if (_types.IsSupportedFile(path)) yield return path;
             else if (Archives && includeSubfolders && ArchivePath.IsArchiveName(path))
-                foreach (var inside in ArchiveImages(path, "", true, notes, ct))
-                    yield return inside;
+            {
+                if (!SlowArchives && ArchiveStore.IsSlow(path)) notes?.Slow();
+                else
+                    foreach (var inside in ArchiveImages(path, "", true, notes, ct))
+                        yield return inside;
+            }
         }
     }
 
     private IEnumerable<string> ArchiveImages(string archive, string inner, bool includeSubfolders, ScanNotes? notes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (ArchiveStore.Index(archive) is not { } index) yield break;
+        string name = Path.GetFileName(archive);
+        Action<int>? percent = notes?.Reading is { } reading ? p => reading(name, p) : null;
+        if (ArchiveStore.Index(archive, ct, percent) is not { } index) yield break;
+        if (index.Protected) notes?.ProtectedArchive();
         if (index.Error != null) notes?.Unreadable();
         foreach (var entry in index.Files(inner, includeSubfolders))
         {

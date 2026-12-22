@@ -295,7 +295,7 @@ use files that exist only in memory, so a reader that went straight to the disk 
 
 ## ArchiveTests.cs
 
-ZIP and TAR archives shown as folders; the archives are built by the tests.
+Archives shown as folders. ZIPs and TARs are built by the tests; small 7z and compressed TAR files are in `Fixtures/`.
 
 ### Archives: paths and contents
 - **a path is split at the archive file it goes through**: Virtual paths, folders named like archives, missing files.
@@ -314,6 +314,16 @@ ZIP and TAR archives shown as folders; the archives are built by the tests.
 - **Copy To takes a file out of an archive; it can't be moved**: Never overwrites; Windows device names are renamed.
 - **watching inside an archive reports it rewritten, then gone** (timing based).
 - **an archive appearing in a watched folder changes the tree and the grid** (timing based).
+
+### Archives: 7z and compressed TAR
+- **compressed TARs of all four kinds are listed and read**: gzip, bzip2, xz and Zstandard.
+- **a bzip2 TAR bigger than one compression block is read**.
+- **7z, solid or not, is read in any order**.
+- **password-protected 7z files are skipped and counted**: Also a 7z whose file list is encrypted.
+- **unpacked files have made-up names, and Clear deletes them**: A name that climbs out writes nothing outside.
+- **a rewritten compressed TAR is unpacked again**.
+- **listing a compressed TAR reports progress and can be stopped**.
+- **big slow archives are only read when asked for**: Skipped with a note; opening one directly still works, and startup doesn't wait for one.
 
 ## SlideshowTests.cs
 

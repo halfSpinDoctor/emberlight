@@ -44,6 +44,7 @@ public partial class PreferencesWindow : Window
         ShowFilenames.IsChecked = settings.ShowFilenames;
         IncludeSubfolders.IsChecked = settings.IncludeSubfolders;
         ShowArchives.IsChecked = settings.Archives;
+        SlowArchives.IsChecked = settings.SlowArchives;
         SubfoldersAlways.IsChecked = settings.IncludeSubfoldersMode == SubfolderMode.Always;
         SubfoldersReset.IsChecked = settings.IncludeSubfoldersMode == SubfolderMode.ResetOnNewTree;
         InfoPanel.IsChecked = settings.InfoPanelVisible;
@@ -166,6 +167,7 @@ public partial class PreferencesWindow : Window
         _settings.ShowFilenames = ShowFilenames.IsChecked == true;
         _settings.IncludeSubfolders = IncludeSubfolders.IsChecked == true;
         _settings.Archives = ShowArchives.IsChecked == true;
+        _settings.SlowArchives = SlowArchives.IsChecked == true;
         _settings.IncludeSubfoldersMode = SubfoldersAlways.IsChecked == true ? SubfolderMode.Always : SubfolderMode.ResetOnNewTree;
         _settings.InfoPanelVisible = InfoPanel.IsChecked == true;
         _settings.InfoPanelMoreExif = MoreExif.IsChecked == true;

@@ -2,10 +2,11 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
 using Emberlight.Core;
+using SharpCompress.Compressors.BZip2;
 
 namespace Emberlight.Tests;
 
-/// <summary>ZIP and TAR archives shown as folders. The archives are made here, so no sample files are needed.</summary>
+/// <summary>Archives shown as folders. ZIPs and TARs are made here; 7z and some compressed TARs are in Fixtures.</summary>
 internal static class ArchiveTests
 {
     private static readonly byte[] Jpeg = ExifTestBuilder.WrapInJpeg(new ExifTestBuilder(false).BuildSample());
@@ -68,6 +69,32 @@ internal static class ArchiveTests
     private static List<string> Relative(TempDir dir, IEnumerable<string> paths)
         => paths.Select(p => Path.GetRelativePath(dir.Path, p).Replace('\\', '/')).Order(StringComparer.Ordinal).ToList();
 
+    /// <summary>What the fixture archives hold, besides a text file.</summary>
+    private static readonly byte[] FixtureA = Enumerable.Range(1, 200).Select(i => (byte)i).ToArray();
+    private static readonly byte[] FixtureB = Enumerable.Range(0, 3000).Select(i => (byte)(i % 251)).ToArray();
+
+    private static string Fixture(TempDir dir, string name, string? newName = null)
+    {
+        string path = dir.File(newName ?? name);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), path);
+        return path;
+    }
+
+    private static string GzippedTar(TempDir dir, string name, params (string Entry, byte[] Bytes)[] files)
+    {
+        string tar = Tar(dir, "plain.tmp", TarEntryFormat.Pax, files), path = dir.File(name);
+        using (var to = new GZipStream(File.Create(path), CompressionLevel.Fastest))
+            to.Write(File.ReadAllBytes(tar));
+        File.Delete(tar);
+        return path;
+    }
+
+    private static int UnpackedFiles()
+    {
+        string mine = Path.Combine(Path.GetTempPath(), "Emberlight-archives", "pid-" + Environment.ProcessId);
+        return Directory.Exists(mine) ? Directory.EnumerateFiles(mine, "*", SearchOption.AllDirectories).Count() : 0;
+    }
+
     private static bool WaitFor(Func<bool> done)
     {
         for (int i = 0; i < 100 && !done(); i++) Thread.Sleep(50);
@@ -96,7 +123,10 @@ internal static class ArchiveTests
             T.True(!ArchivePath.TrySplit(Path.Combine(dir.File("folder.zip"), "a.jpg"), out _, out _), "a folder named like one");
             T.True(!ArchivePath.TrySplit(Path.Combine(dir.File("gone.zip"), "a.jpg"), out _, out _), "no such file");
             T.True(!ArchivePath.TrySplit(dir.File("a.jpg"), out _, out _), "an ordinary file");
-            T.True(ArchivePath.IsArchiveName("x.cbz") && ArchivePath.IsArchiveName("x.cbt") && !ArchivePath.IsArchiveName("x.tar.gz"));
+            foreach (string yes in new[] { "x.cbz", "x.cbt", "x.7z", "x.CB7", "x.rar", "x.cbr", "x.tar.gz", "x.TGZ", "x.tar.bz2", "x.tar.xz", "x.tar.zst" })
+                T.True(ArchivePath.IsArchiveName(yes), yes);
+            foreach (string no in new[] { "x.gz", "x.bz2", "x.iso", ".zip", "xzip" })
+                T.True(!ArchivePath.IsArchiveName(no), no);
         });
 
         T.Run("hidden entries and names that climb out are left out; odd names are made safe", () =>
@@ -301,6 +331,143 @@ internal static class ArchiveTests
             Zip(dir, "new.zip", ("y.jpg", Jpeg));
             T.True(WaitFor(() => rescans > 0));
             lock (folders) T.True(folders.Contains(dir.Path, PathUtil.Comparer));
+        });
+
+        T.Group("Archives: 7z and compressed TAR");
+
+        T.Run("compressed TARs of all four kinds are listed and read", () =>
+        {
+            using var dir = new TempDir();
+            var paths = new List<string>
+            {
+                GzippedTar(dir, "t.tgz", ("a.jpg", FixtureA), ("in/b.jpg", FixtureB), ("readme.txt", new byte[] { 1 })),
+                Fixture(dir, "t.tar.bz2"),
+                Fixture(dir, "t.tar.xz"),
+                Fixture(dir, "t.tar.zst"),
+            };
+            foreach (string path in paths)
+            {
+                T.SeqEq(new[] { "a.jpg", "in/b.jpg" }, Scanner().Scan(path, true).Select(p => Path.GetRelativePath(path, p).Replace('\\', '/')).Order(StringComparer.Ordinal));
+                T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "in", "b.jpg")));
+                T.SeqEq(FixtureA, ReadAll(Path.Combine(path, "a.jpg")));
+                T.True(ArchiveStore.Index(path)!.Kind == ArchiveKind.CompressedTar);
+            }
+        });
+
+        T.Run("a bzip2 TAR bigger than one compression block is read", () =>
+        {
+            using var dir = new TempDir();
+            var noise = new byte[2_000_000];
+            new Random(2).NextBytes(noise);
+            string tar = Tar(dir, "plain.tmp", TarEntryFormat.Pax, ("a.jpg", noise), ("b.jpg", FixtureA));
+            string path = dir.File("big.tar.bz2");
+            using (var to = BZip2Stream.Create(File.Create(path), SharpCompress.Compressors.CompressionMode.Compress, false))
+                to.Write(File.ReadAllBytes(tar));
+            T.SeqEq(FixtureA, ReadAll(Path.Combine(path, "b.jpg")));
+            T.SeqEq(noise, ReadAll(Path.Combine(path, "a.jpg")));
+        });
+
+        T.Run("7z, solid or not, is read in any order", () =>
+        {
+            using var dir = new TempDir();
+            foreach (var (name, solid) in new[] { ("solid.7z", true), ("plain.7z", false) })
+            {
+                string path = Fixture(dir, name, name == "plain.7z" ? "plain.cb7" : null);
+                var index = ArchiveStore.Index(path)!;
+                T.Eq(solid, index.Solid);
+                T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "in", "b.jpg")));
+                T.SeqEq(FixtureA, ReadAll(Path.Combine(path, "a.jpg")));
+                T.Eq(2, Scanner().Scan(path, true).Count);
+            }
+        });
+
+        T.Run("password-protected 7z files are skipped and counted", () =>
+        {
+            using var dir = new TempDir();
+            string locked = Fixture(dir, "locked.7z"), hidden = Fixture(dir, "hidden.7z");
+            var notes = new ScanNotes();
+            T.Eq(0, Scanner().Scan(locked, true, notes: notes).Count);
+            T.Eq(2, notes.ProtectedFiles);
+            T.Throws<IOException>(() => ReadAll(Path.Combine(locked, "a.jpg")));
+
+            notes = new ScanNotes();
+            T.Eq(0, Scanner().Scan(hidden, true, notes: notes).Count);
+            T.Eq("1 password-protected archive skipped", notes.Summary);
+        });
+
+        T.Run("unpacked files have made-up names, and Clear deletes them", () =>
+        {
+            using var dir = new TempDir();
+            ArchiveStore.Clear();
+            T.Eq(0, UnpackedFiles());
+            string path = GzippedTar(dir, "t.tar.gz", ("in/b.jpg", FixtureB), ("../out.jpg", FixtureA), ("notes.txt", new byte[] { 1 }));
+            T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "in", "b.jpg")));
+            T.True(!File.Exists(dir.File("out.jpg")));
+            T.True(UnpackedFiles() > 0);
+            ArchiveStore.Clear();
+            T.Eq(0, UnpackedFiles());
+            T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "in", "b.jpg")));
+        });
+
+        T.Run("a rewritten compressed TAR is unpacked again", () =>
+        {
+            using var dir = new TempDir();
+            string path = GzippedTar(dir, "t.tar.gz", ("a.jpg", FixtureA));
+            T.SeqEq(FixtureA, ReadAll(Path.Combine(path, "a.jpg")));
+            File.Delete(path);
+            GzippedTar(dir, "t.tar.gz", ("a.jpg", FixtureB));
+            T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "a.jpg")));
+        });
+
+        T.Run("listing a compressed TAR reports progress and can be stopped", () =>
+        {
+            using var dir = new TempDir();
+            var noise = new byte[400_000];
+            new Random(1).NextBytes(noise);
+            string path = GzippedTar(dir, "t.tar.gz", ("a.jpg", noise), ("b.jpg", noise), ("c.jpg", noise));
+
+            using var cancel = new CancellationTokenSource();
+            var stopping = new ScanNotes { Reading = (_, _) => cancel.Cancel() };
+            T.Throws<OperationCanceledException>(() => Scanner().Scan(path, true, cancel.Token, notes: stopping));
+
+            var percents = new List<int>();
+            var notes = new ScanNotes { Reading = (name, percent) => { T.Eq("t.tar.gz", name); percents.Add(percent); } };
+            T.Eq(3, Scanner().Scan(path, true, notes: notes).Count);
+            T.True(percents.Count > 1 && percents[^1] == 100, "progress");
+            T.SeqEq(noise, ReadAll(Path.Combine(path, "c.jpg")));
+        });
+
+        T.Run("big slow archives are only read when asked for", () =>
+        {
+            using var dir = new TempDir();
+            Fixture(dir, "solid.7z");
+            Fixture(dir, "plain.7z");
+            string tgz = GzippedTar(dir, "t.tgz", ("a.jpg", FixtureA));
+            long usual = ArchiveStore.SlowArchiveBytes;
+            try
+            {
+                T.True(!ArchiveStore.IsSlow(tgz), "under the size");
+                ArchiveStore.SlowArchiveBytes = 1;
+                T.True(ArchiveStore.IsSlow(tgz) && ArchiveStore.IsSlow(dir.File("solid.7z")));
+                T.True(!ArchiveStore.IsSlow(dir.File("plain.7z")), "not solid");
+
+                var notes = new ScanNotes();
+                T.SeqEq(new[] { "plain.7z/a.jpg", "plain.7z/in/b.jpg" }, Relative(dir, Scanner().Scan(dir.Path, true, notes: notes)));
+                T.Eq("2 slow archives skipped (see Preferences > View)", notes.Summary);
+                T.True(!Scanner().HasAnyImage(tgz, false), "folder jumps pass it by");
+                T.Eq(1, Scanner().Scan(tgz, false).Count);                       // opened on purpose
+
+                var settings = new AppSettings { Archives = true, OpenFilesDoSlideshow = true };
+                T.True(StartupArgs.Plan([tgz], settings) is { Slideshow: null, BrowserPath: not null }, "no slideshow to wait for");
+                settings.StartupOption = StartupFolder.LastFolder;
+                settings.LastFolderPath = Path.Combine(tgz, "any");
+                T.Eq(settings.LastFolderPath, StartupArgs.BrowserFolder(null, settings, out _));
+
+                var all = new DirectoryScanner(new ImageFileTypes()) { Archives = true, SlowArchives = true };
+                T.Eq(5, all.Scan(dir.Path, true).Count);
+                T.True(all.HasAnyImage(tgz, false));
+            }
+            finally { ArchiveStore.SlowArchiveBytes = usual; }
         });
 
         ArchiveStore.Clear();
