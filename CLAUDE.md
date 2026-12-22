@@ -44,7 +44,7 @@ successfully on GitHub for v0.1.0 and v0.2.0; the installer script has not been 
 first use. WPF can't be trimmed; don't enable PublishTrimmed.
 
 ## Architecture rule: decisions live in Core, UI stays thin
-`src/Emberlight.Core` (no dependencies, unit tested) holds every piece of real logic. `src/Emberlight.App`
+`src/Emberlight.Core` (one dependency, SharpCompress; unit tested) holds every piece of real logic. `src/Emberlight.App`
 (WPF) only renders, routes input (key maps, focus rules) and makes platform calls (WIC, Recycle Bin, dialogs, drag and
 drop). When adding a feature, write the logic in Core with tests first and keep the WPF side to glue.
 Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (folders only, no sub-namespaces):
@@ -55,7 +55,11 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
 - **Imaging/** - `ExifReader`/`ExifData`, `ImageOrientation`, `ImageInfo`, `DecodePolicy`, `GifAnimation`
   (`GifCompositor`)/`GifAnimationBuilder`, `ImageViewport`/`ZoomMath`, `ViewerInput`.
 - **Files/** - `DirectoryScanner`, `FolderWatcher`, `FolderNavigator`, `FileComparers`/`SortOrder`, `FileTransfer`,
-  `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`.
+  `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`,
+  `ImageFiles` (all reading of an image's contents and details goes through it, never `FileStream`/`FileInfo`, so that
+  archive entries can be added; see `docs/archive-support-plan.md`).
+- **Archives/** - `ArchivePath` (virtual paths such as `a.zip\dir\p.jpg`), `ArchiveIndex`, `ArchiveStore` (lists and reads
+  ZIP, TAR, compressed TAR, 7z, RAR), `Unpacking` (temp-folder pass for compressed TARs and solid 7z/RAR), `ScanNotes`. See "Archives" under behaviour decisions.
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
 - **Imaging/** also holds the upscaling logic: `UpscalePlan`, `SizeBudgetLru`, `ColourMatch`, `TileUpscaler`/`ITileModel` (see "AI upscaling" below).
@@ -75,13 +79,13 @@ As of 2026-10-16 nothing is left to move out of the App, and the plan is to stop
 
 ## Tests
 Custom dependency-free runner in `tests/Emberlight.Tests` (helpers in `TestHarness.cs`; synthetic EXIF/JPEG/PNG
-builder in `ExifTestBuilder.cs`). No NuGet packages are used in Core or the tests (the App has one exception, ONNX Runtime for upscaling; see "AI upscaling"); keep it that way unless there is a strong
+builder in `ExifTestBuilder.cs`). No NuGet packages are used in the tests, and only SharpCompress (7z, RAR, compressed TAR; user approved, managed, MIT) in Core (the App also has ONNX Runtime for upscaling; see "AI upscaling"); keep it that way unless there is a strong
 reason (a JPEG 2000 decoder would be one). Register new test groups in `Program.cs`. `TESTS.md` (repo root)
 describes every test in a line or two: update it whenever tests are added, renamed or removed. The `FolderWatcher` tests
 are timing based and could be flaky on a loaded CI machine.
 
 ## Verification status (be honest about this)
-- Core: ~382 tests, fuzz tests, and mutation checks (deliberately break the code, confirm tests fail).
+- Core: ~548 tests, fuzz tests, and mutation checks (deliberately break the code, confirm tests fail).
 - App: originally written on Linux where WPF cannot run, so it was only compile-checked against WPF API
   definitions. Since then the user has run it on Windows: it launches and works, large folders load well, and
   the features below were exercised. Treat anything not listed as untested until run.
@@ -130,6 +134,18 @@ are timing based and could be flaky on a loaded CI machine.
   while it's invalid. Changing the extension asks first (Yes/No), and says so if the file will leave the grid. A
   change of case only works (through a temporary name). Afterwards the file stays selected under its new name.
   The user tried the right-click menu and Rename in the app on 2026-10-16, including these cases; all worked.
+- **Archives** (ZIP, TAR, compressed TAR, 7z, RAR and their comic names; plan and remaining phases in `docs/archive-support-plan.md`): off by
+  default; status-bar checkbox beside Subfolders, View > Archives and Preferences > View. An archive behaves like a
+  subfolder. Read only (Delete, Rename, Move, Rotate are refused; Copy To takes a copy out; Show in Explorer shows the
+  archive). Password-protected and damaged archives are skipped with a status-bar note; **no new popups**. Nothing is
+  ever written to a disk path made from an entry's name except the last part, by Copy To. No archives inside archives.
+  **Slow** archives (compressed TARs, solid 7z/RAR) are unpacked in one pass to `%TEMP%\Emberlight-archives\pid-N`
+  (made-up file names; deleted at exit, orphans swept next run). Those of 100 MB or more are only read when opened on
+  purpose, unless Preferences > View > Include slow archives (`AppSettings.SlowArchives`) is on; skips are counted in
+  the status bar. **To come back to (user, 2026-12-22): RAR is untested** - see "To do: test RAR" in
+  `docs/archive-support-plan.md`.
+  Compressed TARs are decompressed by us (`Unpacking.Decompress`, buffered), not by SharpCompress's format detection,
+  which calls bzip2 files over 900,000 bytes damaged; without the buffer bzip2 was 20x slower.
 - **Image formats:** whatever WIC decodes natively (JPEG, PNG, TIFF, BMP, GIF). HEIC, WebP, RAW and JPEG 2000 are
   intentionally out of scope for now.
 - **Animated GIFs** play in the slideshow only (thumbnails show the first frame). WIC gives the frames and metadata

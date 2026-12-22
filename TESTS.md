@@ -278,6 +278,53 @@ Slideshow Ctrl+Right / Ctrl+Left: jump to the next or previous sibling folder.
 
 ---
 
+## ImageFilesTests.cs
+
+### ImageFiles
+The one way image files are read, so pictures inside archives can be added later. The tests other than the disk ones
+use files that exist only in memory, so a reader that went straight to the disk would fail.
+
+- **disk: details match the file; a folder or a missing file has none**: Size and dates agree with the file system;
+  folders, missing files and an empty path report no file.
+- **disk: a file open for reading can seek, and can still be renamed and deleted**: Both open modes seek, and an open
+  stream doesn't lock the file.
+- **EXIF is read through the source**: Orientation and tags come from the in-memory file.
+- **sorting reads dates, sizes and EXIF dates through the source**: Size and date sorts order in-memory files.
+- **a decode is matched against the source's size and time**: A cached decode is current only for the same file.
+- **the info panel and EXIF overlay describe a file from the source**: Folder, size, date and EXIF are shown.
+
+## ArchiveTests.cs
+
+Archives shown as folders. ZIPs and TARs are built by the tests; small 7z and compressed TAR files are in `Fixtures/`.
+
+### Archives: paths and contents
+- **a path is split at the archive file it goes through**: Virtual paths, folders named like archives, missing files.
+- **hidden entries and names that climb out are left out; odd names are made safe**: Also names differing only by case.
+- **ZIP: a file's bytes, size, date and EXIF are read through ImageFiles**.
+- **TAR: files are found by position, with long names, in both common formats**.
+- **the kind of archive is told by its contents, not its name**.
+- **a rewritten archive is listed again, and reading doesn't lock it**.
+- **password-protected entries are counted and never read**.
+- **a damaged archive gives nothing and says so, without throwing**.
+
+### Archives: browsing
+- **an archive is a subfolder to the scanner, and ignored with Archives off**.
+- **folders and archives are listed together and jumped between in name order**.
+- **startup opens inside an archive only with Archives on**.
+- **Copy To takes a file out of an archive; it can't be moved**: Never overwrites; Windows device names are renamed.
+- **watching inside an archive reports it rewritten, then gone** (timing based).
+- **an archive appearing in a watched folder changes the tree and the grid** (timing based).
+
+### Archives: 7z and compressed TAR
+- **compressed TARs of all four kinds are listed and read**: gzip, bzip2, xz and Zstandard.
+- **a bzip2 TAR bigger than one compression block is read**.
+- **7z, solid or not, is read in any order**.
+- **password-protected 7z files are skipped and counted**: Also a 7z whose file list is encrypted.
+- **unpacked files have made-up names, and Clear deletes them**: A name that climbs out writes nothing outside.
+- **a rewritten compressed TAR is unpacked again**.
+- **listing a compressed TAR reports progress and can be stopped**.
+- **big slow archives are only read when asked for**: Skipped with a note; opening one directly still works, and startup doesn't wait for one.
+
 ## SlideshowTests.cs
 
 ### SlideshowState

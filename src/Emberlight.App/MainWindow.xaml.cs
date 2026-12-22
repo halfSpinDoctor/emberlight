@@ -39,6 +39,7 @@ public partial class MainWindow : Window
 
     private string? _currentFolder;
     private string? _pendingSelectPath;
+    private int _openSlideshows;
     private readonly DispatcherTimer _followTimer = new() { Interval = SlideshowFollow.Delay };
     private readonly SlideshowFollow _follow = new();   // the browser follows a slideshow's folder jumps after a short pause
     private int _openVersion;              // bumped per File > Open / drop; only the latest one goes ahead
@@ -64,7 +65,7 @@ public partial class MainWindow : Window
         UseAccentColorForBusyBar();
 
         _types.ApplyIgnored(settings.IgnoredFileTypes);
-        _scanner = new DirectoryScanner(_types);
+        _scanner = new DirectoryScanner(_types) { Archives = settings.Archives, SlowArchives = settings.SlowArchives };
         _listing = new FileListing<ThumbnailItem>(_items, p => new ThumbnailItem(p), i => i.Path, settings.SortOrder, _items.ReplaceAll);
         _subfolders = new SubfolderScope(settings);
         _pins = new PinnedFolders(settings.PinnedFolders, settings.PinnedFolderNames);
@@ -84,6 +85,7 @@ public partial class MainWindow : Window
         _loader = new ThumbnailLoader(Dispatcher);
         _watcher = new FolderWatcher(_scanner.ShouldShowFile);
         _watcher.FilesChanged += (changed, deleted) => Dispatcher.BeginInvoke(new Action(() => OnWatcherChanged(changed, deleted)));
+        _watcher.ArchiveChanged += archive => Dispatcher.BeginInvoke(new Action(() => OnArchiveChanged(archive)));
         _watcher.RootChanged += () => Dispatcher.BeginInvoke(new Action(OnWatcherRootChanged));
         _watcher.RescanNeeded += () => Dispatcher.BeginInvoke(new Action(() => Rescan()));
         _watcher.FoldersChanged += folders => Dispatcher.BeginInvoke(new Action(() => RefreshTreeFolders(folders)));
@@ -265,7 +267,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(path));
+            bool archives = _settings.Archives;
+            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(path, archives));
             item.Items.Clear();
             foreach (var d in dirs) item.Items.Add(MakeTreeItem(d, Path.GetFileName(d)));
         }
@@ -291,7 +294,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(path));
+            bool archives = _settings.Archives;
+            var dirs = await Task.Run(() => FolderNavigator.GetSubfolders(path, archives));
             var shown = item.Items.OfType<TreeViewItem>().Where(c => c.Tag is string).ToList();
             var update = TreeChildren.Compare(shown.Select(c => (string)c.Tag).ToList(), dirs);
             foreach (string gone in update.Removed)
@@ -511,7 +515,18 @@ public partial class MainWindow : Window
         }
 
         var sortFiles = _listing.CaptureSorter();
-        bool recurse = _settings.IncludeSubfolders;
+        bool recurse = _settings.IncludeSubfolders, watchArchives = _settings.Archives;
+        var reading = new Progress<(string Name, int Percent)>(r =>
+        {
+            if (!ct.IsCancellationRequested && IsBusyShown) StatusText.Text = DisplayText.ReadingArchive(r.Name, r.Percent);
+        });
+        var notes = new ScanNotes { Reading = (name, percent) => ((IProgress<(string, int)>)reading).Report((name, percent)) };
+        // The browser has moved on: stop unpacking archives elsewhere (a slideshow may still be showing one).
+        if (_openSlideshows == 0)
+        {
+            string onDisk = ArchivePath.OnDisk(path);
+            ArchiveStore.StopUnpacking(a => PathUtil.SamePath(a, onDisk) || PathUtil.IsSameOrDescendant(a, path));
+        }
         // Progress<T> captures the UI context, so this callback runs on the UI thread.
         var scanProgress = new Progress<int>(n =>
         {
@@ -521,7 +536,7 @@ public partial class MainWindow : Window
         List<string> files;
         try
         {
-            files = await Task.Run(() => _scanner.Scan(path, recurse, ct, scanProgress), ct);
+            files = await Task.Run(() => _scanner.Scan(path, recurse, ct, scanProgress, notes), ct);
             if (ct.IsCancellationRequested) return;
 
             // Sorting by a file-system or EXIF date has to open every file, which can take a while.
@@ -546,7 +561,7 @@ public partial class MainWindow : Window
             Populate(files);
         }
 
-        RunOnWatcherQueue(() => _watcher.Watch(path, recurse));
+        RunOnWatcherQueue(() => { _watcher.Archives = watchArchives; _watcher.Watch(path, recurse); });
         if (_pendingSelectPath != null && _listing.TryGet(_pendingSelectPath, out var wanted))
         {
             ThumbList.SelectedItem = wanted;
@@ -556,6 +571,7 @@ public partial class MainWindow : Window
         _isLoading = false;
         EndBusy();
         UpdateStatus();
+        if (notes.Summary is { } left) StatusText.Text += "  ·  " + left;
     }
 
     private bool IsBusyShown => BusyItem.Visibility == Visibility.Visible;
@@ -838,6 +854,8 @@ public partial class MainWindow : Window
         MenuShowFilenames.IsChecked = _view.ShowFilenames;
         MenuSubfolders.IsChecked = _settings.IncludeSubfolders;
         SubfoldersCheck.IsChecked = _settings.IncludeSubfolders;
+        MenuArchives.IsChecked = _settings.Archives;
+        ArchivesCheck.IsChecked = _settings.Archives;
         MenuGroupByFolder.IsChecked = _settings.GroupByFolder;
         MenuGroupByFolder.IsEnabled = _settings.IncludeSubfolders;
         MenuNextSubfolder.IsEnabled =MenuPreviousSubfolder.IsEnabled = _settings.IncludeSubfolders;
@@ -900,8 +918,10 @@ public partial class MainWindow : Window
     {
         var show = new SlideshowWindow(_settings, files, start, _listing.Order, _scanner, includeSubfolders, startFolder, fullScreen);
         show.FolderJumped += OnSlideshowFolderJumped;
+        _openSlideshows++;
         show.Closed += async (_, _) =>
         {
+            _openSlideshows--;
             await FlushFolderFollowAsync();    // if the browser hasn't caught up with the last jump yet, do it now
             string? last = show.LastShownPath;
             ThumbnailItem? item = null;
@@ -937,7 +957,7 @@ public partial class MainWindow : Window
     {
         _followTimer.Stop();
         if (_follow.TakePending(_currentFolder) is not { } path) return;
-        if (!await Task.Run(() => Directory.Exists(path))) return;
+        if (!await Task.Run(() => ImageFolders.Exists(path))) return;
 
         // The slideshow just showed this folder (with its subfolders if that option is on), so the browser
         // should too: make it the new root of the "include subfolders" tree rather than switching the option off.
@@ -1195,7 +1215,13 @@ public partial class MainWindow : Window
     private async void OpenPinned(string path)
     {
         int version = ++_pinOpenVersion;
-        bool exists = await Task.Run(() => Directory.Exists(path));
+        if (!_settings.Archives && ArchivePath.TrySplit(path, out _, out _))
+        {
+            StatusText.Text = DisplayText.ArchivesOff;
+            HighlightCurrentPin();
+            return;
+        }
+        bool exists = await Task.Run(() => ImageFolders.Exists(path));
         if (version != _pinOpenVersion) return;                  // another pin was picked meanwhile
         if (!exists)
         {
@@ -1288,7 +1314,9 @@ public partial class MainWindow : Window
     private async void OnOpenFolder(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFolderDialog { Title = "Choose a folder of images" };
-        if (_currentFolder != null) dlg.InitialDirectory = _currentFolder;
+        if (_currentFolder != null)                           // the dialog can't start inside an archive
+            dlg.InitialDirectory = ArchivePath.TrySplit(_currentFolder, out string archive, out _)
+                ? Path.GetDirectoryName(archive)! : _currentFolder;
         if (dlg.ShowDialog(this) == true) await OpenPathAsync(dlg.FolderName, allowFile: false);
     }
 
@@ -1303,12 +1331,15 @@ public partial class MainWindow : Window
         int version = ++_openVersion;
         bool ownsBusy = !_isLoading;            // a folder load in progress already has the busy indicator
         if (ownsBusy) BeginBusy(DisplayText.OpeningPath(path));
-        int kind = await Task.Run(() => Directory.Exists(path) ? 1 : allowFile && File.Exists(path) ? 2 : 0);
+        bool archives = _settings.Archives;
+        // 1: a folder (or, with Archives on, an archive); 2: a file; 3: an archive with Archives off.
+        int kind = await Task.Run(() => Directory.Exists(path) || (archives && ImageFolders.Exists(path)) ? 1
+            : allowFile && File.Exists(path) ? (ArchivePath.IsArchiveName(path) ? 3 : 2) : 0);
         if (version != _openVersion) return;    // a newer open took over
-        if (kind == 0)
+        if (kind is 0 or 3)
         {
             if (ownsBusy && !_isLoading) EndBusy();
-            StatusText.Text = DisplayText.PathNotFound(path);
+            StatusText.Text = kind == 3 ? DisplayText.ArchivesOff : DisplayText.PathNotFound(path);
             return;
         }
         string folder = kind == 1 ? path : Path.GetDirectoryName(path)!;
@@ -1322,7 +1353,7 @@ public partial class MainWindow : Window
     private void OnDelete(object sender, RoutedEventArgs e)
     {
         var sel = SelectedItems();
-        if (sel.Count == 0) return;
+        if (sel.Count == 0 || RefuseInArchive(sel)) return;
         int index = ThumbList.SelectedIndex;
         // Files on a network share or USB stick have no Recycle Bin: Run asks about those separately (default No)
         // and deletes them for good only if confirmed.
@@ -1342,7 +1373,8 @@ public partial class MainWindow : Window
     private void OnShowInExplorer(object sender, RoutedEventArgs e)
     {
         var sel = SelectedItems();
-        if (sel.Count > 0) ExplorerShell.Reveal(sel.Select(i => i.Path).ToList());
+        // For pictures in an archive, the archive is what Explorer can show.
+        if (sel.Count > 0) ExplorerShell.Reveal(sel.Select(i => ArchivePath.OnDisk(i.Path)).Distinct(PathUtil.Comparer).ToList());
     }
 
     /// <summary>
@@ -1352,7 +1384,10 @@ public partial class MainWindow : Window
     private void OnFileMenuOpened(object sender, RoutedEventArgs e)
     {
         if (!ReferenceEquals(e.OriginalSource, sender)) return;   // a submenu (Pinned Folders) opening
-        MenuRename.IsEnabled = SelectedItems().Count == 1;
+        var sel = SelectedItems();
+        bool inArchive = AnyInArchive(sel);
+        MenuRename.IsEnabled = sel.Count == 1 && !inArchive;
+        MenuMoveTo.IsEnabled = MenuDelete.IsEnabled = !inArchive;
         if (_pinCurrentItem != null)
         {
             _pinCurrentItem.Header = "_" + _pins.PinCommandText(_currentFolder, "Current Folder");
@@ -1364,8 +1399,29 @@ public partial class MainWindow : Window
     private void OnThumbContextMenuOpened(object sender, RoutedEventArgs e)
     {
         if (sender is not ContextMenu menu) return;
-        foreach (var item in menu.Items.OfType<MenuItem>().Where(i => "Rename".Equals(i.Tag)))
-            item.IsEnabled = SelectedItems().Count == 1;
+        var sel = SelectedItems();
+        bool inArchive = AnyInArchive(sel);
+        foreach (var item in menu.Items.OfType<MenuItem>())
+        {
+            if ("Rename".Equals(item.Tag)) item.IsEnabled = sel.Count == 1 && !inArchive;
+            else if ("Change".Equals(item.Tag)) item.IsEnabled = !inArchive;
+        }
+    }
+
+    private void OnImageMenuOpened(object sender, RoutedEventArgs e)
+    {
+        bool inArchive = AnyInArchive(SelectedItems());
+        foreach (var item in ((MenuItem)sender).Items.OfType<MenuItem>()) item.IsEnabled = !inArchive;
+    }
+
+    private static bool AnyInArchive(List<ThumbnailItem> items) => items.Any(i => ArchivePath.IsInArchive(i.Path));
+
+    /// <summary>Archives are read only: a command that would change a file in one says so instead.</summary>
+    private bool RefuseInArchive(List<ThumbnailItem> items)
+    {
+        if (!AnyInArchive(items)) return false;
+        StatusText.Text = DisplayText.ArchiveReadOnly;
+        return true;
     }
 
     /// <summary>
@@ -1380,6 +1436,7 @@ public partial class MainWindow : Window
             StatusText.Text = FileRename.SelectOneFile;
             return;
         }
+        if (RefuseInArchive(sel)) return;
         string path = sel[0].Path;
         var dlg = new RenameWindow(path, name => _types.IsSupportedFile(name)) { Owner = this };
         if (dlg.ShowDialog() != true || FileRename.IsUnchanged(path, dlg.NewName)) return;
@@ -1406,7 +1463,7 @@ public partial class MainWindow : Window
     private void TransferSelected(bool move)
     {
         var sel = SelectedItems();
-        if (sel.Count == 0) return;
+        if (sel.Count == 0 || (move && RefuseInArchive(sel))) return;
         var dlg = new OpenFolderDialog { Title = move ? "Move selected files to..." : "Copy selected files to..." };
         if (dlg.ShowDialog(this) != true) return;
 
@@ -1425,6 +1482,7 @@ public partial class MainWindow : Window
     private void RotateSelected(int? degreesCw)
     {
         var selected = SelectedItems();
+        if (RefuseInArchive(selected)) return;
         var result = OrientationEditor.Rotate(selected.Select(i => i.Path), degreesCw, _settings.PreserveModifiedDateOnEdit);
         var updated = result.Updated.ToHashSet(PathUtil.Comparer);
         foreach (var item in selected.Where(i => updated.Contains(i.Path)))
@@ -1450,6 +1508,41 @@ public partial class MainWindow : Window
         MenuSubfolders.IsChecked = on;
         SubfoldersCheck.IsChecked = on;
         Rescan();
+    }
+
+    /// <summary>The status-bar "Archives" checkbox and View &gt; Archives.</summary>
+    private void OnToggleArchives(object sender, RoutedEventArgs e)
+    {
+        _settings.Archives = sender is MenuItem ? MenuArchives.IsChecked : ArchivesCheck.IsChecked == true;
+        ApplyArchives();
+    }
+
+    /// <summary>The Archives setting changed: the tree and the grid gain or lose the archives.</summary>
+    private void ApplyArchives()
+    {
+        _scanner.Archives = _settings.Archives;
+        _scanner.SlowArchives = _settings.SlowArchives;
+        SyncMenuState();
+        // Switched off while looking inside an archive: step out to the folder it is in.
+        if (!_settings.Archives && _currentFolder != null && ArchivePath.TrySplit(_currentFolder, out string archive, out _)
+            && Path.GetDirectoryName(archive) is { } folder)
+        {
+            SelectPathInTree(folder);
+            NavigateTo(folder);
+        }
+        else Rescan();
+        foreach (var node in LoadedNodes(TopItems).ToList()) _ = RefreshChildrenAsync(node);
+    }
+
+    /// <summary>Every tree entry whose subfolders have been read.</summary>
+    private static IEnumerable<TreeViewItem> LoadedNodes(IEnumerable<TreeViewItem> items)
+    {
+        foreach (var item in items)
+        {
+            if (IsPlaceholder(item)) continue;
+            yield return item;
+            foreach (var below in LoadedNodes(item.Items.OfType<TreeViewItem>())) yield return below;
+        }
     }
 
     /// <summary>View &gt; Group by Folder: keeps each subfolder's images together and marks where each begins
@@ -1488,6 +1581,7 @@ public partial class MainWindow : Window
         var oldSort = _listing.Order;
         bool oldSubfolders = _settings.IncludeSubfolders;
         var oldMode = _settings.IncludeSubfoldersMode;
+        bool oldArchives = _settings.Archives, oldSlow = _settings.SlowArchives;
 
         var dlg = new PreferencesWindow(_settings, _types) { Owner = this };
         if (dlg.ShowDialog() != true) return;
@@ -1515,7 +1609,8 @@ public partial class MainWindow : Window
             MessageBox.Show(this, DisplayText.PreferencesNotSaved(SettingsStore.DefaultPath),
                 "Emberlight", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-        if (rescan) Rescan();                    // different file types or subfolders: the file list changes
+        if (_settings.Archives != oldArchives || _settings.SlowArchives != oldSlow) ApplyArchives();   // rescans, so it covers the cases below too
+        else if (rescan) Rescan();               // different file types or subfolders: the file list changes
         else StatusText.Text = DisplayText.PreferencesSaved;
         try { await resort; }
         catch (Exception ex) { StatusText.Text = ex.Message; }
@@ -1561,6 +1656,17 @@ public partial class MainWindow : Window
         if (await Task.Run(() => PathUtil.NearestExistingFolder(folder)) is not { } p) return;
         SelectPathInTree(p);
         NavigateTo(p);
+    }
+
+    /// <summary>An archive was written to or replaced: the same names may now be other pictures.</summary>
+    private void OnArchiveChanged(string archive)
+    {
+        foreach (var item in _items.Where(i => i.Path.StartsWith(archive + Path.DirectorySeparatorChar, PathUtil.Comparison)))
+        {
+            _loader.Invalidate(item.Path);
+            _listing.Invalidate(item.Path);
+            item.ResetThumbnail();
+        }
     }
 
     private void RemoveItem(string path)

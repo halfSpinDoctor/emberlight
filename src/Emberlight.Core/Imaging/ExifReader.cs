@@ -20,8 +20,7 @@ public static class ExifReader
     {
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+            using var fs = ImageFiles.OpenRead(path);
             return Read(fs, includeThumbnail);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)

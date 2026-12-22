@@ -116,8 +116,7 @@ public static class ImageService
         try
         {
             if (isCancelled?.Invoke() == true) return null;
-            var fi = new FileInfo(path);
-            if (!fi.Exists) return null;
+            if (!ImageFiles.TryGetDetails(path, out var file)) return null;
             if (!TryReadSize(path, out int pw, out int ph)) return null;
 
             // Animated GIFs are kept at full size with all their frames; the slideshow plays them.
@@ -126,7 +125,7 @@ public static class ImageService
                 var first = new GifCompositor(anim);
                 var bitmap = BitmapSource.Create(anim.Width, anim.Height, 96, 96, PixelFormats.Bgra32, null, first.Canvas, first.Stride);
                 bitmap.Freeze();
-                return new LoadedImage(bitmap, ImageInfo.ForFile(fi, anim.Width, anim.Height, ImageOrientation.Identity, true, anim));
+                return new LoadedImage(bitmap, ImageInfo.ForFile(file, anim.Width, anim.Height, ImageOrientation.Identity, true, anim));
             }
 
             var exif = ImageOrientation.FromExif(ExifReader.GetOrientation(path));
@@ -134,7 +133,7 @@ public static class ImageService
 
             bool scaled = DecodePolicy.ShouldScale(pw, ph, maxDecodeDimension);
             BitmapSource bmp = scaled ? DecodeScaled(path, pw, ph, maxDecodeDimension) : DecodeFull(path);
-            return new LoadedImage(bmp, ImageInfo.ForFile(fi, pw, ph, exif, !scaled));
+            return new LoadedImage(bmp, ImageInfo.ForFile(file, pw, ph, exif, !scaled));
         }
         catch (Exception)
         {
@@ -198,8 +197,7 @@ public static class ImageService
     {
         try
         {
-            var fi = new FileInfo(path);
-            if (!fi.Exists) return null;
+            if (!ImageFiles.TryGetDetails(path, out var file)) return null;
             if (!TryReadSize(path, out int pw, out int ph)) return null;
 
             bool jpeg = ImageFileTypes.IsJpeg(path);
@@ -212,12 +210,12 @@ public static class ImageService
                 if (embedded != null
                     && DecodePolicy.EmbeddedPreviewIsBigEnough(embedded.PixelWidth, embedded.PixelHeight, maxDimension, pw, ph)
                     && DecodePolicy.EmbeddedPreviewHasSameShape(embedded.PixelWidth, embedded.PixelHeight, pw, ph))
-                    return new LoadedImage(embedded, ImageInfo.ForFile(fi, pw, ph, orientation, false));
+                    return new LoadedImage(embedded, ImageInfo.ForFile(file, pw, ph, orientation, false));
             }
 
             bool scaled = DecodePolicy.ShouldScale(pw, ph, maxDimension);
             BitmapSource bmp = scaled ? DecodeScaled(path, pw, ph, maxDimension) : DecodeFull(path);
-            return new LoadedImage(bmp, ImageInfo.ForFile(fi, pw, ph, orientation, !scaled));
+            return new LoadedImage(bmp, ImageInfo.ForFile(file, pw, ph, orientation, !scaled));
         }
         catch (Exception)
         {
@@ -227,8 +225,7 @@ public static class ImageService
 
     // ---- decoding helpers -----------------------------------------------------------------
 
-    private static FileStream OpenRead(string path)
-        => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+    private static Stream OpenRead(string path) => ImageFiles.OpenRead(path, sequential: true);
 
     private static BitmapSource DecodeFull(string path)
     {

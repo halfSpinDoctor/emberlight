@@ -14,4 +14,9 @@
     <ProjectReference Include="..\..\src\Emberlight.Core\Emberlight.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Small 7z and compressed TAR files: .NET can't write these formats. -->
+    <None Include="Fixtures\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

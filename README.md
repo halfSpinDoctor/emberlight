@@ -9,9 +9,9 @@ See `LICENSE-NOTICE.md` (CC BY-NC-SA 2.0) before redistributing.
 
 | Project | What it is |
 |---|---|
-| `src/Emberlight.Core` | Platform-neutral logic, **no dependencies** (net10.0). Everything with real decisions in it. |
+| `src/Emberlight.Core` | Platform-neutral logic (net10.0); its one dependency is SharpCompress, for archives. Everything with real decisions in it. |
 | `src/Emberlight.App` | The WPF application (net10.0-windows): windows, rendering, input. Thin glue over Core. |
-| `tests/Emberlight.Tests` | Dependency-free test runner for Core (363 tests; each one is described in `TESTS.md`). |
+| `tests/Emberlight.Tests` | Dependency-free test runner for Core (548 tests; each one is described in `TESTS.md`). |
 
 ## Build, test, run (Windows, .NET 10 SDK)
 
@@ -58,6 +58,12 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
   `Ctrl+Down` / `Ctrl+Up` (View > Next / Previous Subfolder) select the first image of the next or previous folder:
   the top folder first, then each subfolder in natural name order (a subfolder's own subfolders right after it),
   whatever the sort order. No wrap-around (a beep and a message at the ends).
+* **Archives** (off by default; status bar, View menu or Preferences > View) - shows the pictures in ZIP, 7z, RAR and TAR
+  files (also .cbz, .cb7, .cbr, .cbt, and compressed TARs such as .tar.gz and .tar.xz), treating each archive as a folder: it appears in the folder tree, is included with Include subfolders and
+  is visited by the slideshow's folder jumps. Archives are read only: Delete, Rename, Move To and Rotate don't apply
+  inside one, and Copy To takes a copy out. Password-protected files are skipped. Compressed TARs and "solid" 7z and RAR files have to be
+  unpacked to a temporary folder to be shown; those of 100 MB or more are only read when you open them, unless
+  Preferences > View > Include slow archives is on.
 * **Group by Folder** (View menu, available while Include subfolders is on) - keeps each subfolder's images together
   (the folder's own images first, then its subfolders in name order; images deeper down belong to their top-level
   subfolder) with your sort order inside each group. The first image of each subfolder gets a gray bar down its left

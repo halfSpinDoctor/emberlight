@@ -79,7 +79,7 @@ public sealed class FolderJumper
             {
                 _anchorUnchecked = false;
                 string? start = Anchor;
-                if (start != null && !await Task.Run(() => Directory.Exists(start))) Anchor = null;
+                if (start != null && !await Task.Run(() => ImageFolders.Exists(start))) Anchor = null;
             }
             folder = FolderNavigator.ResolveReferenceFolder(Anchor, currentSlide, out var anchor);
             Anchor = anchor;

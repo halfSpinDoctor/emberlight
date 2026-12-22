@@ -32,18 +32,13 @@ public sealed class FileMetadataCache
     private Entry Get(string path) => _entries.GetOrAdd(path, static p =>
     {
         var e = new Entry();
-        try
+        if (ImageFiles.TryGetDetails(p, out var file))
         {
-            var fi = new FileInfo(p);
-            if (fi.Exists)
-            {
-                e.StatOk = true;
-                e.LastWriteUtc = fi.LastWriteTimeUtc;
-                e.CreatedLocal = fi.CreationTime;
-                e.Length = fi.Length;
-            }
+            e.StatOk = true;
+            e.LastWriteUtc = file.LastWriteTimeUtc;
+            e.CreatedLocal = file.CreationTimeUtc.ToLocalTime();
+            e.Length = file.Length;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return e;
     });
 

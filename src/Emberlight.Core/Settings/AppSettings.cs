@@ -111,6 +111,10 @@ public sealed class AppSettings
     /// <summary>With Include subfolders on, keep each subfolder's images together and mark where each begins
     /// (View &gt; Group by Folder; see <see cref="FolderGroups"/>).</summary>
     public bool GroupByFolder { get; set; }
+    /// <summary>Show the pictures in archives, treating an archive as a folder.</summary>
+    public bool Archives { get; set; }
+    /// <summary>Also read big archives that have to be unpacked from the start when not opened on purpose.</summary>
+    public bool SlowArchives { get; set; }
 
     public List<string> IgnoredFileTypes { get; set; } = new();
     /// <summary>Folder-tree roots to hide (<see cref="FolderTreeRoots.FilterIgnored"/>), e.g. a Mac's hidden

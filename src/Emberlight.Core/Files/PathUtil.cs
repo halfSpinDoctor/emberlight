@@ -44,7 +44,7 @@ public static class PathUtil
     public static string? NearestExistingFolder(string? path)
     {
         string? p = path;
-        while (!string.IsNullOrEmpty(p) && !Directory.Exists(p)) p = Path.GetDirectoryName(p);
+        while (!string.IsNullOrEmpty(p) && !ImageFolders.Exists(p)) p = Path.GetDirectoryName(p);
         return string.IsNullOrEmpty(p) ? null : p;
     }
 

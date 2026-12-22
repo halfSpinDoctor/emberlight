@@ -67,8 +67,25 @@ public static class FileTransfer
     public static string CopyInto(string source, string destDirectory)
     {
         Directory.CreateDirectory(destDirectory);
-        string dest = GetUniquePath(destDirectory, Path.GetFileName(source));
-        File.Copy(source, dest, overwrite: false);
+        if (!ArchivePath.IsInArchive(source))
+        {
+            string copy = GetUniquePath(destDirectory, Path.GetFileName(source));
+            File.Copy(source, copy, overwrite: false);
+            return copy;
+        }
+        return Extract(source, destDirectory);
+    }
+
+    /// <summary>Copies a file out of an archive. The name comes from the entry's last part only, never its folders.</summary>
+    private static string Extract(string source, string destDirectory)
+    {
+        using var from = ImageFiles.OpenRead(source, sequential: true);
+        string name = Path.GetFileName(source);
+        if (FileNameRules.Windows.IsReserved(Path.GetFileNameWithoutExtension(name).TrimEnd())) name = "_" + name;
+        string dest = GetUniquePath(destDirectory, name);
+        using (var to = new FileStream(dest, FileMode.CreateNew, FileAccess.Write))
+            from.CopyTo(to);
+        if (ImageFiles.TryGetDetails(source, out var details)) File.SetLastWriteTimeUtc(dest, details.LastWriteTimeUtc);
         return dest;
     }
 
@@ -78,6 +95,7 @@ public static class FileTransfer
     /// </summary>
     public static string MoveInto(string source, string destDirectory)
     {
+        if (ArchivePath.IsInArchive(source)) throw new IOException(DisplayText.ArchiveReadOnly);
         Directory.CreateDirectory(destDirectory);
         if (IsAlreadyIn(source, destDirectory)) return source;
         string dest = GetUniquePath(destDirectory, Path.GetFileName(source));
