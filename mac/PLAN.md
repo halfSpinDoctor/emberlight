@@ -121,13 +121,13 @@ Each phase ends with the app running on the Mac and the user trying it.
    `NavigateAsync`, matching Windows' three update granularities (single-file upsert/remove, in-place
    `FileListing.Reconcile`, full reload for F5).
 
-   **Not carried over from Windows, deliberately scoped down for this pass:** the folder tree's click-to-expand
-   accordion behaviour (`ClickExpandTracker` exists in Core but isn't wired up - the tree uses plain AppKit
-   disclosure-triangle expand/collapse for now); the "release thumbnails outside a retain margin" prefetch
+   **Not carried over from Windows, deliberately scoped down for this pass:** the "release thumbnails outside a retain margin" prefetch
    optimization (cells just request/release exactly what `NSCollectionView` reports via
    will-display/did-end-displaying, no overscan margin); fine-grained `NSCollectionView` insert/remove/reload
    animations (every update, including a `Reconcile` or watcher upsert, just calls `View.ReloadData()` - correct
    but not animated). Revisit any of these if they turn out to matter in practice.
+   (The tree's click-to-expand behaviour, also left out at first, was added later: `ClickExpandTracker`, wired up
+   in `FolderTreeController`.)
 
    **AppKit lessons worth remembering for the rest of this port** (each cost real debugging time against the
    running app, not just reading docs): `NSOutlineView`/`NSCollectionView` need *width-only* autoresizing on

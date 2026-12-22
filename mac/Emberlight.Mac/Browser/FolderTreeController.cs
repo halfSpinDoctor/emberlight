@@ -26,6 +26,7 @@ internal sealed class FolderTreeController
     private bool _suppressSelectionCallback;
     private int _selectVersion;
     private string? _contextPath;
+    private readonly ClickExpandTracker<FolderNode> _clickExpanded = new();   // folders opened by clicking their name
 
     /// <summary><paramref name="pins"/> is shared with MainWindowController and PinListController - this
     /// controller only reads it, to label its own right-click "Pin Folder"/"Unpin Folder" item. Drive polling
@@ -35,7 +36,7 @@ internal sealed class FolderTreeController
     {
         _settings = settings;
         _pins = pins;
-        View = new NSOutlineView
+        View = new ClickOutlineView(this)
         {
             HeaderView = null,
             // Regular, not SourceList: SourceList draws its selection as a rounded "sidebar" pill with built-in
@@ -98,7 +99,7 @@ internal sealed class FolderTreeController
 
         while (!PathUtil.SamePath(current.Path, path))
         {
-            View.ExpandItem(current);
+            OpenAsIfClicked(current);
             await LoadChildrenAsync(current);
             if (version != _selectVersion) return;   // the user picked another folder while this one loaded
             var child = current.Children.FirstOrDefault(c => PathUtil.IsSameOrDescendant(path, c.Path));
@@ -106,15 +107,35 @@ internal sealed class FolderTreeController
             current = child;
         }
 
+        OpenAsIfClicked(current);   // the folder itself too, as a click would
+
         nint row = View.RowForItem(current);
         if (row < 0) return;
         _suppressSelectionCallback = true;
         try { View.SelectRow(row, byExtendingSelection: false); }
         finally { _suppressSelectionCallback = false; }
-        View.ExpandItem(current);   // show its subfolders too, as Windows does (read in the background)
         // The rows above it were only just expanded and haven't been laid out, so scrolling now would use
         // stale positions; wait a tick for layout first (mirrors ReloadData's own deferred scroll-bounds fix).
         DispatchQueue.MainQueue.DispatchAsync(() => View.ScrollRowToVisible(row));
+    }
+
+    /// <summary>
+    /// Opens a folder the way clicking its name does: expands it and closes the folders earlier clicks opened,
+    /// except this one's parents (<see cref="ClickExpandTracker{TNode}"/>). Also used for each level when the app
+    /// opens a folder itself, so those folders close again when the user clicks elsewhere. Folders opened with the
+    /// arrow or the keyboard are never closed this way.
+    /// </summary>
+    private void OpenAsIfClicked(FolderNode node)
+    {
+        bool expandable = !node.ChildrenLoaded || node.Children.Count > 0;
+        var others = _clickExpanded.Click(node, node.SelfAndAncestors(), expandable && !View.IsItemExpanded(node));
+        // Collapsing shifts rows, which mustn't be taken for the user picking another folder.
+        bool suppressed = _suppressSelectionCallback;
+        _suppressSelectionCallback = true;
+        try { foreach (var other in others) View.CollapseItem(other); }
+        finally { _suppressSelectionCallback = suppressed; }
+        if (expandable) View.ExpandItem(node);                  // reads the children on first expand
+        if (others.Count > 0) RefreshScrollBounds();
     }
 
     /// <summary>The best root to start <see cref="SelectPathAsync"/>'s walk from: the drive whose path is the
@@ -165,6 +186,7 @@ internal sealed class FolderTreeController
     {
         _roots.Clear();
         _rootByPath.Clear();
+        _clickExpanded.Clear();
         ReloadData();
 
         var shortcuts = await Task.Run(() => FolderTreeRoots.Shortcuts());
@@ -198,7 +220,10 @@ internal sealed class FolderTreeController
 
         foreach (string gone in update.Removed)
             if (_rootByPath.Remove(gone, out var node))
+            {
                 _roots.Remove(node);
+                _clickExpanded.Forget(node);
+            }
 
         foreach (string path in update.ToCheck)
         {
@@ -269,6 +294,9 @@ internal sealed class FolderTreeController
         if (update.IsEmpty) return;
 
         foreach (string removedPath in update.Removed)
+            foreach (var child in node.Children.Where(c => PathUtil.SamePath(c.Path, removedPath)))
+                _clickExpanded.Forget(child);
+        foreach (string removedPath in update.Removed)
             node.Children.RemoveAll(c => PathUtil.SamePath(c.Path, removedPath));
         foreach (var (index, path) in update.Inserted)
             node.Children.Insert(Math.Min(index, node.Children.Count), new FolderNode(path, System.IO.Path.GetFileName(path), node));
@@ -318,6 +346,30 @@ internal sealed class FolderTreeController
         nint row = View.SelectedRow;
         if (row < 0) return;
         if (View.ItemAtRow(row) is FolderNode node) _onFolderSelected?.Invoke(node.Path);
+    }
+
+    /// <summary>Adds click-to-expand to the outline view; the keyboard and the arrows behave as usual.</summary>
+    private sealed class ClickOutlineView : NSOutlineView
+    {
+        private readonly FolderTreeController _owner;
+        public ClickOutlineView(FolderTreeController owner) => _owner = owner;
+
+        public override void MouseDown(NSEvent theEvent)
+        {
+            var point = ConvertPointFromView(theEvent.LocationInWindow, null);
+            nint row = GetRow(point);
+            var node = row >= 0 ? ItemAtRow(row) as FolderNode : null;
+            bool onArrow = node != null && FrameOfOutlineCellAtRow(row).Contains(point);
+            base.MouseDown(theEvent);   // selects the row (or works the arrow); returns once the button is up
+
+            // Acting only now keeps the rows still under the pointer while AppKit is tracking the click.
+            const NSEventModifierMask modifiers = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask;
+            if (node == null || (theEvent.ModifierFlags & modifiers) != 0) return;
+            if (onArrow) { _owner._clickExpanded.Forget(node); return; }   // that folder is now under manual control
+            if (SelectedRow < 0 || !ReferenceEquals(ItemAtRow(SelectedRow), node)) return;   // dragged off it
+            _owner.OpenAsIfClicked(node);
+            DispatchQueue.MainQueue.DispatchAsync(() => ScrollRowToVisible(RowForItem(node)));
+        }
     }
 
     private sealed class DataSource : NSOutlineViewDataSource
