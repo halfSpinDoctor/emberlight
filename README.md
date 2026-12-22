@@ -9,9 +9,9 @@ See `LICENSE-NOTICE.md` (CC BY-NC-SA 2.0) before redistributing.
 
 | Project | What it is |
 |---|---|
-| `src/Emberlight.Core` | Platform-neutral logic, **no dependencies** (net10.0). Everything with real decisions in it. |
+| `src/Emberlight.Core` | Platform-neutral logic (net10.0); its one dependency is SharpCompress, for archives. Everything with real decisions in it. |
 | `src/Emberlight.App` | The WPF application (net10.0-windows): windows, rendering, input. Thin glue over Core. |
-| `tests/Emberlight.Tests` | Dependency-free test runner for Core (363 tests; each one is described in `TESTS.md`). |
+| `tests/Emberlight.Tests` | Dependency-free test runner for Core (548 tests; each one is described in `TESTS.md`). |
 
 ## Build, test, run (Windows, .NET 10 SDK)
 

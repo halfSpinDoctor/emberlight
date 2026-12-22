@@ -1,6 +1,7 @@
 # Viewing images inside archives - research and plan
 
-Status: **phases 1 and 2 done** (Core and Windows; ZIP, CBZ, TAR, CBT); phases 3-4 not started. Researched 2026-12-22.
+Status: **phases 1-3 done** (Core and Windows; ZIP, TAR, compressed TAR, 7z, RAR and their comic names; RAR untested).
+**Phase 4 (the Mac front end) is next** - see "Phase 4: notes for the Mac". Researched 2026-12-22.
 
 Phase 1 added `ImageFiles` (Core/Files), used by everything that reads an image's contents, size or dates. Listing and
 navigation (`DirectoryScanner`, `StartupArgs`, `FolderWatcher`, `FolderNavigator`) still use the file system and are
@@ -170,6 +171,27 @@ all, 8 GB per archive, 1 GB of free space left). SharpCompress's dictionary limi
 64 MB default refuses 7-Zip's stronger settings. RAR is untested for want of sample files. A big slow archive given on
 the command line opens in the browser (with progress) instead of starting a slideshow. Slideshow folder jumps pass
 over slow archives without saying so.
+
+## Phase 4: notes for the Mac
+
+Start by merging `main` into `mac`. The shared code (listing, reading, unpacking, the slow rule, messages, Copy To)
+arrives with the merge, and SharpCompress comes with the reference to Core. What is left is in `mac/Emberlight.Mac`,
+which was looked at only by searching it from Windows; Windows' `MainWindow` and `PreferencesWindow` are the example.
+
+- **Decoding:** `ThumbnailDecoder`, `SlideDecoder`, `GifLoader` and `SlideshowWindowController` use
+  `CGImageSource.FromUrl`, and the decoders and `UpscaleCache` use `FileInfo`. Read through `ImageFiles.OpenRead` /
+  `TryGetDetails` and `CGImageSource.FromData` instead (`UpscaleCache`'s own cache files can stay as they are).
+- **Folders:** use `ImageFolders.Exists` where `Directory.Exists` checks a folder the user browses to
+  (`MainWindowController`). Pass the setting to `DirectoryScanner` (`Archives`, `SlowArchives`),
+  `FolderNavigator.GetSubfolders` and `FolderWatcher` (also handle `ArchiveChanged`).
+- **UI:** an Archives menu item and checkbox beside Subfolders (`AppSettings.Archives`, off by default), and in
+  Preferences both that and Include slow archives (`AppSettings.SlowArchives`). Rescan when either changes.
+- **Messages, no new popups:** show `ScanNotes.Summary`, and `DisplayText.ReadingArchive` from `ScanNotes.Reading`.
+- **Read only:** refuse delete, rename, move and rotate when `ArchivePath.IsInArchive`; Show in Finder shows
+  `ArchivePath.OnDisk`.
+- **Unpacking:** call `ArchiveStore.StopUnpacking` when the browser moves on. Temporary files are deleted on .NET's
+  `ProcessExit`, which may not run when a Mac app quits: call `ArchiveStore.Clear()` on quit and check.
+- `ImageInfo.ForFile(FileInfo, ...)` can go once the Mac no longer uses it.
 
 ## To do: test RAR
 

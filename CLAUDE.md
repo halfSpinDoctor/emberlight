@@ -38,7 +38,7 @@ successfully on GitHub for v0.1.0 and v0.2.0; the installer script has not been 
 first use. WPF can't be trimmed; don't enable PublishTrimmed.
 
 ## Architecture rule: decisions live in Core, UI stays thin
-`src/Emberlight.Core` (no dependencies, unit tested) holds every piece of real logic. `src/Emberlight.App`
+`src/Emberlight.Core` (one dependency, SharpCompress; unit tested) holds every piece of real logic. `src/Emberlight.App`
 (WPF) only renders, routes input (key maps, focus rules) and makes platform calls (WIC, Recycle Bin, dialogs, drag and
 drop). When adding a feature, write the logic in Core with tests first and keep the WPF side to glue.
 Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (folders only, no sub-namespaces):
@@ -79,7 +79,7 @@ describes every test in a line or two: update it whenever tests are added, renam
 are timing based and could be flaky on a loaded CI machine.
 
 ## Verification status (be honest about this)
-- Core: ~382 tests, fuzz tests, and mutation checks (deliberately break the code, confirm tests fail).
+- Core: ~548 tests, fuzz tests, and mutation checks (deliberately break the code, confirm tests fail).
 - App: originally written on Linux where WPF cannot run, so it was only compile-checked against WPF API
   definitions. Since then the user has run it on Windows: it launches and works, large folders load well, and
   the features below were exercised. Treat anything not listed as untested until run.
