@@ -23,6 +23,11 @@ public static class ArchiveStore
     /// <summary>A slow archive at least this big is left out of automatic reading unless the user asks for them.</summary>
     public static long SlowArchiveBytes { get; set; } = 100L * 1024 * 1024;   // settable for the tests
 
+    /// <summary>Which files are pictures, for the archives whose pictures are unpacked before they can be read
+    /// (<see cref="Unpacking"/>). A front end that decodes more than the built-in types sets this at startup, with
+    /// every type it knows, ignored or not.</summary>
+    public static ImageFileTypes PictureTypes { get; set; } = new();
+
     private readonly record struct Stamp(long Length, long Ticks);
 
     private sealed class Listing
