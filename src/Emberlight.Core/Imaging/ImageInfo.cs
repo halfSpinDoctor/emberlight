@@ -15,17 +15,11 @@ public sealed record ImageInfo(
         bool isFullResolution, GifAnimation? animation = null)
         => new(pixelWidth, pixelHeight, exifOrientation, isFullResolution, file.Length, file.LastWriteTimeUtc, animation);
 
+    public static ImageInfo ForFile(FileDetails file, int pixelWidth, int pixelHeight, ImageOrientation exifOrientation,
+        bool isFullResolution, GifAnimation? animation = null)
+        => new(pixelWidth, pixelHeight, exifOrientation, isFullResolution, file.Length, file.LastWriteTimeUtc, animation);
+
     /// <summary>Whether the file at <paramref name="path"/> is still the one decoded (same size and modified time).</summary>
     public bool MatchesFile(string path)
-    {
-        try
-        {
-            var fi = new FileInfo(path);
-            return fi.Exists && fi.Length == FileSize && fi.LastWriteTimeUtc == ModifiedUtc;
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return false;
-        }
-    }
+        => ImageFiles.TryGetDetails(path, out var file) && file.Length == FileSize && file.LastWriteTimeUtc == ModifiedUtc;
 }

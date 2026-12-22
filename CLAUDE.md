@@ -49,7 +49,9 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
 - **Imaging/** - `ExifReader`/`ExifData`, `ImageOrientation`, `ImageInfo`, `DecodePolicy`, `GifAnimation`
   (`GifCompositor`)/`GifAnimationBuilder`, `ImageViewport`/`ZoomMath`, `ViewerInput`.
 - **Files/** - `DirectoryScanner`, `FolderWatcher`, `FolderNavigator`, `FileComparers`/`SortOrder`, `FileTransfer`,
-  `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`.
+  `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`,
+  `ImageFiles` (all reading of an image's contents and details goes through it, never `FileStream`/`FileInfo`, so that
+  archive entries can be added; see `docs/archive-support-plan.md`).
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
 - **Imaging/** also holds the upscaling logic: `UpscalePlan`, `SizeBudgetLru`, `ColourMatch`, `TileUpscaler`/`ITileModel` (see "AI upscaling" below).

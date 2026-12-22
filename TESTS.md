@@ -278,6 +278,21 @@ Slideshow Ctrl+Right / Ctrl+Left: jump to the next or previous sibling folder.
 
 ---
 
+## ImageFilesTests.cs
+
+### ImageFiles
+The one way image files are read, so pictures inside archives can be added later. The tests other than the disk ones
+use files that exist only in memory, so a reader that went straight to the disk would fail.
+
+- **disk: details match the file; a folder or a missing file has none**: Size and dates agree with the file system;
+  folders, missing files and an empty path report no file.
+- **disk: a file open for reading can seek, and can still be renamed and deleted**: Both open modes seek, and an open
+  stream doesn't lock the file.
+- **EXIF is read through the source**: Orientation and tags come from the in-memory file.
+- **sorting reads dates, sizes and EXIF dates through the source**: Size and date sorts order in-memory files.
+- **a decode is matched against the source's size and time**: A cached decode is current only for the same file.
+- **the info panel and EXIF overlay describe a file from the source**: Folder, size, date and EXIF are shown.
+
 ## SlideshowTests.cs
 
 ### SlideshowState

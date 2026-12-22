@@ -98,16 +98,12 @@ public static class DisplayText
     public static string InfoPanelBody(string path, (int Width, int Height)? pixelSize, bool moreExif)
     {
         var sb = new StringBuilder();
-        try
+        if (ImageFiles.TryGetDetails(path, out var file))   // a file that has gone adds no lines
         {
-            // Read everything before writing anything, so a file that has gone adds no half-written lines.
-            var fi = new FileInfo(path);
-            string folder = fi.DirectoryName ?? "", size = FileSizeFormatter.Format((ulong)fi.Length), modified = $"{fi.LastWriteTime:g}";
-            sb.AppendLine($"Folder: {folder}");
-            sb.AppendLine($"Size: {size}");
-            sb.AppendLine($"Modified: {modified}");
+            sb.AppendLine($"Folder: {Path.GetDirectoryName(Path.GetFullPath(path))}");
+            sb.AppendLine($"Size: {FileSizeFormatter.Format((ulong)file.Length)}");
+            sb.AppendLine($"Modified: {file.LastWriteTimeUtc.ToLocalTime():g}");
         }
-        catch (IOException) { }
         if (pixelSize is var (w, h)) sb.AppendLine($"Dimensions: {w}{Times}{h}");
         var exif = ExifReader.Read(path);
         if (exif != null)
