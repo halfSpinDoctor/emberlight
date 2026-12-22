@@ -37,12 +37,12 @@ public static class FolderNavigator
     }
 
     /// <summary>Sub-folders of <paramref name="folder"/>'s parent (including <paramref name="folder"/> itself), in natural name order. Empty for a drive root.</summary>
-    public static IReadOnlyList<string> GetSiblingFolders(string folder)
+    public static IReadOnlyList<string> GetSiblingFolders(string folder, bool archives = false)
     {
         string full = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(folder));
         string? parent = System.IO.Path.GetDirectoryName(full);
-        if (parent == null || !Directory.Exists(parent)) return Array.Empty<string>();
-        return GetSubfolders(parent);
+        if (parent == null || !ImageFolders.Exists(parent)) return Array.Empty<string>();
+        return GetSubfolders(parent, archives);
     }
 
     /// <summary>
@@ -50,7 +50,8 @@ public static class FolderNavigator
     /// skipped). Empty if the folder is missing or can't be read. Can be slow on network shares, so the UI calls it
     /// off the UI thread.
     /// </summary>
-    public static List<string> GetSubfolders(string folder)
+    /// <param name="archives">Count archives as folders (and list the folders in them), in the same name order.</param>
+    public static List<string> GetSubfolders(string folder, bool archives = false)
     {
         var options = new EnumerationOptions
         {
@@ -59,7 +60,18 @@ public static class FolderNavigator
             ReturnSpecialDirectories = false,
         };
         List<string> dirs;
-        try { dirs = Directory.EnumerateDirectories(folder, "*", options).ToList(); }
+        try
+        {
+            if (archives && !Directory.Exists(folder) && ArchivePath.TrySplit(folder, out string archive, out string inner))
+                dirs = ArchiveStore.Index(archive)?.Folders(inner).Select(f => ArchivePath.Join(archive, f)).ToList() ?? new();
+            else
+            {
+                dirs = Directory.EnumerateDirectories(folder, "*", options).ToList();
+                if (archives)
+                    dirs.AddRange(Directory.EnumerateFiles(folder, "*", options)
+                        .Where(f => ArchivePath.IsArchiveName(f) && !System.IO.Path.GetFileName(f).StartsWith('.')));
+            }
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return new(); }
         dirs.Sort((a, b) => NaturalStringComparer.Instance.Compare(
             System.IO.Path.GetFileName(a), System.IO.Path.GetFileName(b)));
@@ -77,7 +89,7 @@ public static class FolderNavigator
         if (direction == 0) return null;
         int step = direction > 0 ? 1 : -1;
 
-        var siblings = GetSiblingFolders(currentFolder);
+        var siblings = GetSiblingFolders(currentFolder, scanner.Archives);
         string current = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(currentFolder));
         int index = -1;
         for (int i = 0; i < siblings.Count; i++)

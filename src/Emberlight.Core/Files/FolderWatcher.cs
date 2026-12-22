@@ -34,6 +34,14 @@ public sealed class FolderWatcher : IDisposable
     /// </summary>
     public event Action<IReadOnlyList<string>>? FoldersChanged;
 
+    /// <summary>An archive's contents may have changed (it was written, replaced, added or removed).</summary>
+    public event Action<string>? ArchiveChanged;
+
+    /// <summary>Whether archives count as folders (set before <see cref="Watch"/>).</summary>
+    public bool Archives { get; set; }
+
+    private string? _archive;          // the watched folder is this archive, or in it
+
     public string? Path { get; private set; }
     public bool IncludeSubfolders { get; private set; }
     public bool IsWatching => _fsw != null;
@@ -44,13 +52,21 @@ public sealed class FolderWatcher : IDisposable
         try
         {
             string full = System.IO.Path.GetFullPath(path);
+            string? archive = Archives && ArchivePath.TrySplit(full, out string file, out _) ? file : null;
+            // A folder in an archive changes only when the archive does, so watch the folder the archive is in.
+            string watched = full;
+            if (archive != null)
+            {
+                watched = System.IO.Path.GetDirectoryName(archive) ?? "";
+                includeSubfolders = false;
+            }
             // Refuse to watch a whole drive recursively: far too noisy.
             if (includeSubfolders && System.IO.Path.GetPathRoot(full) is { } root &&
                 PathUtil.SamePath(root, full))
                 return false;
-            if (!Directory.Exists(full)) return false;
+            if (!Directory.Exists(watched)) return false;
 
-            var w = new FileSystemWatcher(full)
+            var w = new FileSystemWatcher(watched)
             {
                 IncludeSubdirectories = includeSubfolders,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
@@ -67,6 +83,7 @@ public sealed class FolderWatcher : IDisposable
             {
                 _disposed = false;
                 Path = full;
+                _archive = archive;
                 IncludeSubfolders = includeSubfolders;
                 _fsw = w;
                 _rootGoneReported = false;
@@ -110,7 +127,7 @@ public sealed class FolderWatcher : IDisposable
         {
             if (_fsw == null || _rootGoneReported) return;
             path = Path;
-            if (path == null || Directory.Exists(path)) return;
+            if (path == null || (_archive != null ? File.Exists(_archive) : Directory.Exists(path))) return;
             _rootGoneReported = true;
         }
         RootChanged?.Invoke();
@@ -128,6 +145,7 @@ public sealed class FolderWatcher : IDisposable
         // Only files we'd display are interesting. A deleted file can't be inspected, so judge by name only.
         string name = System.IO.Path.GetFileName(fullPath);
         if (name.Length == 0) return;
+        if (_archive != null && !PathUtil.SamePath(fullPath, _archive)) return;
         lock (_lock) _pending.Add(fullPath);
         Kick();
     }
@@ -154,17 +172,35 @@ public sealed class FolderWatcher : IDisposable
             _pending.Clear(); _rescan = _rootChanged = false;
         }
 
+        if (_archive is { } watchedArchive)
+        {
+            if (paths.Length == 0 && !rescan) return;
+            if (!File.Exists(watchedArchive)) { RootChanged?.Invoke(); return; }
+            ArchiveChanged?.Invoke(watchedArchive);
+            RescanNeeded?.Invoke();
+            return;
+        }
+
         if (root && Path != null && !Directory.Exists(Path))
         {
             RootChanged?.Invoke();
             return;
         }
         var folders = ChangedFolders(paths, Directory.Exists, p => File.Exists(p) || Directory.Exists(p));
+        var archives = Archives ? paths.Where(p => ArchivePath.IsArchiveName(p) && !Directory.Exists(p)).ToList() : [];
+        foreach (string archive in archives)
+        {
+            // In the tree an archive is a folder, so one coming or going changes its parent.
+            if (System.IO.Path.GetDirectoryName(archive) is { Length: > 0 } parent && !folders.Contains(parent, PathUtil.Comparer))
+                folders.Add(parent);
+            ArchiveChanged?.Invoke(archive);
+        }
         if (folders.Count > 0) FoldersChanged?.Invoke(folders);
         // A vanished path with no extension in a recursive watch is probably a whole folder; we can't
         // enumerate what was inside it any more, so ask the caller to rescan instead.
         if (!rescan && IncludeSubfolders)
             rescan = paths.Any(p => !System.IO.Path.HasExtension(p) && !File.Exists(p) && !Directory.Exists(p));
+        rescan |= IncludeSubfolders && archives.Count > 0;
         if (rescan) RescanNeeded?.Invoke();
 
         var changed = new List<string>(); var deleted = new List<string>();

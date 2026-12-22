@@ -52,6 +52,8 @@ Core is grouped in area folders; the namespace is `Emberlight.Core` throughout (
   `FileEdits` (`OrientationEditor`, `FileDeletion`, `FileRename`, `IRecycleBin`), `PathUtil`, `ImageFileTypes`, `StartupArgs`,
   `ImageFiles` (all reading of an image's contents and details goes through it, never `FileStream`/`FileInfo`, so that
   archive entries can be added; see `docs/archive-support-plan.md`).
+- **Archives/** - `ArchivePath` (virtual paths such as `a.zip\dir\p.jpg`), `ArchiveIndex`, `ArchiveStore` (reads ZIP and
+  TAR into memory), `ScanNotes`. See "Archives" under behaviour decisions.
 - **Settings/** - `AppSettings`/`SettingsStore`, `PreferencesInput`/`PreferencesFollowUp`, `ColorText`,
   `ColorPicker` (`ColorPickerModel`, `Hsv`).
 - **Imaging/** also holds the upscaling logic: `UpscalePlan`, `SizeBudgetLru`, `ColourMatch`, `TileUpscaler`/`ITileModel` (see "AI upscaling" below).
@@ -126,6 +128,11 @@ are timing based and could be flaky on a loaded CI machine.
   while it's invalid. Changing the extension asks first (Yes/No), and says so if the file will leave the grid. A
   change of case only works (through a temporary name). Afterwards the file stays selected under its new name.
   The user tried the right-click menu and Rename in the app on 2026-10-16, including these cases; all worked.
+- **Archives** (ZIP, CBZ, TAR, CBT so far; plan and remaining phases in `docs/archive-support-plan.md`): off by
+  default; status-bar checkbox beside Subfolders, View > Archives and Preferences > View. An archive behaves like a
+  subfolder. Read only (Delete, Rename, Move, Rotate are refused; Copy To takes a copy out; Show in Explorer shows the
+  archive). Password-protected and damaged archives are skipped with a status-bar note; **no new popups**. Nothing is
+  ever written to a disk path made from an entry's name except the last part, by Copy To. No archives inside archives.
 - **Image formats:** whatever WIC decodes natively (JPEG, PNG, TIFF, BMP, GIF). HEIC, WebP, RAW and JPEG 2000 are
   intentionally out of scope for now.
 - **Animated GIFs** play in the slideshow only (thumbnails show the first frame). WIC gives the frames and metadata

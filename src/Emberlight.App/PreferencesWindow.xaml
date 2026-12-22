@@ -98,6 +98,7 @@
                     </GroupBox>
                     <GroupBox Header="Folders" Margin="0,8,0,0">
                         <StackPanel>
+                            <CheckBox x:Name="ShowArchives" Content="Archives (zip and tar files, as folders)" Margin="0,0,0,4"/>
                             <CheckBox x:Name="IncludeSubfolders" Content="Include subfolders" Margin="0,0,0,4"/>
                             <RadioButton x:Name="SubfoldersAlways" Content="Always" Margin="20,0,0,4"
                                          ToolTip="Include subfolders stays on until you switch it off"/>

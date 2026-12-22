@@ -1,6 +1,6 @@
 # Viewing images inside archives - research and plan
 
-Status: **phase 1 done** (Core and Windows); phases 2-4 not started. Researched 2026-12-22.
+Status: **phases 1 and 2 done** (Core and Windows; ZIP, CBZ, TAR, CBT); phases 3-4 not started. Researched 2026-12-22.
 
 Phase 1 added `ImageFiles` (Core/Files), used by everything that reads an image's contents, size or dates. Listing and
 navigation (`DirectoryScanner`, `StartupArgs`, `FolderWatcher`, `FolderNavigator`) still use the file system and are

@@ -58,6 +58,10 @@ Core and the tests also build and run on Linux and macOS; the app itself needs W
   `Ctrl+Down` / `Ctrl+Up` (View > Next / Previous Subfolder) select the first image of the next or previous folder:
   the top folder first, then each subfolder in natural name order (a subfolder's own subfolders right after it),
   whatever the sort order. No wrap-around (a beep and a message at the ends).
+* **Archives** (off by default; status bar, View menu or Preferences > View) - shows the pictures in ZIP, CBZ, TAR and
+  CBT files, treating each archive as a folder: it appears in the folder tree, is included with Include subfolders and
+  is visited by the slideshow's folder jumps. Archives are read only: Delete, Rename, Move To and Rotate don't apply
+  inside one, and Copy To takes a copy out. Password-protected files are skipped.
 * **Group by Folder** (View menu, available while Include subfolders is on) - keeps each subfolder's images together
   (the folder's own images first, then its subfolders in name order; images deeper down belong to their top-level
   subfolder) with your sort order inside each group. The first image of each subfolder gets a gray bar down its left

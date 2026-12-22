@@ -4,6 +4,7 @@ CoreTests.RunAll();
 ExifTests.RunAll();
 FileTests.RunAll();
 ImageFilesTests.RunAll();
+ArchiveTests.RunAll();
 SlideshowTests.RunAll();
 ViewTests.RunAll();
 StartupArgsTests.RunAll();

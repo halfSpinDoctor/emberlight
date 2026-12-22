@@ -49,7 +49,7 @@ public static class StartupArgs
         {
             var types = new ImageFileTypes();
             types.ApplyIgnored(settings.IgnoredFileTypes);
-            var target = Resolve(args, new DirectoryScanner(types), FileComparers.For(settings.SortOrder),
+            var target = Resolve(args, new DirectoryScanner(types) { Archives = settings.Archives }, FileComparers.For(settings.SortOrder),
                 settings.StartupSlideshowSubfolders);
             if (target != null && target.Files.Count > 0)
                 return new StartupPlan(target.Folder ?? target.Files[target.StartIndex], target);
@@ -68,7 +68,7 @@ public static class StartupArgs
         string? candidate = null;
         if (startPath != null)
         {
-            if (Directory.Exists(startPath)) candidate = startPath;
+            if (Usable(startPath)) candidate = startPath;
             else if (File.Exists(startPath))
             {
                 candidate = Path.GetDirectoryName(Path.GetFullPath(startPath));
@@ -76,11 +76,16 @@ public static class StartupArgs
             }
         }
         candidate ??= settings.StartupOption == StartupFolder.LastFolder ? settings.LastFolderPath : settings.PicturesFolderPath;
-        if (string.IsNullOrWhiteSpace(candidate) || !Directory.Exists(candidate))
+        // Left inside an archive, with Archives since switched off: the folder the archive is in.
+        if (candidate != null && !settings.Archives && ArchivePath.TrySplit(candidate, out string archive, out _))
+            candidate = Path.GetDirectoryName(archive);
+        if (string.IsNullOrWhiteSpace(candidate) || !Usable(candidate))
             candidate = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        if (string.IsNullOrWhiteSpace(candidate) || !Directory.Exists(candidate))
+        if (string.IsNullOrWhiteSpace(candidate) || !Usable(candidate))
             candidate = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return candidate;
+
+        bool Usable(string folder) => Directory.Exists(folder) || (settings.Archives && ImageFolders.Exists(folder));
     }
 
     /// <summary>
@@ -100,7 +105,7 @@ public static class StartupArgs
             if (paths.Count == 1)
             {
                 string p = Path.GetFullPath(paths[0]);
-                if (Directory.Exists(p))
+                if (IsFolder(p))
                 {
                     var files = scanner.Scan(p, includeSubfolders);
                     files.Sort(comparer);
@@ -122,7 +127,7 @@ public static class StartupArgs
             foreach (var raw in paths)
             {
                 string p = Path.GetFullPath(raw);
-                if (Directory.Exists(p)) all.AddRange(scanner.Scan(p, includeSubfolders));
+                if (IsFolder(p)) all.AddRange(scanner.Scan(p, includeSubfolders));
                 else if (File.Exists(p) && scanner.ShouldShowFile(p)) all.Add(p);
             }
             var distinct = all.Distinct(PathUtil.Comparer).ToList();
@@ -134,5 +139,7 @@ public static class StartupArgs
         {
             return null;
         }
+
+        bool IsFolder(string path) => Directory.Exists(path) || (scanner.Archives && ImageFolders.Exists(path));
     }
 }

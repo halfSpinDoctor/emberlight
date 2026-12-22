@@ -29,6 +29,12 @@ public static class DisplayText
     public static string PathNotFound(string path)
         => $"Can't find \"{path}\". It may be on a drive or network share that isn't connected.";
 
+    // ---- archives ------------------------------------------------------------------------------------
+
+    public const string ArchiveReadOnly = "Files inside archives can't be changed (Copy To takes a copy out)";
+
+    public const string ArchivesOff = "Turn on Archives to open zip and tar files";
+
     // ---- window titles -------------------------------------------------------------------------------
 
     public static string BrowserTitle(string folder) => $"{new DirectoryInfo(folder).Name} — {AppName}";

@@ -293,6 +293,28 @@ use files that exist only in memory, so a reader that went straight to the disk 
 - **a decode is matched against the source's size and time**: A cached decode is current only for the same file.
 - **the info panel and EXIF overlay describe a file from the source**: Folder, size, date and EXIF are shown.
 
+## ArchiveTests.cs
+
+ZIP and TAR archives shown as folders; the archives are built by the tests.
+
+### Archives: paths and contents
+- **a path is split at the archive file it goes through**: Virtual paths, folders named like archives, missing files.
+- **hidden entries and names that climb out are left out; odd names are made safe**: Also names differing only by case.
+- **ZIP: a file's bytes, size, date and EXIF are read through ImageFiles**.
+- **TAR: files are found by position, with long names, in both common formats**.
+- **the kind of archive is told by its contents, not its name**.
+- **a rewritten archive is listed again, and reading doesn't lock it**.
+- **password-protected entries are counted and never read**.
+- **a damaged archive gives nothing and says so, without throwing**.
+
+### Archives: browsing
+- **an archive is a subfolder to the scanner, and ignored with Archives off**.
+- **folders and archives are listed together and jumped between in name order**.
+- **startup opens inside an archive only with Archives on**.
+- **Copy To takes a file out of an archive; it can't be moved**: Never overwrites; Windows device names are renamed.
+- **watching inside an archive reports it rewritten, then gone** (timing based).
+- **an archive appearing in a watched folder changes the tree and the grid** (timing based).
+
 ## SlideshowTests.cs
 
 ### SlideshowState

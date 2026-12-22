@@ -44,11 +44,11 @@ public sealed class DiskImageFileSource : IImageFileSource
 
 /// <summary>
 /// The one way to read an image file's contents or details, so that pictures which aren't files on disk (inside an
-/// archive) can be added in one place. Listing folders and changing files still go to the file system directly.
+/// archive, see <see cref="ArchivePath"/>) are handled in one place. Listing folders and changing files still go to the file system directly.
 /// </summary>
 public static class ImageFiles
 {
-    private static volatile IImageFileSource _source = DiskImageFileSource.Instance;
+    private static volatile IImageFileSource _source = new ArchiveImageFileSource(DiskImageFileSource.Instance);
 
     /// <summary>Where files are read from. Set once at startup (or by a test); it is used from worker threads.</summary>
     public static IImageFileSource Source { get => _source; set => _source = value; }

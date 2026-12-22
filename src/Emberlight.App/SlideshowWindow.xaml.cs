@@ -914,6 +914,11 @@ public partial class SlideshowWindow : Window
     private void DeleteCurrent()
     {
         if (_state.CurrentFile is not { } path) return;
+        if (ArchivePath.IsInArchive(path))
+        {
+            ShowToast(DisplayText.ArchiveReadOnly);
+            return;
+        }
         // Hold auto-advance while asking, so the slide being asked about stays on screen.
         _timer.Stop();
         var result = FileDeletion.Run([path], RecycleBin.Instance, (text, permanent) => MessageBox.Show(this, text, "Emberlight",

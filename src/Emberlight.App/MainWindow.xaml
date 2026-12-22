@@ -28,11 +28,11 @@
                 <Style TargetType="MenuItem" BasedOn="{StaticResource CompactMenuItem}"/>
             </ContextMenu.Resources>
             <MenuItem Header="_Copy To..." Click="OnCopyTo"/>
-            <MenuItem Header="_Move To..." Click="OnMoveTo"/>
+            <MenuItem Tag="Change" Header="_Move To..." Click="OnMoveTo"/>
             <MenuItem Tag="Rename" Header="Re_name..." InputGestureText="F2" Click="OnRename"/>
             <MenuItem Header="Show in _Explorer" Click="OnShowInExplorer"/>
             <Separator/>
-            <MenuItem Header="Move to Recycle _Bin" InputGestureText="Del" Click="OnDelete"/>
+            <MenuItem Tag="Change" Header="Move to Recycle _Bin" InputGestureText="Del" Click="OnDelete"/>
         </ContextMenu>
 
         <!-- Right-click on a pinned folder. An exception to the menu-bar rule (decided with the user): managing pins
@@ -132,14 +132,14 @@
                 <MenuItem Header="Start Slideshow in a _Window" Click="OnStartSlideshowWindowed"/>
                 <Separator/>
                 <MenuItem Header="_Copy To..." Click="OnCopyTo"/>
-                <MenuItem Header="_Move To..." Click="OnMoveTo"/>
+                <MenuItem x:Name="MenuMoveTo" Header="_Move To..." Click="OnMoveTo"/>
                 <MenuItem x:Name="MenuRename" Header="Re_name..." InputGestureText="F2" Click="OnRename"/>
                 <MenuItem Header="Show in _Explorer" Click="OnShowInExplorer"/>
-                <MenuItem Header="Move to Recycle _Bin" InputGestureText="Del" Click="OnDelete"/>
+                <MenuItem x:Name="MenuDelete" Header="Move to Recycle _Bin" InputGestureText="Del" Click="OnDelete"/>
                 <Separator/>
                 <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="OnExit"/>
             </MenuItem>
-            <MenuItem Header="_Image">
+            <MenuItem Header="_Image" SubmenuOpened="OnImageMenuOpened">
                 <MenuItem Header="Rotate _Left (EXIF tag)" Click="OnRotateLeft"/>
                 <MenuItem Header="Rotate _Right (EXIF tag)" Click="OnRotateRight"/>
                 <MenuItem Header="Reset Orientation _Tag" Click="OnResetOrientation"/>
@@ -148,6 +148,7 @@
                 <MenuItem x:Name="SortMenu" Header="_Sort By"/>
                 <MenuItem x:Name="MenuShowFilenames" Header="Show _Filenames" IsCheckable="True" Click="OnToggleFilenames"/>
                 <MenuItem x:Name="MenuSubfolders" Header="Include S_ubfolders" InputGestureText="Ctrl+F" IsCheckable="True" Click="OnToggleSubfolders"/>
+                <MenuItem x:Name="MenuArchives" Header="_Archives" IsCheckable="True" Click="OnToggleArchives"/>
                 <MenuItem x:Name="MenuGroupByFolder" Header="_Group by Folder" IsCheckable="True" Click="OnToggleGroupByFolder"/>
                 <MenuItem x:Name="MenuNextSubfolder" Header="_Next Subfolder" InputGestureText="Ctrl+Down" Click="OnNextSubfolder"/>
                 <MenuItem x:Name="MenuPreviousSubfolder" Header="_Previous Subfolder" InputGestureText="Ctrl+Up" Click="OnPreviousSubfolder"/>
@@ -211,6 +212,9 @@
                     <CheckBox x:Name="SubfoldersCheck" Content="Subfolders" VerticalAlignment="Center"
                               Margin="0,0,14,0" Click="OnToggleSubfolders"
                               ToolTip="Show images from all folders below the selected one (Ctrl+F)"/>
+                    <CheckBox x:Name="ArchivesCheck" Content="Archives" VerticalAlignment="Center"
+                              Margin="0,0,14,0" Click="OnToggleArchives"
+                              ToolTip="Show the pictures in zip and tar files, as if they were folders"/>
                     <CheckBox x:Name="RandomCheck" Content="Random" VerticalAlignment="Center"
                               Margin="0,0,16,0" Click="OnToggleRandom"
                               ToolTip="Show slideshows in random order (Ctrl+S; press S during a slideshow to toggle it)"/>
