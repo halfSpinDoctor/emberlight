@@ -136,7 +136,8 @@ are timing based and could be flaky on a loaded CI machine.
   **Slow** archives (compressed TARs, solid 7z/RAR) are unpacked in one pass to `%TEMP%\Emberlight-archives\pid-N`
   (made-up file names; deleted at exit, orphans swept next run). Those of 100 MB or more are only read when opened on
   purpose, unless Preferences > View > Include slow archives (`AppSettings.SlowArchives`) is on; skips are counted in
-  the status bar. RAR has not been tested (no sample files; none can be made without WinRAR).
+  the status bar. **To come back to (user, 2026-12-22): RAR is untested** - see "To do: test RAR" in
+  `docs/archive-support-plan.md`.
   Compressed TARs are decompressed by us (`Unpacking.Decompress`, buffered), not by SharpCompress's format detection,
   which calls bzip2 files over 900,000 bytes damaged; without the buffer bzip2 was 20x slower.
 - **Image formats:** whatever WIC decodes natively (JPEG, PNG, TIFF, BMP, GIF). HEIC, WebP, RAW and JPEG 2000 are

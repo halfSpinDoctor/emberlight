@@ -171,6 +171,14 @@ all, 8 GB per archive, 1 GB of free space left). SharpCompress's dictionary limi
 the command line opens in the browser (with progress) instead of starting a slideshow. Slideshow folder jumps pass
 over slow archives without saying so.
 
+## To do: test RAR
+
+Skipped for now (user's decision, 2026-12-22); **to be done later.** `.rar` and `.cbr` are offered but have never been
+run: there are no sample files, and none can be made without WinRAR. Needed: a normal, a solid and a
+password-protected RAR (one of them with encrypted file names), in both RAR4 and RAR5 if possible. Check listing,
+reading, the solid unpacking pass (SharpCompress's documentation suggests solid RARs may need its `RarReader` rather
+than `RarArchive`), the password messages, and add small fixtures to `tests/Emberlight.Tests/Fixtures`.
+
 ## How other viewers do it
 
 | Project | Approach | How much was checked |
