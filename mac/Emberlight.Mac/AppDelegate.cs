@@ -53,6 +53,18 @@ public sealed class AppDelegate : NSApplicationDelegate
     {
         var paths = urls.Select(u => u.Path).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
         if (_mainWindow == null) _pendingOpenPaths = paths;
-        else _mainWindow.OpenStartupPaths(paths);
+        else
+        {
+            _mainWindow.Reopen();   // the window may have been closed; don't load into it unseen
+            _mainWindow.OpenStartupPaths(paths);
+        }
+    }
+
+    /// <summary>A click on the Dock icon (or opening the app again) while it is running: bring back a closed main
+    /// window, as Mac apps do.</summary>
+    public override bool ApplicationShouldHandleReopen(NSApplication sender, bool hasVisibleWindows)
+    {
+        if (!hasVisibleWindows) _mainWindow?.Reopen();
+        return true;
     }
 }

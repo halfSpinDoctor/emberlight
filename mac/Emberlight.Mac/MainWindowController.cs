@@ -219,6 +219,13 @@ internal sealed class MainWindowController : NSWindowController
         _ = LaunchAsync(openWithPaths);
     }
 
+    /// <summary>Shows the main window again after it was closed; it keeps its folder and selection. Does nothing
+    /// if it is already on screen.</summary>
+    public void Reopen()
+    {
+        if (!Window!.IsVisible) Window.MakeKeyAndOrderFront(null);
+    }
+
     /// <summary>A file or folder dragged onto the window: a folder opens as is, a file opens its folder with the file
     /// selected (Windows' OnDrop). Only the first item is used.</summary>
     private void OpenDropped(string path)
