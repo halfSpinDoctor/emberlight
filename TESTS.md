@@ -321,6 +321,8 @@ Archives shown as folders. ZIPs and TARs are built by the tests; small 7z and co
 - **7z, solid or not, is read in any order**.
 - **password-protected 7z files are skipped and counted**: Also a 7z whose file list is encrypted.
 - **unpacked files have made-up names, and Clear deletes them**: A name that climbs out writes nothing outside.
+- **unpacking follows the front end's picture types**: A type added by the front end (the Mac's HEIC and others) is
+  unpacked too.
 - **a rewritten compressed TAR is unpacked again**.
 - **listing a compressed TAR reports progress and can be stopped**.
 - **big slow archives are only read when asked for**: Skipped with a note; opening one directly still works, and startup doesn't wait for one.

@@ -24,7 +24,6 @@ internal sealed class Unpacking
     private const long MaxPerArchive = 8L * 1024 * 1024 * 1024;
     private const long FreeSpaceToLeave = 1L * 1024 * 1024 * 1024;
 
-    private static readonly ImageFileTypes Pictures = new();
     private static readonly List<Unpacking> All = new();
     private static readonly Lazy<string> Root = new(CreateRoot);
     private static int _folderNumber;
@@ -172,7 +171,7 @@ internal sealed class Unpacking
             var entry = reader.Entry;
             if (entry.IsDirectory || entry.Key is not { } key) continue;
             found?.Invoke(entry);
-            if (entry.IsEncrypted || entry.Size > ArchiveStore.MaxEntryBytes || !Pictures.IsSupportedFile(key)) continue;
+            if (entry.IsEncrypted || entry.Size > ArchiveStore.MaxEntryBytes || !ArchiveStore.PictureTypes.IsSupportedFile(key)) continue;
             lock (_sync) if (_done.ContainsKey(key)) continue;       // written by an earlier pass, or a repeated name
 
             if (Interlocked.Read(ref _bytes) + entry.Size > MaxPerArchive) throw new IOException("The archive unpacks to too much to open.");

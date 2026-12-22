@@ -409,6 +409,23 @@ internal static class ArchiveTests
             T.SeqEq(FixtureB, ReadAll(Path.Combine(path, "in", "b.jpg")));
         });
 
+        T.Run("unpacking follows the front end's picture types", () =>
+        {
+            using var dir = new TempDir();
+            string path = GzippedTar(dir, "t.tar.gz", ("a.heic", FixtureA));
+            var usual = ArchiveStore.PictureTypes;
+            try
+            {
+                T.Throws<IOException>(() => ReadAll(Path.Combine(path, "a.heic")));   // not one of the built-in types
+                var more = new ImageFileTypes();
+                more.Register(".heic");
+                ArchiveStore.PictureTypes = more;
+                ArchiveStore.Clear();
+                T.SeqEq(FixtureA, ReadAll(Path.Combine(path, "a.heic")));
+            }
+            finally { ArchiveStore.PictureTypes = usual; }
+        });
+
         T.Run("a rewritten compressed TAR is unpacked again", () =>
         {
             using var dir = new TempDir();
